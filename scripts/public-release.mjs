@@ -87,15 +87,13 @@ export function verifyTarget(config, account, databaseId) {
   'Unexpected public assets, limit or RoomSync configuration')
 }
 
-function prepare() {
+export function configuredTarget() {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? ''
   const id = process.env.PRODUCTION_D1_ID ?? ''
   requireThat(/^[a-f0-9]{32}$/.test(account) && !/^0+$/.test(account),
     'Set the production Cloudflare account ID')
   requireThat(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) && !id.startsWith('00000000-'),
     'Set the production D1 UUID')
-  requireApprovedMigrations(process.env.PRODUCTION_MIGRATIONS_TREE ?? '',
-    execFileSync('git', ['rev-parse', 'HEAD:migrations'], { encoding: 'utf8' }).trim())
   const template = readConfig('wrangler.public.example.jsonc')
   const config = {
     ...template,
@@ -103,7 +101,13 @@ function prepare() {
     d1_databases: template.d1_databases.map(binding => ({ ...binding, database_id: id, database_name: database })),
   }
   verifyTarget(config, account, id)
-  writeFileSync(localConfig, JSON.stringify(config, null, 2) + '\n', { flag: 'wx' })
+  return config
+}
+
+function prepare() {
+  requireApprovedMigrations(process.env.PRODUCTION_MIGRATIONS_TREE ?? '',
+    execFileSync('git', ['rev-parse', 'HEAD:migrations'], { encoding: 'utf8' }).trim())
+  writeFileSync(localConfig, JSON.stringify(configuredTarget(), null, 2) + '\n', { flag: 'wx' })
 }
 
 function verify() {

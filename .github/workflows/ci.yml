@@ -2,6 +2,10 @@ name: CI
 
 on: [push, pull_request]
 
+concurrency:
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'splitparty-production' || format('splitparty-ci-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -29,41 +33,118 @@ jobs:
         run: node test/identity/run.mjs
         timeout-minutes: 3
 
-  deploy-production:
+  plan-production:
     if: ${{ github.repository == 'AltPerson/splitparty' && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.PRODUCTION_CD_ENABLED == 'true' }}
     needs: quality
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     permissions:
       contents: read
       pull-requests: read
-    environment:
-      name: production
-      url: https://app.splitparty.workers.dev
-    concurrency:
-      group: splitparty-production
-      cancel-in-progress: false
+    environment: production
+    outputs:
+      pending: ${{ steps.schema.outputs.pending }}
+      tree: ${{ steps.schema.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify independent approval for the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/public-release.mjs require-review
+      - name: Check production migration state
+        id: schema
+        env:
+          PRODUCTION_MIGRATIONS_ENABLED: ${{ vars.PRODUCTION_MIGRATIONS_ENABLED }}
+          PRODUCTION_MIGRATIONS_TREE: ${{ vars.PRODUCTION_MIGRATIONS_TREE }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
+          CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+        run: node scripts/public-migrations.mjs plan
+
+  migrate-production:
+    if: ${{ needs.plan-production.outputs.pending == 'true' && vars.PRODUCTION_MIGRATIONS_ENABLED == 'true' }}
+    needs: plan-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production-migrations
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - name: Verify independent approval for the merged PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/public-release.mjs require-review
       - run: npm ci
+      - name: Verify the release build before changing D1
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
+          PRODUCTION_MIGRATIONS_TREE: ${{ needs.plan-production.outputs.tree }}
+          CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: wrangler.public.local.jsonc
+          SPLITPARTY_PUBLIC_ORIGIN: https://app.splitparty.workers.dev
+          VITE_LANGUAGE_PREVIEW: '1'
+        run: |
+          node scripts/public-release.mjs prepare
+          npm run build
+          node scripts/public-release.mjs verify
+          bash scripts/smoke-worker.sh
+      - name: Apply and verify pending migrations on public D1
+        env:
+          PRODUCTION_MIGRATIONS_ENABLED: ${{ vars.PRODUCTION_MIGRATIONS_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATION_TOKEN }}
+        run: node scripts/public-migrations.mjs apply
+
+  deploy-production:
+    if: >-
+      ${{ !cancelled() && needs.plan-production.result == 'success' &&
+          ((needs.plan-production.outputs.pending == 'false' && needs.migrate-production.result == 'skipped') ||
+           (needs.plan-production.outputs.pending == 'true' && needs.migrate-production.result == 'success')) }}
+    needs: [plan-production, migrate-production]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://app.splitparty.workers.dev
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify the published D1 schema before building
+        env:
+          PRODUCTION_MIGRATIONS_ENABLED: ${{ vars.PRODUCTION_MIGRATIONS_ENABLED }}
+          PRODUCTION_MIGRATIONS_TREE: ${{ vars.PRODUCTION_MIGRATIONS_TREE }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
+          CLOUDFLARE_D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+        run: node scripts/public-migrations.mjs require-current-schema
       - name: Build and verify the public Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
-          PRODUCTION_MIGRATIONS_TREE: ${{ vars.PRODUCTION_MIGRATIONS_TREE }}
+          PRODUCTION_MIGRATIONS_TREE: ${{ needs.plan-production.outputs.tree }}
           CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: wrangler.public.local.jsonc
           SPLITPARTY_PUBLIC_ORIGIN: https://app.splitparty.workers.dev
           VITE_LANGUAGE_PREVIEW: '1'
