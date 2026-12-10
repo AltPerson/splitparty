@@ -60,7 +60,7 @@ function Pair({pair,amount}:{pair:CalculationPair;amount:number}) {
             <span className="item-icon tone-sage"><Icon name="basket" size={17} /></span>
             <div className="explanation-item-copy">
               <strong><bdi>{item.description}</bdi></strong>
-              <small>{copy("Платник —", "Paid by")} <bdi>{outgoing ? pair.peer.name : copy("я", "me")}</bdi></small>
+              <small>{copy("Платник —", "Paid by")} <bdi>{outgoing ? pair.peer.name : copy("Я", "Me")}</bdi></small>
             </div>
             <div className={`explanation-share explanation-share-${item.direction}`}>
               <small>{copy("Початкова частка", "Original share")}</small>
