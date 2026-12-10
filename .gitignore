@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.wrangler/
+.dev.vars*
+.env*
+!.env.example
+wrangler.staging.local.jsonc
+wrangler.staging.bootstrap.local.jsonc
+wrangler.public.local.jsonc
+.staging/

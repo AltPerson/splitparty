@@ -1,0 +1,18 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "splitparty-identity-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_als"],
+  "workers_dev": false,
+  "durable_objects": { "bindings": [{ "name": "ROOM_SYNC", "class_name": "RoomSync" }] },
+  "migrations": [{ "tag": "v1-room-sync", "new_sqlite_classes": ["RoomSync"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "splitparty-identity",
+      "database_id": "00000000-0000-4000-8000-000000000003",
+      "remote": false
+    }
+  ]
+}

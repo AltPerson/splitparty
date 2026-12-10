@@ -1,0 +1,51 @@
+import { handleGuest, isGuestRoute } from './guest-http'
+import type { GuestEnv } from './guest-http'
+import { handleRoom, roomRoute } from './room-http'
+import { expenseRoute, handleExpense } from './expense-http'
+import { handleSettlement, settlementRoute } from './settlement-http'
+import { handleCalculation, calculationRoute } from './calculation-http'
+import { privateHeaders } from './http-security'
+import { cleanupExpiredRooms } from './room-cleanup'
+import { handleRoomSync, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
+
+export { RoomSync } from './room-sync'
+
+export default {
+  async scheduled(_controller: ScheduledController, env: GuestEnv) {
+    const activity = await cleanupExpiredRooms(env.DB)
+    console.log('Room cleanup', activity)
+  },
+  async fetch(request: Request, env?: GuestEnv, ctx?: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url)
+    const syncRoom = roomSyncRoute(url.pathname)
+    if (syncRoom !== undefined) return handleRoomSync(request, url, syncRoom, env)
+    const response = await dispatch(request, url, env)
+    return notifyRoomAfterResponse(request, response, env, ctx)
+  },
+} satisfies ExportedHandler<GuestEnv>
+
+function dispatch(request: Request, url: URL, env?: GuestEnv): Response | Promise<Response> {
+  if (isGuestRoute(url.pathname)) return handleGuest(request, url, url.pathname, env)
+  const calculation = calculationRoute(url.pathname)
+  if (calculation) return handleCalculation(request, url, calculation, env)
+  const settlement = settlementRoute(url.pathname)
+  if (settlement) return handleSettlement(request, url, settlement, env)
+  const expense = expenseRoute(url.pathname)
+  if (expense) return handleExpense(request, url, expense, env)
+  const room = roomRoute(url.pathname)
+  if (room) return handleRoom(request, url, room, env)
+  if (url.pathname !== '/api/health') {
+    return Response.json({ error: 'Not found' }, { status: 404, headers: privateHeaders })
+  }
+
+  if (request.method !== 'GET') {
+    return Response.json({ error: 'Method not allowed' }, {
+      status: 405,
+      headers: { ...privateHeaders, Allow: 'GET' },
+    })
+  }
+
+  return Response.json({ status: 'ok' }, {
+    headers: privateHeaders,
+  })
+}

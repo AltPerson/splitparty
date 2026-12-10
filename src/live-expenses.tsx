@@ -1,0 +1,635 @@
+import { Fragment, useRef, useState } from 'react'
+import { useApiCopy, useCopy, useLanguage } from './language'
+import { useQuery } from '@tanstack/react-query'
+import { newParticipantName } from '../domain/room-names'
+import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
+import { api, ApiError, isAmbiguousWrite } from './api'
+import type { ExpenseTombstone, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview, RoomExpense } from './api'
+import { art, participantCount, participantLabel } from './demo'
+import { useRoomMoney } from './room-currency'
+import type { DemoPerson, ExpenseValues as DraftValues } from './demo'
+import { ExpenseBreakdown, ExpenseForm, Expenses, hasExpenseParticipants } from './expenses'
+import { expenseKey, expensesKey, guestSession, queryClient, roomKey } from './guest-session'
+import { LiveCalculations } from './live-calculations'
+import type { RoomCalculations } from './live-calculations'
+import { LiveSettlementDialog, LiveSettlementHistory } from './live-settlements'
+import type { SettlementAttempt } from './live-settlements'
+import { uncertainParticipantAddition } from './room-management'
+import { Empty, Icon, Sheet } from './ui'
+import { useNotifications } from './notifications'
+import { notificationMessage } from './notification-events'
+import type { NotificationEvent } from './notification-events'
+import { useMounted } from './use-mounted'
+
+type RefreshRoom = RefreshOverview
+type Review = { notice: string; expenses?: RoomExpense[]; expense?: RoomExpense | ExpenseTombstone }
+type Finish = (event: NotificationEvent) => (() => void) | undefined
+type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
+
+function presentExpense(expense: RoomExpense) {
+  return { ...expense, round: expense.settlementRoundId ?? undefined }
+}
+
+function presentPerson({ id, displayName, claimed, membershipState }: RoomDetails['participants'][number]): DemoPerson {
+  const departed = membershipState === 'left' || membershipState === 'kicked'
+  return { id, name: displayName, claimed, departed, role: departed ? 'Вже не в кімнаті' : claimed ? 'У кімнаті' : 'Вільний профіль' }
+}
+
+function lifecycle(expense: RoomExpense | ExpenseTombstone | undefined) {
+  if (expense?.deletedAt != null) return 'expense_deleted'
+  if (expense && 'settlementRoundId' in expense && expense.settlementRoundId != null) return 'expense_finalized'
+}
+
+export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, refreshOnWake, personal }: {
+  guest: string; data: RoomOverview; roomError: unknown; roomRetryShown: boolean; historyError: unknown; fetching: boolean; refreshRoom: RefreshOverview; refreshOnWake: boolean
+  showHistory: (open: boolean) => void; refreshHistory: () => Promise<HistorySnapshot>; personal: RoomCalculations
+}) {
+  const { apiMessage } = useApiCopy()
+  const copy = useCopy()
+  const language = useLanguage()
+  const { room } = data
+  const reviewKey = `splitparty:expense-create-review:${guest}:${room.id}`
+  const settlementReviewKey = `splitparty:settlement-review:${guest}:${room.id}`
+  const [editor, setEditor] = useState<'new' | RoomExpense>()
+  const [openForDelete, setOpenForDelete] = useState(false)
+  const [showExpenseLimits, setShowExpenseLimits] = useState(false)
+  const [history, setHistory] = useState(false)
+  const [calculation, setCalculation] = useState<{ snapshot: RoomExpense[] } | { recovery: SettlementAttempt }>()
+  const [settlementAttempt, setSettlementAttempt] = useState<SettlementAttempt | undefined>(() => {
+    try { return sessionStorage.getItem(settlementReviewKey) === '1' ? {} : undefined }
+    catch { return undefined }
+  })
+  const [requireCreateReview, setCreateReview] = useState(() => {
+    try { return sessionStorage.getItem(reviewKey) === '1' }
+    catch { return false }
+  })
+  const [savedRefreshWarning, setSavedRefreshWarning] = useState<RefreshWarning>()
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshInFlight = useRef(false)
+  const clearWarning = useRef<(() => void) | undefined>(undefined)
+  const opener = useRef<HTMLElement | null>(null)
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const calculationSaved = useRef(false)
+  const roster = data.participants.map(presentPerson)
+  const expenses = data.pending
+  const occupied = expenses.length + data.finalizedCount
+  const finalCalculated = data.finalizedCount > 0
+  const usage = data.expenseUsage
+  const limits = usage && [
+    { title: copy("Місця для витрат", "Expense slots"), unit: copy("місць для витрат", "expense slots"), icon: 'receipt', tone: 'tone-sage',
+      remaining: Math.max(0, occupiedExpenseLimit - occupied), total: occupiedExpenseLimit,
+      rule: copy("Нова витрата займає одне місце. Видалення звільняє його.", "Each expense fills one slot. Deleting it frees the slot.") },
+    { title: copy("Додавання", "Additions"), unit: copy("додавань", "additions"), icon: 'plus', tone: 'tone-peach',
+      remaining: Math.max(0, expenseAdditionLimit - usage.additions), total: expenseAdditionLimit,
+      rule: copy("Кожна нова збережена витрата використовує одне додавання. Видалення його не повертає.", "Each new expense uses one addition. Deleting it does not restore the addition.") },
+    { title: copy("Редагування", "Edits"), unit: copy("редагувань", "edits"), icon: 'edit', tone: 'tone-lavender',
+      remaining: Math.max(0, expenseEditLimit - usage.edits), total: expenseEditLimit,
+      rule: copy("Кожне збереження змін у наявній витраті використовує одне редагування.", "Each time you save changes to an expense, you use one edit.") },
+  ] as const
+  const additionsExhausted = usage !== undefined && usage.additions >= expenseAdditionLimit
+  const createLimit = finalCalculated ? 'beta_finalized' : additionsExhausted ? 'beta_add_limit' :
+    occupied >= occupiedExpenseLimit ? 'expense_limit_reached' : undefined
+  const visible = expenses.map(presentExpense)
+  const closed = room.closedAt !== null
+  const error = roomError
+  const pendingEditor = editor === 'new' ? undefined : editor
+  const viewOnly = pendingEditor && pendingEditor.createdByParticipantId !== room.participantId
+  const missing = pendingEditor && !expenses.some(item => item.id === pendingEditor.id)
+  const sealedHistory = data.history && data.history.finalizedCount === data.finalizedCount ? data.history.finalized : undefined
+  const needsFullList = Boolean(!sealedHistory && !calculationSaved.current && calculation && 'snapshot' in calculation && calculation.snapshot.some(saved => !expenses.some(item => item.id === saved.id)))
+  const fullList = useQuery({
+    queryKey: expensesKey(guest,room.id), enabled: needsFullList,
+    refetchOnWindowFocus: refreshOnWake, refetchOnReconnect: refreshOnWake,
+    queryFn: ({signal}) => guestSession.scoped(guest, actor => api.expenses(actor,room.id,signal),signal),
+  })
+  const calculationHistory = sealedHistory ?? (needsFullList ? fullList.data?.expenses.filter(item => item.settlementRoundId !== null) : undefined)
+  // Absence from the pending snapshot can also mean the expense was finalized.
+  const missingDetail = useQuery({
+    queryKey: [...expenseKey(guest,room.id,pendingEditor?.id ?? ''), 'lifecycle', room.membershipVersion],
+    enabled: Boolean(missing),
+    queryFn: ({signal}) => guestSession.scoped(guest, async actor => {
+      const id = pendingEditor!.id
+      const result = await api.expense(actor, room.id, id, signal).catch(async failure => {
+        if (!signal.aborted && failure instanceof ApiError &&
+            ([401,403,404].includes(failure.status) || failure.code === 'identity_changed')) await refreshRoom()
+        throw failure
+      })
+      signal.throwIfAborted()
+      if (!lifecycle(result.expense)) {
+        // A pending detail alone cannot restore an item to the shared active snapshot.
+        const current = await refreshRoom()
+        signal.throwIfAborted()
+        if (!current.pending.some(item => item.id === id)) throw new ApiError(409, 'expense_revision_conflict')
+      }
+      return result
+    }, signal),
+  })
+  const detail = missing && missingDetail.isSuccess ? missingDetail.data.expense : undefined
+  const latest = pendingEditor && (expenses.find(item => item.id === pendingEditor.id) ??
+    (detail && 'consumerIds' in detail ? detail : undefined))
+  const updateRequired = error instanceof ApiError &&
+    ['financial_client_update_required', 'invalid_financial_protocol'].includes(error.code)
+
+  async function refreshExpenses() {
+    const { data } = await fullList.refetch({throwOnError:true})
+    if (!data) throw new ApiError(200,'invalid_response')
+    return data.expenses
+  }
+
+
+  async function refresh() {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    setRefreshing(true)
+    try {
+      try {
+        await (savedRefreshWarning === 'roundReadFailed' ? refreshHistory() : refreshRoom())
+        setSavedRefreshWarning(undefined)
+        clearWarning.current?.()
+        clearWarning.current = undefined
+      } catch { /* Keep the warning until a read succeeds. */ }
+    } finally {
+      refreshInFlight.current = false
+      setRefreshing(false)
+    }
+  }
+
+  function markSettlementAttempt(attempt?: SettlementAttempt) {
+    setSettlementAttempt(attempt)
+    try {
+      if (attempt) sessionStorage.setItem(settlementReviewKey, '1')
+      else sessionStorage.removeItem(settlementReviewKey)
+    } catch { /* Keep the marker in memory when tab storage is unavailable. */ }
+  }
+
+  function openCalculation(value: NonNullable<typeof calculation>) {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setCalculation(value)
+  }
+
+  function closeCalculation() {
+    setCalculation(undefined)
+    const target = calculationSaved.current ? historyButton.current : opener.current
+    calculationSaved.current = false
+    requestAnimationFrame(() => (target?.isConnected && !target.matches(':disabled') ? target : historyButton.current)?.focus({ preventScroll: true }))
+  }
+
+  function finishSave(finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) {
+    if (failedRead) {
+      clearWarning.current?.()
+      clearWarning.current = finish(warning)
+      setSavedRefreshWarning(warning)
+    } else finish(outcome)
+  }
+
+  async function savedSettlement(snapshot: readonly RoomExpense[], finish: Finish) {
+    calculationSaved.current = true
+    const key = roomKey(guest, room.id)
+    await queryClient.cancelQueries({queryKey:key,exact:true})
+    const sealed = new Set(snapshot.map(item => item.id))
+    queryClient.setQueryData<RoomOverview>(key,current => {
+      if (!current) return current
+      const pending = current.pending.filter(item => !sealed.has(item.id))
+      return {...current,syncRevision:undefined,personal:undefined,pending,finalizedCount:current.finalizedCount + current.pending.length - pending.length}
+    })
+    const failed = await refreshRoom().then(() => false, () => true)
+    return () => finishSave(finish, 'roundSaved', 'roundReadFailed', failed)
+  }
+
+  function setRequireCreateReview(needed: boolean) {
+    setCreateReview(needed)
+    try {
+      if (needed) sessionStorage.setItem(reviewKey, '1')
+      else sessionStorage.removeItem(reviewKey)
+    } catch { /* Keep the marker in memory if tab storage is unavailable. */ }
+  }
+
+  function open(value: 'new' | RoomExpense, forDelete = false) {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setOpenForDelete(forDelete)
+    setEditor(value)
+  }
+
+  function dismiss() {
+    setEditor(undefined)
+    const target = opener.current
+    requestAnimationFrame(() => (target?.isConnected ? target : historyButton.current)?.focus({ preventScroll: true }))
+  }
+
+  return <>
+    {error && !savedRefreshWarning ? <section className="expense-section"><div className="surface empty">
+        <h2>{copy("Не вдалося завантажити витрати", "Could not load expenses")}</h2>
+        {!refreshing && <p className="field-error" role="alert">{apiMessage(error)}</p>}
+        {updateRequired ? <button className="button soft" type="button" onClick={() => window.location.reload()}>{copy("Перезавантажити сторінку", "Reload page")}</button> : !roomRetryShown &&
+          <button className="button soft" type="button" aria-busy={refreshing || undefined} disabled={refreshing || fetching}
+            onClick={() => void refresh()}>{copy("Спробувати ще раз", "Try again")}</button>}
+      </div></section> :
+        <Expenses empty={occupied === 0} closed={closed || finalCalculated} expenses={closed ? [] : visible} roster={roster} viewer={room.participantId}
+          emptyState={<Empty image={art.emptyExpenses} title={finalCalculated ? copy('Фінальний підрахунок збережено', 'Final settlement saved') :
+            closed ? copy('Витрати в архіві', 'Expenses archived') : occupied ? copy('Немає витрат до підрахунку', 'No expenses to settle') : copy('Поки немає витрат', 'No expenses yet')}>
+            <p className="muted">{closed || finalCalculated ? copy('Переглянь історію витрат і свої розрахунки.', 'View your expense history and balances.') :
+              occupied ? copy('Попередні витрати можна переглянути нижче.', 'View earlier expenses below.') : copy('Додай першу спільну витрату.', 'Add your first shared expense.')}</p>
+          </Empty>}
+          allForCalculation calculateBlocked={Boolean(settlementAttempt)}
+          calculateLabel={room.isOrganizer ? copy('Порахувати всі', 'Settle all') : copy('Переглянути підрахунок', 'Review settlement')}
+          showCalculationCount={room.isOrganizer}
+          canEdit={(expense) => expense.createdByParticipantId === room.participantId}
+          onDelete={(expense) => open(expense, true)}
+          onCalculate={(selected) => openCalculation({ snapshot: selected })}
+          addDisabled={Boolean(createLimit)} onAdd={() => open('new')} onOpen={(id) => {
+            const expense = expenses.find((item) => item.id === id)
+            if (expense && expense.deletedAt === null) open(expense)
+          }} />}
+    <div className="room-destinations live-expense-destinations">
+      {!closed && !createLimit && usage && expenseAdditionLimit - usage.additions <= 5 &&
+        <p role="status">{copy('Залишок додавань:', 'Additions remaining:')} {expenseAdditionLimit - usage.additions}</p>}
+      {savedRefreshWarning && <div className="form-stack">
+        {!refreshing && <p className="muted">{notificationMessage(savedRefreshWarning, language)}</p>}
+        <button className="button soft" type="button" aria-busy={refreshing || undefined} disabled={refreshing || fetching}
+          onClick={() => void refresh()}>{copy("Оновити дані кімнати", "Refresh room")}</button>
+      </div>}
+      {!closed && !finalCalculated && limits && <button className="button navigation-action room-destination expense-remaining" type="button"
+        aria-haspopup="dialog" onClick={() => setShowExpenseLimits(true)}>
+        <strong>{copy('Доступні ліміти', 'Available limits')}</strong>
+        <span className="expense-limit-summary">
+          {limits.map(limit => <span key={limit.icon} className={`expense-limit-chip ${limit.tone}`}><Icon name={limit.icon} size={15} />
+            <span><b>{limit.remaining}</b><small>/{limit.total}</small><span className="sr-only"> {limit.unit}</span></span>
+          </span>)}
+        </span>
+      </button>}
+      {!closed && !finalCalculated && createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>}
+      {settlementAttempt && <button className="button soft" type="button" aria-haspopup="dialog"
+        onClick={() => openCalculation({ recovery: settlementAttempt })}>{copy("Перевірити стан підрахунку", "Check settlement status")}</button>}
+      <button ref={historyButton} className="button navigation-action room-destination history-entry" type="button" aria-haspopup="dialog"
+        onClick={() => { setHistory(true); showHistory(true) }}>
+        <span className="item-icon tone-sage"><Icon name="receipt" /></span>
+        <span>{closed ? copy('Історія витрат', 'Expense history') : copy('Вже пораховані', 'Settled expenses')}{!closed && !data.expenseLoadError && ` · ${data.finalizedCount}`}</span>
+      </button>
+      <LiveCalculations key={guest + ':' + room.id} guest={guest} room={room} live={personal} />
+    </div>
+    {showExpenseLimits && limits && <Sheet title={copy("Доступні ліміти", "Available limits")} variant="compact" blurBackdrop onClose={() => setShowExpenseLimits(false)}>
+      {() => <dl className="expense-limit-rules">
+        {limits.map(limit => <div key={limit.icon}>
+          <dt><span className={`expense-limit-chip ${limit.tone}`}><Icon name={limit.icon} size={15} /></span>
+            <span>{limit.title}</span>
+            <span className={`expense-rule-count ${limit.tone}`}>{copy(`Вільно ${limit.remaining} із ${limit.total}`, `${limit.remaining} of ${limit.total} available`)}</span></dt>
+          <dd>{limit.rule}</dd>
+        </div>)}
+      </dl>}
+    </Sheet>}
+    {history && <Sheet variant="room-detail" scrollLabel={copy("Список витрат", "Expense list")} title={closed ? copy("Історія витрат", "Expense history") : copy("Вже пораховані", "Settled expenses")} onClose={() => { setHistory(false); showHistory(false) }}>
+      {() => <LiveSettlementHistory room={room}
+        roster={roster}
+        expenses={[...expenses, ...(data.history?.finalized ?? [])]} rounds={data.history?.rounds ?? []}
+        loading={fetching || refreshing} unavailable={Boolean(historyError || error || !data.history || data.history.finalizedCount !== data.finalizedCount)}
+        retry={() => void refresh()} />}
+    </Sheet>}
+    {calculation && <LiveSettlementDialog {...calculation} guest={guest} room={room} roster={roster} expenses={[...expenses, ...(calculationHistory ?? [])]}
+      onClose={closeCalculation} onAttempt={markSettlementAttempt} onSaved={savedSettlement}
+      refreshRoom={refreshRoom} refreshHistory={refreshHistory} />}
+    {viewOnly ? <Sheet title={copy("Деталі витрати", "Expense details")} onClose={dismiss}>
+      {() => detail?.deletedAt != null ? <p role="status">{apiMessage(new ApiError(409, 'expense_deleted'))}</p> :
+        <ExpenseValues expense={latest ?? pendingEditor} roster={roster} viewer={room.participantId} />}
+    </Sheet> : editor && <LiveExpenseEditor guest={guest} data={data} roster={roster} initial={pendingEditor} latest={latest} openForDelete={openForDelete}
+      createLimit={createLimit} overviewError={roomError}
+      removedFromList={detail?.deletedAt != null} pendingMissing={Boolean(missing)} lookupFailed={missingDetail.isError && !missingDetail.isFetching}
+      retryLookup={() => { void missingDetail.refetch({ cancelRefetch: false }) }}
+      closeEditor={dismiss} refreshRoom={refreshRoom} refreshExpenses={refreshExpenses}
+      requireCreateReview={editor === 'new' && requireCreateReview}
+      setRequireCreateReview={setRequireCreateReview} finishSave={finishSave} />}
+  </>
+}
+
+function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; roster: DemoPerson[]; viewer: string }) {
+  const money = useRoomMoney()
+  const copy = useCopy()
+  const language = useLanguage()
+  const consumers = expense.consumerIds.map((id, index) => <span key={id}>{index > 0 && ', '}
+    <bdi>{participantLabel(id, viewer, roster.find((person) => person.id === id), language)}</bdi></span>)
+  return <div className="form-stack">
+    <div className="expense-record-heading"><strong>{expense.description}</strong><strong className="money">{money(expense.amount)}</strong></div>
+    <p className="muted">{copy("Хто ділить витрату:", "People sharing the expense:")} {consumers}</p>
+    <ExpenseBreakdown expense={expense} roster={roster} viewer={viewer} />
+  </div>
+}
+
+function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom, refreshExpenses,
+  requireCreateReview, setRequireCreateReview, finishSave }: {
+  guest: string; data: RoomOverview; roster: DemoPerson[]; initial?: RoomExpense; latest?: RoomExpense
+  openForDelete: boolean
+  createLimit?: string; overviewError: unknown
+  removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
+  closeEditor: () => void; refreshRoom: RefreshRoom; refreshExpenses: () => Promise<RoomExpense[]>
+  requireCreateReview: boolean; setRequireCreateReview: (needed: boolean) => void
+  finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
+}) {
+  const money = useRoomMoney()
+  const language = useLanguage()
+  const copy = useCopy()
+  const confirmedProfileReadFailed = copy('Людину додано, але список не оновився. Натисни «Додати» ще раз, щоб перевірити список.',
+    'Person added, but the list did not refresh. Select Add again to check the list.')
+  const { apiMessage } = useApiCopy()
+  const { begin } = useNotifications()
+  const { room } = data
+  const mounted = useMounted()
+  const lock = useRef(false)
+  const intentAtReview = useRef(room)
+  const [pendingAction, setPendingAction] = useState<'save' | 'delete' | 'roster' | 'review'>()
+  const busy = Boolean(pendingAction)
+  const closingAfterWrite = useRef(false)
+  const [confirmDelete, setConfirmDelete] = useState<'card' | 'editor' | undefined>(openForDelete ? 'card' : undefined)
+  const [impact, setImpact] = useState<{
+    data: NonNullable<ApiError['impact']>; draft?: DraftValues; finish: (notify: () => void) => void
+  }>()
+  const [reviewedExpense, setReviewedExpense] = useState(initial)
+  const [editLimitRefused, setEditLimitRefused] = useState(false)
+  const [error, setError] = useState('')
+  const [stopped, setStopped] = useState('')
+  const [profileReview, setProfileReview] = useState<{ name: string; confirmedId?: string }>()
+  const createUncertain = copy("Не вдалося підтвердити створення. Однакові витрати можуть бути окремими покупками. Переглянь актуальний список перед новою спробою.", "Could not confirm creation. Identical expenses may be separate purchases. Check the current list before trying again.")
+  const [review, setReview] = useState<Review | undefined>(() => requireCreateReview ? { notice: createUncertain } : undefined)
+  const reviewExpense = review?.expense && 'consumerIds' in review.expense ? review.expense : undefined
+  const reviewRosterIncomplete = Boolean(reviewExpense && !hasExpenseParticipants(roster, reviewExpense.payerId, reviewExpense.consumerIds))
+  const lifecycleCode = lifecycle(latest) ?? lifecycle(review?.expense) ?? (removedFromList ? 'expense_deleted' : undefined)
+  const unavailable = stopped || (room.closedAt !== null ? apiMessage(new ApiError(409, 'room_closed')) :
+    lifecycleCode ? apiMessage(new ApiError(409, lifecycleCode)) : '')
+  const createBlocked = !initial && Boolean(createLimit || overviewError)
+
+  const lookupFeedback = pendingMissing && !unavailable && (lookupFailed
+    ? <div className="form-stack"><p className="field-error" role="alert">{copy("Не вдалося перевірити стан витрати.", "Could not check expense status.")}</p>
+      <button className="button soft" type="button" onClick={retryLookup}>{copy("Перевірити стан витрати", "Check expense status")}</button></div>
+    : <p role="status">{copy("Перевіряємо стан витрати…", "Checking expense status…")}</p>)
+
+  async function run(action: NonNullable<typeof pendingAction>, task: () => Promise<void>) {
+    if (lock.current) return
+    lock.current = true
+    setPendingAction(action)
+    try { await task() }
+    finally {
+      if (!closingAfterWrite.current) {
+        lock.current = false
+        setPendingAction(undefined)
+      }
+    }
+  }
+
+  function retryRoster() {
+    void run('roster', async () => {
+      setError('')
+      try { intentAtReview.current = (await refreshRoom()).room }
+      catch (failure) { setError(copy("Не вдалося оновити список людей. ", "Could not refresh the participant list. ") + apiMessage(failure)) }
+    })
+  }
+
+  async function checkReview(notice: string) {
+    setReview({ notice })
+    setError('')
+    try {
+      if (initial) {
+        const { expense } = await queryClient.fetchQuery({
+          queryKey: expenseKey(guest, room.id, initial.id),
+          queryFn: ({ signal }) => guestSession.scoped(guest, (actor) => api.expense(actor, room.id, initial.id, signal), signal),
+        })
+        setReview({ notice, expense })
+        const [updated] = await Promise.allSettled([refreshRoom()])
+        if (updated.status === 'fulfilled') intentAtReview.current = updated.value.room
+      } else {
+        const current = await refreshRoom()
+        intentAtReview.current = current.room
+        setReview({ notice, expenses: current.finalizedCount ? await refreshExpenses() : current.pending })
+      }
+    } catch (failure) {
+      const message = apiMessage(failure)
+      if (failure instanceof ApiError && ['room_not_found', 'expense_not_found'].includes(failure.code)) setStopped(message)
+      else setError(copy("Не вдалося перевірити актуальні витрати. ", "Could not check the current expenses. ") + message)
+    }
+  }
+
+  function mutate(draft: DraftValues | undefined, closeAfter: (notify: () => void) => void, confirmation?: NonNullable<ApiError['impact']>) {
+    if (pendingMissing || unavailable || review || createBlocked || (draft && editsExhausted) || (!draft && !reviewedExpense)) return
+    void run(draft ? 'save' : 'delete', async () => {
+      const finish = begin(guest)
+      setError('')
+      if (!initial) setRequireCreateReview(true)
+      const before = queryClient.getQueryState<RoomOverview>(roomKey(guest, room.id))
+      let snapshot: RoomOverview | null | undefined
+      try {
+        const receipt = await guestSession.scoped(guest, async (actor) => {
+          if (reviewedExpense) {
+            const { id, revision } = reviewedExpense
+            const intent = confirmation ? { ...intentAtReview.current, rosterVersion: confirmation.rosterVersion } : intentAtReview.current
+            return draft ? api.editExpense(actor, room.id, id, draft, revision, intent, confirmation?.digest, true)
+              : api.deleteExpense(actor, room.id, id, revision, intent, confirmation?.digest, true)
+          }
+          if (draft) return api.createExpense(actor, room.id, draft, intentAtReview.current, true)
+          throw new Error('Expense draft is missing')
+        })
+        snapshot = receipt.overview
+      } catch (failure) {
+        if (!mounted.current) return
+        if (failure instanceof ApiError && failure.impact) {
+          setImpact({ data: failure.impact, draft, finish: impact?.finish ?? closeAfter })
+          return
+        }
+        setImpact(undefined)
+        if (isAmbiguousWrite(failure)) {
+          await checkReview(initial ? copy("Не вдалося підтвердити результат. Нижче актуальна витрата. Зміни міг зробити інший учасник.", "Could not confirm the result. The current expense is shown below. Another participant may have changed it.") : createUncertain)
+        } else if (failure instanceof ApiError && ['stale_expense_revision', 'membership_changed'].includes(failure.code) && initial) {
+          await checkReview(copy("Інший учасник змінив витрату. Переглянь актуальні дані перед повторною спробою.", "Another participant changed this expense. Review the current details before trying again."))
+        } else {
+          if (!initial && !(failure instanceof ApiError && failure.code === 'identity_changed')) setRequireCreateReview(false)
+          const message = apiMessage(failure)
+          if (failure instanceof ApiError && ['room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(failure.code)) {
+            setStopped(message)
+            await Promise.allSettled([refreshRoom(), refreshExpenses()])
+          } else if (failure instanceof ApiError && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(failure.code)) {
+            if (failure.code === 'beta_edit_limit') setEditLimitRefused(true)
+            else if (initial) setError(message)
+            // The refreshed overview also tells us when a slot becomes available again.
+            await Promise.allSettled([refreshRoom()])
+          } else {
+            setError(message)
+            if (failure instanceof ApiError && failure.code === 'membership_changed') await Promise.allSettled([refreshRoom(), refreshExpenses()])
+          }
+        }
+        setConfirmDelete(undefined)
+        return
+      }
+      if (!mounted.current) return
+      closingAfterWrite.current = true
+      if (!initial) setRequireCreateReview(false)
+      let failedRead = snapshot === null
+      if (!failedRead) {
+        try { await refreshRoom(snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined) }
+        catch { failedRead = true }
+      }
+      if (!mounted.current) return
+      closeAfter(() => finishSave(finish, draft ? 'expenseSaved' : 'expenseDeleted',
+        draft ? 'expenseSaveReadFailed' : 'expenseDeleteReadFailed', failedRead))
+    })
+  }
+
+  async function addPerson(name: string) {
+    if (data.finalizedCount > 0) throw new Error(apiMessage(new ApiError(409, 'profile_creation_finalized')))
+    const profile = newParticipantName(name)
+    if (!profile || pendingMissing || unavailable) throw new Error(unavailable || copy("Перевір ім’я.", "Check the name."))
+    const verifyScope = (details: RoomDetails) => {
+      if (!mounted.current || details.room.membershipVersion !== room.membershipVersion || details.room.closedAt !== null) {
+        throw new Error(apiMessage(new ApiError(409, 'membership_changed')))
+      }
+    }
+    function confirmedProfile(details: RoomDetails, id: string) {
+      verifyScope(details)
+      intentAtReview.current = details.room
+      const person = details.participants.find((participant) => participant.id === id)
+      if (!person) throw new Error(copy("Список людей змінився. Цього профілю вже немає в кімнаті.", "The participant list has changed. This profile is no longer in the room."))
+      const participant = presentPerson(person)
+      if (participant.departed) throw new Error(copy("Список людей змінився. Цей профіль більше не бере участі в кімнаті.", "The participant list has changed. This profile is no longer taking part in the room."))
+      return participant
+    }
+    if (profileReview) {
+      let details: RoomDetails
+      try { details = await refreshRoom() }
+      catch (failure) {
+        throw new Error(profileReview.confirmedId ? confirmedProfileReadFailed : apiMessage(failure), { cause: failure })
+      }
+      verifyScope(details)
+      setProfileReview(undefined)
+      if (profileReview.confirmedId && profileReview.name === profile.normalized) {
+        return confirmedProfile(details, profileReview.confirmedId)
+      }
+      throw new Error(profileReview.confirmedId
+        ? copy("Список людей оновлено. Перевір ім’я перед наступною дією.", "The participant list has been refreshed. Check the name before continuing.")
+        : uncertainParticipantAddition(details, profileReview.name, language))
+    }
+    let person: Awaited<ReturnType<typeof api.addParticipant>>
+    try {
+      person = await guestSession.scoped(guest, (actor) => api.addParticipant(actor, room.id, profile.display, room.membershipVersion))
+    } catch (failure) {
+      if (!mounted.current) throw failure
+      if (isAmbiguousWrite(failure)) {
+        let details: RoomDetails
+        try { details = await refreshRoom() }
+        catch {
+          if (mounted.current) setProfileReview({ name: profile.normalized })
+          throw new Error(copy("Не вдалося підтвердити додавання чи оновити список. Перед наступною спробою перевір людей у кімнаті.", "Could not confirm the addition or refresh the list. Check the participants before trying again."), { cause: failure })
+        }
+        throw new Error(uncertainParticipantAddition(details, profile.normalized, language), { cause: failure })
+      }
+      if (failure instanceof ApiError && ['name_taken', 'roster_full', 'profile_creation_finalized'].includes(failure.code)) await Promise.allSettled([refreshRoom()])
+      throw new Error(apiMessage(failure), { cause: failure })
+    }
+    if (!mounted.current) throw new Error(apiMessage(new ApiError(409, 'membership_changed')))
+    await queryClient.cancelQueries({ queryKey: roomKey(guest, room.id), exact: true })
+    let details: RoomDetails
+    try {
+      if (!mounted.current) throw new ApiError(409, 'membership_changed')
+      details = await refreshRoom()
+    } catch (failure) {
+      if (!mounted.current || failure instanceof ApiError && ['identity_changed', 'membership_changed'].includes(failure.code)) throw failure
+      setProfileReview({ name: profile.normalized, confirmedId: person.id })
+      throw new Error(confirmedProfileReadFailed, { cause: failure })
+    }
+    return confirmedProfile(details, person.id)
+  }
+
+  const editsExhausted = editLimitRefused || Boolean(initial && data.expenseUsage && data.expenseUsage.edits >= expenseEditLimit)
+
+  function deleteConfirmation(cancel: () => void, closeAfter: (notify: () => void) => void) {
+    return <div className="form-stack">
+      <p>{copy("Витрату «", "The expense “")}{reviewedExpense?.description}{copy("» буде видалено зі списку. Скасувати видалення не можна.", "” will be permanently deleted from the list.")}</p>
+      {lookupFeedback}
+      {!busy && unavailable && <p role="status">{unavailable}</p>}
+      <div className="confirm-actions">
+        <button className="button soft" type="button" disabled={busy} onClick={cancel}>{copy("Скасувати", "Cancel")}</button>
+        <button className="button danger-action" type="button" disabled={busy || pendingMissing || Boolean(unavailable)} aria-busy={pendingAction === 'delete' || undefined}
+          onClick={() => mutate(undefined, closeAfter)}>{copy("Підтвердити видалення", "Confirm deletion")}</button>
+      </div>
+    </div>
+  }
+  const directDelete = confirmDelete === 'card'
+  return <Sheet title={directDelete ? copy("Видалити витрату?", "Delete expense?") : initial ? copy("Редагувати витрату", "Edit expense") : copy("Додати витрату", "Add an expense")} variant={directDelete ? undefined : 'expense'}
+    context={directDelete ? undefined : room.name + ' · ' + participantCount(roster.length, language)} closingDisabled={busy} onClose={closeEditor}>
+    {(cancel, closeAfter) => <>
+      {directDelete ? deleteConfirmation(cancel, closeAfter) : <>
+      <ExpenseForm real expense={initial} roster={roster} viewer={room.participantId}
+        profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || data.finalizedCount > 0 || Boolean(unavailable)}
+        saving={pendingAction === 'save'} refreshingRoster={pendingAction === 'roster'}
+        saveBlocked={Boolean(review) || editsExhausted || createBlocked} onRefreshRoster={unavailable || reviewRosterIncomplete ? undefined : retryRoster}
+        reviewingAddition={Boolean(profileReview)} onAddPerson={addPerson} onSave={(draft) => mutate(draft, closeAfter)} />
+      <div className="form-stack live-expense-feedback">
+        {initial && !unavailable && !editsExhausted && data.expenseUsage && expenseEditLimit - data.expenseUsage.edits <= 5 &&
+          <p role="status">{copy("Залишок редагувань:", "Edits remaining:")} {expenseEditLimit - data.expenseUsage.edits}</p>}
+        {!confirmDelete && !impact && lookupFeedback}
+        {!busy && unavailable && <p role="status">{unavailable}</p>}
+        {!busy && !unavailable && (createBlocked || editLimitRefused && Boolean(overviewError)) && (overviewError ? <div className="form-stack">
+          <p role="alert">{apiMessage(overviewError)}</p>
+          <button className="button soft" type="button" onClick={() => void run('review', async () => { await Promise.allSettled([refreshRoom()]) })}>{copy("Оновити дані кімнати", "Refresh room")}</button>
+        </div> : createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>)}
+        {!busy && !unavailable && !error && editsExhausted && <p role="status">{apiMessage(new ApiError(409, 'beta_edit_limit'))}</p>}
+        {!busy && error && <p className="field-error" role="alert">{error}</p>}
+        {review && (pendingAction !== 'save' && pendingAction !== 'delete') && <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
+          <p role="status">{review.notice}</p>
+          {reviewRosterIncomplete ? <>
+            <p role="status">{copy("Онови список людей, щоб побачити, хто оплатив і хто ділить витрату.", "Refresh the participant list to see who paid and who shares this expense.")}</p>
+            {!unavailable && <button className="button soft" type="button" disabled={busy} aria-busy={pendingAction === 'roster' || undefined}
+              onClick={retryRoster}>{copy("Оновити список людей", "Refresh participant list")}</button>}
+          </> : reviewExpense && <ExpenseValues expense={reviewExpense} roster={roster} viewer={room.participantId} />}
+          {review.expenses && <ul className="list expense-review-list" aria-label={copy("Актуальні витрати", "Current expenses")} tabIndex={0}>
+            {review.expenses.filter(({ deletedAt }) => deletedAt === null).map((expense) => <li key={expense.id}>
+              {expense.description} · <strong className="money">{money(expense.amount)}</strong>
+            </li>)}
+            {!review.expenses.some(({ deletedAt }) => deletedAt === null) && <li>{copy("Немає видимих витрат.", "No expenses to display.")}</li>}
+          </ul>}
+          {!unavailable && (review.expense || review.expenses ?
+            <button className="button soft" type="button" disabled={busy || reviewRosterIncomplete} onClick={() => {
+              if (lock.current || reviewRosterIncomplete) return
+              if (reviewExpense) setReviewedExpense(reviewExpense)
+              else setRequireCreateReview(false)
+              setReview(undefined)
+            }}>{initial ? copy("Переглянув зміни", "I’ve reviewed the changes") : copy("Переглянув список", "I’ve reviewed the list")}</button> :
+            <button className="button soft" type="button" disabled={busy} aria-busy={pendingAction === 'review' || undefined}
+              onClick={() => void run('review', () => checkReview(review.notice))}>{copy("Оновити для перевірки", "Refresh to review")}</button>)}
+        </section>}
+        {initial && !unavailable && <button className="button danger-action expense-delete" type="button" disabled={busy || pendingMissing || Boolean(review)}
+          aria-haspopup="dialog" onClick={() => setConfirmDelete('editor')}>{copy("Видалити витрату", "Delete expense")}</button>}
+      </div>
+      </>}
+      {confirmDelete === 'editor' && <Sheet title={copy("Видалити витрату?", "Delete expense?")} closingDisabled={busy} onClose={() => setConfirmDelete(undefined)}>
+        {(cancelDelete, closeDeleteAfter) => deleteConfirmation(cancelDelete, notify => closeDeleteAfter(() => closeAfter(notify)))}
+      </Sheet>}
+      {impact && <Sheet title={copy("Перевір зміни для колишніх учасників", "Review changes affecting former participants")} closingDisabled={busy} onClose={() => setImpact(undefined)}>
+        {(cancel, closeImpact) => <div className="form-stack">
+          {lookupFeedback}
+          {!busy && unavailable && <p role="status">{unavailable}</p>}
+          <ul className="list">{impact.data.entries.map((entry) => <li key={entry.participantId}>
+            <strong><bdi>{entry.displayName}</bdi></strong>
+            <p>{copy("Частка ·", "Share ·")} {money(entry.before)} → {money(entry.after)}</p>
+            {(entry.receivingBefore > 0 || entry.receivingAfter > 0) &&
+              <p>{copy("До отримання ·", "To receive ·")} {money(entry.receivingBefore)} → {money(entry.receivingAfter)}</p>}
+            {entry.payerAfter && entry.payerBefore !== entry.payerAfter &&
+              <p>{copy("Кому переказати ·", "To send ·")} <bdi>{roster.find(({ id }) => id === entry.payerBefore)?.name}</bdi>
+                {' → '}<bdi>{roster.find(({ id }) => id === entry.payerAfter)?.name}</bdi></p>}
+            {(entry.beforePairs.length > 0 || entry.afterPairs.length > 0) && <div className="form-stack">
+              {([[copy("Було", "Before"), entry.beforePairs], [copy("Буде", "After"), entry.afterPairs]] as const).map(([label, transfers]) => <p key={label}>
+                <strong>{label}</strong>{' · '}{transfers.length ? transfers.map(({ fromParticipantId, toParticipantId, amount }, index) =>
+                  <Fragment key={fromParticipantId + ':' + toParticipantId}>
+                    {index > 0 && ', '}<bdi>{roster.find(({ id }) => id === fromParticipantId)?.name}</bdi>
+                    {' → '}<bdi>{roster.find(({ id }) => id === toParticipantId)?.name}</bdi>{' '}{money(amount)}
+                  </Fragment>)
+                  : copy("Без переказів", "No transfers")}
+              </p>)}
+            </div>}
+          </li>)}</ul>
+          <div className="confirm-actions">
+            <button className="button soft" type="button" onClick={cancel} disabled={busy}>{copy("Скасувати", "Cancel")}</button>
+            <button className="button danger-action" type="button" disabled={busy || pendingMissing || Boolean(unavailable)} aria-busy={busy || undefined}
+              onClick={() => mutate(impact.draft, (notify) => closeImpact(() => impact.finish(notify)), impact.data)}>
+              {copy("Підтвердити зміни", "Confirm changes")}
+            </button>
+          </div>
+        </div>}
+      </Sheet>}
+    </>}
+  </Sheet>
+}

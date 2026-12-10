@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-labelledby="title"><title id="title">Empty expense notebook</title><rect width="360" height="220" rx="24" fill="#FFF7F3"/>
+<path d="M0 170q90-60 183-5t177-10v65H0z" fill="#E7EEDC"/><circle cx="270" cy="48" r="23" fill="#FEE5CA"/>
+<rect x="107" y="37" width="146" height="138" rx="18" fill="#D8CBE8" transform="rotate(8 180 106)"/><rect x="96" y="34" width="146" height="138" rx="18" fill="#FFFFFF" stroke="#ECCFC8" stroke-width="3" transform="rotate(-6 169 103)"/>
+<path d="M124 78h78M124 100h63M124 121h69" stroke="#E8DCD7" stroke-width="8" stroke-linecap="round"/><circle cx="212" cy="135" r="26" fill="#DCECC9"/><path d="m200 134 8 8 15-18" stroke="#517C50" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="m275 110 8-7M292 131l12 1M71 67l-9-8" stroke="#F18E7D" stroke-width="4" stroke-linecap="round"/></svg>

@@ -1,0 +1,68 @@
+// Run against the local Expenses fixture with playwright-cli.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- The CLI invokes this expression.
+async (page) => {
+  const base = page.url().split('#')[0]
+  const check = (ok, message) => { if (!ok) throw new Error(message) }
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 940 : 844 })
+    await page.goto(base + '#expenses')
+    await page.reload()
+    const market = page.locator('.expense-list > li').filter({ hasText: 'Продукти з ринку' })
+    await market.waitFor()
+    const select = market.getByRole('checkbox')
+    check(await market.locator('.expense-flow-senders > li').count() === 3, 'The three participants who owe the payer are listed')
+    check(await market.locator('.expense-flow-own-share').count() === 0, 'Equal splits do not repeat the payer’s own amount')
+    await select.press('Space')
+    const editorButton = market.getByRole('button', { name: /Продукти з ринку/ })
+    await editorButton.press('Enter')
+    const editor = page.getByRole('dialog', { name: 'Редагувати витрату' })
+    check(await editor.getByRole('textbox', { name: 'Сума' }).inputValue() === '850', 'Edit preloads the existing amount')
+    await editor.getByRole('textbox', { name: 'Сума' }).fill('851,03')
+    await editor.getByRole('button', { name: 'Додати до витрати' }).click()
+    const picker = page.getByRole('dialog', { name: 'Хто ділить витрату?' })
+    await picker.locator('label').filter({ hasText: 'Мая' }).click()
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'hidden' })
+    await editor.getByRole('button', { name: 'Зберегти зміни' }).click()
+    await editor.waitFor({ state: 'hidden' })
+    check(await market.getByText('3 людини · без платника', { exact: true }).isVisible(),
+      'Editing the split updates whether it includes the payer')
+    check(await select.isChecked() && await page.getByRole('button', { name: 'Вже пораховані · 2' }).isVisible(), 'Selecting and editing do not finalize anything')
+    check(await market.locator('.expense-flow-own-share').count() === 0 && await market.getByText('Оплатила Мая', { exact: true }).isVisible(), 'A payer excluded from the split has no own share')
+    check(await market.locator('.expense-flow-senders > li').filter({ hasText: '283,68' }).count() === 2
+      && await market.locator('.expense-flow-senders > li').filter({ hasText: '283,67' }).count() === 1, 'Uneven shares conserve the exact amount')
+    check(await market.locator('.expense-flow-recipient').getByText('Отримує 851,03 ₴', { exact: true }).isVisible(),
+      'The recipient total sums the exact uneven shares')
+    await page.getByRole('button', { name: 'Мої розрахунки' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Мої розрахунки' })
+    const outgoing = sheet.locator('.transfer-section-outgoing')
+    const incoming = sheet.locator('.transfer-section-incoming')
+    const total = (section) => section.locator('.transfer-total')
+    check((await total(outgoing).innerText()).replace(/\s/g, '') === '750₴', 'Reports the full expense-derived amount')
+    check((await total(incoming).innerText()).replace(/\s/g, '') === '180₴', 'Incoming totals stay independent')
+    const group = outgoing.locator('.calculation-pair').filter({ hasText: 'Оля' })
+    const outgoingToggle = outgoing.locator('summary').first()
+    const incomingToggle = incoming.locator('summary').first()
+    await outgoingToggle.press('Enter')
+    check(!await group.isVisible() && await total(outgoing).isVisible(), 'A collapsed section keeps its total visible')
+    check(await incoming.locator('.calculation-pair').first().isVisible(), 'Directions collapse independently')
+    await outgoingToggle.press('Enter')
+    await incomingToggle.press('Space')
+    check(!await incoming.locator('.calculation-pair').first().isVisible() && await total(incoming).isVisible(), 'Incoming total persists when collapsed')
+    check(await sheet.getByRole('checkbox').count() === 0, 'Calculations stay read-only')
+    await group.locator('.personal-explanation > summary').press('Enter')
+    await group.getByText('Будинок на вихідні', { exact: true }).waitFor()
+    check(await group.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'Pair details fit at ' + width)
+    await page.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'hidden' })
+  }
+  await page.goto(base + '#closed/expenses')
+  const pending = page.getByRole('region', { name: 'Ще не пораховані' })
+  await pending.getByRole('button', { name: /Продукти з ринку/ }).click()
+  const closed = page.getByRole('dialog', { name: 'Деталі витрати' })
+  await closed.getByText('Ще не пораховано · лише перегляд', { exact: true }).waitFor()
+  check(await closed.getByRole('textbox').count() === 0 && await pending.getByRole('checkbox').count() === 0, 'Closed expenses stay read-only')
+  await page.keyboard.press('Escape')
+  await closed.waitFor({ state: 'hidden' })
+  return { widths: [320, 390, 1440], calculations: 'read-only', keyboardDisclosures: true }
+}

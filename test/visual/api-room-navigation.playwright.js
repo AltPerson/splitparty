@@ -1,0 +1,220 @@
+// Run on a disposable local Worker and D1.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
+async (page) => {
+  const base = new globalThis.URL(page.url()).origin
+  const browser = page.context().browser()
+  const contexts = []
+  const check = (condition, reason) => { if (!condition) throw new Error(reason) }
+  const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: typeof name === 'string' })
+  const request = async (tab, path, status, method = 'GET', data) => {
+    const response = await tab.request.fetch(base + path, { method, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base }, data })
+    check(response.status() === status, path + ' returned ' + response.status())
+    return response.json()
+  }
+  const context = async () => {
+    const instance = await browser.newContext({ viewport: { width: 390, height: 820 }, reducedMotion: 'reduce' })
+    instance.setDefaultTimeout(15000)
+    contexts.push(instance)
+    return instance.newPage()
+  }
+  const focus = async (tab, locator) => locator.and(tab.locator(':focus')).waitFor()
+  try {
+    const [owner, member, device, outside] = await Promise.all([context(), context(), context(), context()])
+    for (const tab of [owner, member, outside]) await request(tab, '/api/session', 201, 'POST')
+    const name = 'Вихідні в Карпатах'
+    const { room, joinCode } = await request(owner, '/api/rooms', 201, 'POST', { name, displayName: 'Влад' })
+    const joined = await request(member, '/api/invitations/join', 201, 'POST', { code: joinCode, displayName: 'Мая' })
+    const path = '/api/rooms/' + room.id
+    const url = base + '/rooms/' + room.id
+    for (const displayName of ['Данило', 'Іра', 'Назар', 'Оля', 'Тарас']) {
+      await request(owner, path + '/participants', 201, 'POST', { displayName })
+    }
+    const list = (await request(member, '/api/rooms', 200)).rooms
+    check(list.length === 1 && list[0].participantCount === 7 && list[0].participantPreview.length === 3, 'List carries bounded roster with total')
+    const { participants } = await request(member, path, 200)
+    check(list[0].participantPreview.join() === participants.slice(0, 3).map(person => person.displayName).join(),
+      'The three names match the room roster order')
+    check((await request(outside, '/api/rooms', 200)).rooms.length === 0, 'Unrelated identity receives no roster preview')
+
+    const listFailure = (route) => route.fulfill({ status: 503, json: { error: { code: 'room_operation_failed' } } })
+    await owner.route(base + '/api/rooms', listFailure)
+    await owner.goto(base)
+    const retryRooms = role(owner, 'button', 'Спробувати ще раз')
+    await retryRooms.waitFor()
+    check(await role(owner, 'link', 'Створити кімнату').count() === 0, 'An unverified membership read does not reveal create')
+    await role(owner, 'button', 'Приєднатися до кімнати').waitFor()
+    await owner.unroute(base + '/api/rooms', listFailure)
+    await retryRooms.click()
+    await role(owner, 'link', 'Увійти до кімнати: ' + name).waitFor()
+
+    await owner.goto(url)
+    const deleteRoom = role(owner, 'button', 'Видалити кімнату')
+    await deleteRoom.waitFor()
+    const invite = role(owner, 'button', 'Запросити друзів')
+    check(await invite.count() === 1, 'Only one invitation action')
+    await owner.setViewportSize({ width: 1440, height: 900 })
+    await role(owner, 'heading', 'Поки немає витрат').waitFor()
+    await owner.screenshot({ path: 'room-organizer-1440.png' })
+    const restBackground = await deleteRoom.evaluate(button => globalThis.getComputedStyle(button).backgroundColor)
+    await deleteRoom.hover()
+    const hover = await deleteRoom.evaluate(button => {
+      const style = globalThis.getComputedStyle(button)
+      return { background: style.backgroundColor, usesDangerColor: style.getPropertyValue('--action-hover') === style.getPropertyValue('--sg-danger-hover') }
+    })
+    check(hover.background !== restBackground && hover.usesDangerColor, 'Delete room uses the danger hover color')
+    await owner.screenshot({ path: 'room-close-hover-1440.png' })
+    await owner.mouse.move(0, 0)
+    await owner.setViewportSize({ width: 390, height: 820 })
+    await invite.press('Enter')
+    const invitation = role(owner, 'dialog', 'Запросити друзів')
+    await invitation.waitFor()
+    await owner.keyboard.press('Escape')
+    await invitation.waitFor({ state: 'hidden' })
+    await focus(owner, invite)
+    await owner.setViewportSize({ width: 1440, height: 900 })
+    await invite.click()
+    const inviteHeading = role(invitation, 'heading', 'Запросити друзів')
+    await inviteHeading.click()
+    check(await invitation.isVisible(), 'An inside click keeps the invitation open')
+    const headingBounds = await inviteHeading.boundingBox()
+    await owner.mouse.move(headingBounds.x + 5, headingBounds.y + 5)
+    await owner.mouse.down()
+    await owner.mouse.move(48, 48, { steps: 5 })
+    await owner.mouse.up()
+    check(await invitation.isVisible(), 'Dragging from the sheet onto the backdrop keeps it open')
+    await owner.mouse.click(48, 48)
+    await invitation.waitFor({ state: 'hidden' })
+    await focus(owner, invite)
+    await owner.setViewportSize({ width: 390, height: 820 })
+    await role(owner, 'link', 'До моїх кімнат').press('Enter')
+    await focus(owner, role(owner, 'heading', 'Мої кімнати'))
+    check(await role(owner, 'link', 'Створити кімнату').count() === 0, 'An active owned room is opened from the membership card')
+    await role(owner, 'img', /^7 людей:/).getByText('+4').waitFor({ state: 'attached' })
+    await owner.screenshot({ path: 'my-rooms-390.png' })
+    await role(owner, 'link', 'Увійти до кімнати: ' + name).press('Enter')
+    await role(owner, 'heading', 'Поки немає витрат').waitFor()
+
+    await member.goto(base)
+    await role(member, 'link', 'Увійти до кімнати: ' + name).waitFor()
+    await role(member, 'link', 'Створити кімнату').waitFor()
+    await role(member, 'link', 'Увійти до кімнати: ' + name).click()
+    await role(member, 'heading', 'Поки немає витрат').waitFor()
+    check(await role(member, 'button', 'Видалити кімнату').count() === 0 &&
+      await role(member, 'button', 'Запросити друзів').count() === 1, 'Joined member can share but cannot close the room')
+    check((await request(member, path, 200)).room.participantId === joined.participantId, 'Returning and reopening preserves membership')
+    await member.setViewportSize({ width: 320, height: 568 })
+    check(await member.locator('html').evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Room fits a short narrow viewport')
+    const addButton = role(member, 'button', 'Додати витрату')
+    await addButton.press('Enter')
+    const draft = role(member, 'dialog', 'Додати витрату')
+    await role(draft, 'textbox', 'Назва витрати').fill('Зберегти чернетку')
+    const expense = (await request(owner, path + '/expenses', 201, 'POST', {
+      description: 'Локальна покупка', amount: 950, payerId: room.participantId, consumerIds: [joined.participantId],
+    })).expense
+    const refreshed = member.waitForResponse(response => response.url().startsWith(base + path + '/expenses?include=active') && response.ok())
+    await member.evaluate(() => {
+      const doc = globalThis.document
+      Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'hidden' })
+      doc.dispatchEvent(new globalThis.Event('visibilitychange', { bubbles: true }))
+      Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'visible' })
+      doc.dispatchEvent(new globalThis.Event('visibilitychange', { bubbles: true }))
+      Reflect.deleteProperty(doc, 'visibilityState')
+    })
+    await refreshed
+    check(await role(draft, 'textbox', 'Назва витрати').inputValue() === 'Зберегти чернетку', 'Tab return preserves unsaved input')
+    await member.keyboard.press('Escape')
+    await role(member, 'heading', expense.description).waitFor()
+
+    await request(owner, path + '/settlements', 201, 'POST', {
+      confirmed: true, selection: [{ expenseId: expense.id, expectedRevision: expense.revision }],
+    })
+    const offline = member.context()
+    await offline.setOffline(true)
+    await member.waitForFunction(() => !globalThis.navigator.onLine)
+    await offline.setOffline(false)
+    await role(member, 'heading', 'Фінальний підрахунок збережено').waitFor()
+    await member.screenshot({ path: 'no-pending-320.png' })
+    await deleteRoom.press('Enter')
+    const deletion = role(owner, 'dialog', 'Видалити кімнату?')
+    await role(deletion, 'button', 'Скасувати').press('Enter')
+    await deletion.waitFor({ state: 'hidden' })
+    await focus(owner, deleteRoom)
+    await role(owner, 'button', 'Вже пораховані · 1').click()
+    await role(owner, 'dialog', 'Вже пораховані').waitFor()
+    await owner.keyboard.press('Escape')
+
+    await member.reload()
+    const peopleButton = role(member, 'button', /^Люди,/)
+    await peopleButton.press('Enter')
+    const people = role(member, 'dialog', 'Люди')
+    const transfer = role(member, 'button', 'Доступ до профілю')
+    await people.waitFor()
+    await member.keyboard.press('Escape')
+    await people.waitFor({ state: 'hidden' })
+    await transfer.press('Enter')
+    const manage = role(member, 'dialog', 'Доступ до профілю')
+    await manage.waitFor()
+    await member.keyboard.press('Escape')
+    await focus(member, transfer)
+    await member.setViewportSize({ width: 390, height: 820 })
+    await peopleButton.press('Enter')
+    await member.screenshot({ path: 'people-transfer-390.png' })
+    await member.keyboard.press('Escape')
+    await people.waitFor({ state: 'hidden' })
+    await transfer.press('Enter')
+    await role(manage, 'button', /^Перенести доступ/).press('Enter')
+    const recovery = await role(member, 'dialog', 'Перенесення доступу').locator('code').textContent()
+    await device.goto(recovery)
+    const prompt = role(device, 'dialog', 'Відновити доступ')
+    await focus(device, role(prompt, 'heading', 'Відновити доступ'))
+    check(await role(device, 'link', 'Увійти до кімнати: ' + name).count() === 0, 'No room is exposed before redemption')
+    await device.screenshot({ path: 'recovery-overlay-390.png' })
+    await role(prompt, 'button', 'Скасувати').press('Enter')
+    await device.waitForURL(base + '/')
+    check(await role(device, 'link', 'Увійти до кімнати: ' + name).count() === 0, 'Anonymous cancellation leaves rooms private')
+    const separateRoom = 'Моя окрема кімната'
+    await request(outside, '/api/rooms', 201, 'POST', { name: separateRoom, displayName: 'Софія' })
+    await outside.goto(recovery)
+    await role(outside, 'dialog', 'Відновити доступ').waitFor()
+    check(await outside.locator('#my-rooms').count() === 0, 'The recipient home remains private behind the dialog')
+    await outside.keyboard.press('Escape')
+    await role(outside, 'link', 'Увійти до кімнати: ' + separateRoom).waitFor()
+    check(await role(outside, 'link', 'Увійти до кімнати: ' + name).count() === 0, 'Cancel preserves a signed-in recipient’s original memberships')
+    await device.goto(recovery)
+    await role(prompt, 'button', 'Підтвердити перенесення').press('Enter')
+    await role(device, 'link', 'Увійти до кімнати: ' + name).waitFor()
+    const oldSession = await member.request.get(base + '/api/session')
+    check(oldSession.status() === 401, 'Recovery invalidates the earlier session')
+
+    const showEmptyCalculations = async (tab, roomId, heading, guidance) => {
+      await tab.goto(base + '/rooms/' + roomId)
+      await role(tab, 'heading', heading).waitFor()
+      await role(tab, 'button', 'Мої розрахунки').press('Enter')
+      const calculations = role(tab, 'dialog', 'Мої розрахунки')
+      await role(calculations, 'heading', 'Ще немає підтверджених сум').waitFor()
+      await calculations.getByText(guidance, { exact: true }).waitFor()
+      check(await calculations.getByRole('checkbox').count() === 0, 'Unconfirmed expenses have no payment control')
+      await tab.keyboard.press('Escape')
+      await calculations.waitFor({ state: 'hidden' })
+    }
+    const openCopy = 'Розрахунки з’являться після підтвердження витрат організатором.'
+    const emptyOwner = await context()
+    await request(emptyOwner, '/api/session', 201, 'POST')
+    const empty = (await request(emptyOwner, '/api/rooms', 201, 'POST', { name: 'Порожня кімната', displayName: 'Влад' })).room
+    await showEmptyCalculations(emptyOwner, empty.id, 'Поки немає витрат', openCopy)
+    const draftOwner = await context()
+    await request(draftOwner, '/api/session', 201, 'POST')
+    const onlyDeleted = (await request(draftOwner, '/api/rooms', 201, 'POST', { name: 'Видалена чернетка', displayName: 'Влад' })).room
+    const expensesPath = '/api/rooms/' + onlyDeleted.id + '/expenses'
+    const { expense: deletedDraft } = await request(draftOwner, expensesPath, 201, 'POST', {
+      description: 'Чернетка', amount: 101, payerId: onlyDeleted.participantId, consumerIds: [onlyDeleted.participantId],
+    })
+    await showEmptyCalculations(draftOwner, onlyDeleted.id, 'Ще не пораховані', 'Є витрати з твоєю участю, які ще не порахували.')
+    await request(draftOwner, expensesPath + '/' + deletedDraft.id, 200, 'DELETE', { expectedRevision: deletedDraft.revision })
+    await showEmptyCalculations(draftOwner, onlyDeleted.id, 'Поки немає витрат', openCopy)
+    return { boundedRoster: true, unverifiedMembershipRetry: true, roomPermissions: true, deleteHover: true, returnFocus: true, draft: true, visibility: true,
+      reconnect: true, cancelledDeletion: true, emptyCalculationsGuidance: true, memberRecovery: true, privateBeforeConfirmation: true }
+  } finally {
+    await Promise.all(contexts.map(instance => instance.close()))
+  }
+}

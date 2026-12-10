@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "app",
+  "account_id": "00000000000000000000000000000000",
+  "main": "./worker/public.ts",
+  "compatibility_date": "2026-11-23",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [],
+  "vars": {
+    "ROOM_DAILY_CREATION_LIMIT": "5"
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM_SYNC",
+        "class_name": "RoomSync"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-room-sync",
+      "new_sqlite_classes": [
+        "RoomSync"
+      ]
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "splitparty-public-rehearsal",
+      "database_id": "00000000-0000-4000-8000-000000000005",
+      "remote": false,
+      "migrations_dir": "./migrations"
+    }
+  ],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true,
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}

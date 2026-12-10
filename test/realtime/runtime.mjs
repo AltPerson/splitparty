@@ -1,0 +1,116 @@
+// Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
+import { createRequire } from 'node:module'
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import { resolve, join, extname, sep } from 'node:path'
+import { fileURLToPath, URL } from 'node:url'
+import { createServer } from 'node:http'
+import { Buffer } from 'node:buffer'
+
+export const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+export const require = createRequire(join(source, 'package.json'))
+
+export async function startRuntime() {
+  const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
+  const { unstable_splitSqlQuery } = require('wrangler')
+  const { build } = require('esbuild')
+  const { WebSocket, WebSocketServer } = require('ws')
+  const script = (await build({ entryPoints: [join(source, 'test/realtime/worker.ts')], bundle: true,
+    write: false, format: 'esm', platform: 'neutral', external: ['node:*'] })).outputFiles[0].text
+  const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'realtime', modules: true, script,
+    compatibilityDate: '2026-11-23', compatibilityFlags: ['nodejs_als'], d1Databases: { DB: 'realtime' },
+    durableObjects: { ROOM_SYNC: { className: 'TestRoomSync', useSQLite: true } },
+    bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] }))
+  const db = await mf.getD1Database('DB', 'realtime')
+  const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
+  for (const file of migrations) {
+    await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
+  }
+  const requests = []
+  const assets = join(source, 'dist/client')
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+    '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
+  let origin
+  const server = createServer(async (request, reply) => {
+    try {
+      const url = new URL(request.url, origin)
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__sync/')) {
+        const chunks = []
+        for await (const chunk of request) chunks.push(chunk)
+        const response = await mf.dispatchFetch(url.href, { method: request.method, headers: request.headers,
+          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) })
+        requests.push({ path: url.pathname + url.search, method: request.method, status: response.status,
+          meter: JSON.parse(response.headers.get('X-Test-Realtime') ?? 'null') })
+        reply.statusCode = response.status
+        for (const [key, value] of response.headers) if (key !== 'set-cookie') reply.setHeader(key, value)
+        const cookies = response.headers.getSetCookie()
+        if (cookies.length) reply.setHeader('Set-Cookie', cookies)
+        reply.end(Buffer.from(await response.arrayBuffer()))
+        return
+      }
+      let path = resolve(assets, '.' + decodeURIComponent(url.pathname))
+      if (!path.startsWith(assets + sep) && path !== assets) { reply.writeHead(400).end(); return }
+      if (!existsSync(path) || !statSync(path).isFile()) path = join(assets, 'index.html')
+      reply.setHeader('Content-Type', types[extname(path)] ?? 'application/octet-stream')
+      reply.setHeader('Cache-Control', 'no-store')
+      reply.end(readFileSync(path))
+    } catch (error) { reply.writeHead(500).end(String(error)) }
+  })
+  const wsServer = new WebSocketServer({ noServer: true, handleProtocols: () => 'splitparty.room.v1' })
+  const workerOrigin = (await mf.ready).origin
+  server.on('upgrade', (request, socket, head) => {
+    const target = new URL(request.url, workerOrigin)
+    target.protocol = target.protocol.replace('http', 'ws')
+    const protocols = request.headers['sec-websocket-protocol']?.split(',').map(value => value.trim())
+    const upstream = new WebSocket(target, protocols, { headers: {
+      ...request.headers,
+      host: target.host,
+      // Translate only the valid loopback origin; an attacker Origin stays invalid.
+      origin: request.headers.origin === origin ? workerOrigin : request.headers.origin,
+    } })
+    let client
+    const queued = []
+    upstream.on('message', (data, binary) => {
+      if (client?.readyState === 1) client.send(data, { binary })
+      else queued.push({ data, binary })
+    })
+    upstream.on('upgrade', response => {
+      requests.push({ path: request.url, method: 'GET', status: 101,
+        meter: JSON.parse(response.headers['x-test-realtime'] ?? 'null') })
+      wsServer.handleUpgrade(request, socket, head, accepted => {
+        client = accepted
+        client.on('message', (data, binary) => { if (upstream.readyState === 1) upstream.send(data, { binary }) })
+        client.on('close', (code, reason) => {
+          if (upstream.readyState === 1) upstream.close([1005,1006].includes(code) ? 1000 : code, reason.toString())
+        })
+        client.on('error', () => upstream.terminate())
+        for (const item of queued) client.send(item.data, { binary: item.binary })
+        queued.length = 0
+      })
+    })
+    upstream.on('unexpected-response', (_request, response) => {
+      requests.push({ path: request.url, method: 'GET', status: response.statusCode,
+        meter: JSON.parse(response.headers['x-test-realtime'] ?? 'null') })
+      response.resume()
+      socket.end(`HTTP/1.1 ${response.statusCode} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      upstream.terminate()
+    })
+    upstream.on('close', (code, reason) => {
+      if (client?.readyState === 1) client.close([1005,1006].includes(code) ? 1000 : code, reason.toString())
+      else if (!client) socket.destroy()
+    })
+    upstream.on('error', () => {
+      if (client?.readyState === 1) client.close(1011, 'Local proxy error')
+      else if (!client) socket.destroy()
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  origin = 'http://127.0.0.1:' + server.address().port
+  return { mf, db, origin, workerOrigin, requests, migrations: migrations.length,
+    control: async (room, action) => (await mf.dispatchFetch(`${origin}/__sync/${room}/${action}`)).json(),
+    async close() {
+      for (const socket of wsServer.clients) socket.terminate()
+      server.closeIdleConnections()
+      await new Promise(resolve => server.close(resolve))
+      await mf.dispose()
+    } }
+}

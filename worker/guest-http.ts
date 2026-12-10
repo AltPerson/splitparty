@@ -1,0 +1,262 @@
+import { accessOptions, accessStatus, changeRecovery, createGuest, identifyGuest, issueAccess, maxActiveSessions,
+  previewAccess, redeemRecovery, resolveGuest, revokeAccess, revokeSession } from './guest-store'
+import type { SessionPolicy } from './guest-store'
+import { accessPath, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
+import { apiError as error, exactKeys, expectedGuestError, isRecord, newSecret, privateHeaders, readBody, readJson,
+  requestGuard, secretPattern, validId } from './http-security'
+
+export type GuestEnv = {
+  DB: D1Database
+  ROOM_SYNC?: DurableObjectNamespace
+  ALLOW_LOCAL_HTTP?: string
+  SESSION_IDLE_SECONDS?: string
+  SESSION_ABSOLUTE_SECONDS?: string
+  RECOVERY_TTL_SECONDS?: string
+  ROOM_DAILY_CREATION_LIMIT?: string
+}
+
+const routes = {
+  '/api/session': 'GET, POST, DELETE',
+  '/api/session/status': 'GET',
+  '/api/recovery': 'POST, DELETE',
+  '/api/recovery/redeem': 'POST',
+  '/api/profile-access': 'GET, POST, DELETE',
+  '/api/profile-access/preview': 'POST',
+  '/api/profile-access/redeem': 'POST',
+  '/api/profile-access/status': 'GET',
+} as const
+type GuestRoute = keyof typeof routes
+
+export function isGuestRoute(path: string): path is GuestRoute {
+  return Object.hasOwn(routes, path)
+}
+
+function duration(value: string | undefined, days: number, now: number) {
+  if (value === undefined) return days * 86_400
+  const seconds = Number(value)
+  if (!/^\d+$/.test(value) || seconds < 1 || !Number.isSafeInteger(now + seconds)) {
+    throw new Error('Invalid credential lifetime')
+  }
+  return seconds
+}
+
+export async function hashSecret(secret: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function readCookie(request: Request, name: string) {
+  const prefix = `${name}=`
+  const cookies = (request.headers.get('Cookie') ?? '').split(';')
+    .map((part) => part.trim()).filter((part) => part.startsWith(prefix))
+  if (cookies.length !== 1) return
+  const secret = cookies[0].slice(prefix.length)
+  if (secretPattern.test(secret)) return secret
+}
+
+function sessionCookie(name: string, secure: boolean, secret: string, age: number) {
+  return `${name}=${secret}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
+}
+
+function nameForTransport(secure: boolean) {
+  return secure ? '__Host-splitparty' : 'splitparty-dev'
+}
+
+async function sessionHash(request: Request, secure: boolean) {
+  const cookie = readCookie(request, nameForTransport(secure))
+  return cookie ? hashSecret(cookie) : undefined
+}
+
+const connectHash = (token: string) => hashSecret(`splitparty:profile-connect:v1:${token}`)
+const receiverProof = (token: string, hash: string) => hashSecret(`splitparty:access-receiver:v1:${token}:${hash}`)
+const reply = (data: object, status = 200) => Response.json(data, { status, headers: privateHeaders })
+
+async function profileAccess(request: Request, url: URL, path: GuestRoute, env: GuestEnv,
+  hash: string | undefined, policy: SessionPolicy) {
+  const db = env.DB
+  const { method } = request
+  const body = method === 'GET' ? null : await readJson(request, 512)
+  if (body instanceof Response) return body
+  if (method === 'GET' && !(await readBody(request, 0))) return error(400, 'unexpected_body')
+  if (url.search) return error(400, 'unexpected_query')
+  const data = body?.value
+  const preview = path === '/api/profile-access/preview'
+  if (preview || path === '/api/profile-access/redeem') {
+    if (!isRecord(data) || !exactKeys(data, ...(preview ? ['token'] : ['token', 'receiver'])) ||
+      typeof data.token !== 'string' || !secretPattern.test(data.token)) return error(400, 'invalid_body')
+    const token = data.token
+    const hashes = { transfer: await hashSecret(token), connect: await connectHash(token) }
+    if (preview) {
+      const plan = await previewAccess(db, hashes, hash ?? null)
+      if (!plan) return error(400, 'invalid_recovery')
+      const receiver = plan.receiver === 'anonymous' ? { kind: plan.receiver }
+        : { kind: plan.receiver, proof: await receiverProof(token, hash!) }
+      return reply({ purpose: plan.purpose, receiver })
+    }
+    if (!isAccessReceiver(data.receiver)) return error(400, 'invalid_body')
+    const { kind } = data.receiver
+    if (kind !== 'anonymous' && (!hash || data.receiver.proof !== await receiverProof(token, hash))) {
+      return error(409, 'receiver_changed')
+    }
+    const secret = newSecret()
+    const issued = await redeemRecovery(db, hashes, await hashSecret(secret), policy, { hash: hash ?? null, kind })
+    if ('code' in issued) return error(issued.code === 'invalid_recovery' ? 400 : 409, issued.code!)
+    const secure = url.protocol === 'https:'
+    return Response.json({ guestId: issued.guest_id, purpose: issued.purpose }, {
+      headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(nameForTransport(secure), secure, secret, policy.absolute) },
+    })
+  }
+
+  if (!hash) return error(401, 'session_required')
+  const guestId = request.headers.get('X-Expected-Guest-Id')
+  if (!validId(guestId)) return error(400, 'invalid_expected_guest')
+  const actor = { hash, guestId }
+  if (path === '/api/profile-access/status') {
+    const id = request.headers.get('X-Profile-Access-Credential-Id')
+    if (!validId(id)) return error(400, 'invalid_credential_id')
+    const result = await accessStatus(db, actor, id!)
+    if (!result) return error(401, 'session_required')
+    const mismatch = expectedGuestError(request, result.guest_id)
+    return mismatch ?? (result.state ? reply({ state: result.state }) : error(404, 'credential_unavailable'))
+  }
+  if (method === 'POST') {
+    if (!isRecord(data) || !exactKeys(data, 'purpose') || !isAccessPurpose(data.purpose)) return error(400, 'invalid_body')
+    const { purpose } = data
+    const secret = newSecret()
+    const credentialId = crypto.randomUUID()
+    const issued = await issueAccess(db, actor, purpose, await (purpose === 'connect' ? connectHash(secret) : hashSecret(secret)),
+      credentialId)
+    if (issued) {
+      const link = new URL(accessPath(purpose), url.origin)
+      link.hash = secret
+      return reply({ purpose, url: link.href, expiresAt: issued.expires_at, credentialId }, 201)
+    }
+  }
+  if (method === 'DELETE') {
+    if (!isRecord(data) || !exactKeys(data, 'credentialId') ||
+      (data.credentialId !== null && !validId(data.credentialId))) return error(400, 'invalid_body')
+    const result = await revokeAccess(db, actor, data.credentialId as string | null)
+    if (result.meta.changes) return new Response(null, { status: 204, headers: privateHeaders })
+  }
+  const current = await accessOptions(db, hash)
+  if (!current) return error(401, 'session_required')
+  const mismatch = expectedGuestError(request, current.guest_id)
+  if (mismatch) return mismatch
+  if (method === 'DELETE') return new Response(null, { status: 204, headers: privateHeaders })
+  const retryAfter = { connect: current.connect_retry_after, transfer: current.transfer_retry_after }
+  if (method === 'POST') {
+    if (!isRecord(data) || !isAccessPurpose(data.purpose)) return error(400, 'invalid_body')
+    if (data.purpose === 'connect' && current.active_sessions >= maxActiveSessions) return error(409, 'active_session_limit')
+    return error(429, 'profile_access_cooldown', { 'Retry-After': String(Math.max(1, retryAfter[data.purpose])) })
+  }
+  return reply({ activeSessions: current.active_sessions, maxActiveSessions, retryAfter })
+}
+
+export function explicitReadActivity(request: Request, url: URL) {
+  if (request.method !== 'GET' || request.headers.get('X-Session-Activity') !== 'explicit') return false
+  const origin = request.headers.get('Origin')
+  const site = request.headers.get('Sec-Fetch-Site')
+  return origin === null ? site === 'same-origin' : origin === url.origin && (site === null || site === 'same-origin')
+}
+
+export async function authenticatedSession(request: Request, url: URL, env: GuestEnv, renew = false) {
+  const hash = await sessionHash(request, url.protocol === 'https:')
+  if (!hash) return
+  const now = Math.floor(Date.now() / 1000)
+  const expected = request.headers.get('X-Expected-Guest-Id')
+  const mayRenew = renew && (validId(expected) || expected === null && request.method !== 'GET')
+  const guest = await (mayRenew ? resolveGuest(env.DB, hash, now, duration(env.SESSION_IDLE_SECONDS, 30, now), expected ?? undefined)
+    : identifyGuest(env.DB, hash, now))
+  if (guest) return { guestId: guest.guest_id, hash }
+}
+
+async function recoveryInput(request: Request): Promise<string | Response> {
+  const parsed = await readJson(request, 512)
+  if (parsed instanceof Response) return parsed
+  const data = parsed.value
+  if (isRecord(data) && Object.keys(data).length === 1
+    && typeof data.token === 'string' && secretPattern.test(data.token)) return data.token
+  return error(400, 'invalid_body')
+}
+
+export async function handleGuest(request: Request, url: URL, path: GuestRoute, env?: GuestEnv) {
+  const { method } = request
+  const rejected = requestGuard(request, url, routes[path], env?.ALLOW_LOCAL_HTTP)
+  if (rejected) return rejected
+  const secure = url.protocol === 'https:'
+  if (!env?.DB) return error(503, 'identity_unavailable')
+
+  const cookieName = nameForTransport(secure)
+  try {
+    const isProfileAccess = path.startsWith('/api/profile-access')
+    if (!isProfileAccess && path !== '/api/recovery/redeem' && !(await readBody(request, 0))) return error(400, 'unexpected_body')
+    const credentialInput = path === '/api/recovery/redeem' ? await recoveryInput(request) : undefined
+    if (credentialInput instanceof Response) return credentialInput
+    const now = Math.floor(Date.now() / 1000)
+    const db = env.DB
+    if (path === '/api/session/status') {
+      const hash = await sessionHash(request, secure)
+      const guest = hash && await identifyGuest(db, hash, now)
+      if (!guest) return error(401, 'session_required')
+      if (!request.headers.has('X-Expected-Guest-Id')) return error(400, 'invalid_expected_guest')
+      const mismatch = expectedGuestError(request, guest.guest_id)
+      return mismatch ?? Response.json({ guestId: guest.guest_id }, { headers: privateHeaders })
+    }
+    const policy: SessionPolicy = {
+      idle: duration(env.SESSION_IDLE_SECONDS, 30, now),
+      absolute: duration(env.SESSION_ABSOLUTE_SECONDS, 90, now),
+      recovery: duration(env.RECOVERY_TTL_SECONDS, 90, now),
+    }
+    if (isProfileAccess) return await profileAccess(request, url, path, env, await sessionHash(request, secure), policy)
+    if (credentialInput) {
+      const secret = newSecret()
+      const issued = await redeemRecovery(db, { transfer: await hashSecret(credentialInput), connect: null },
+        await hashSecret(secret), policy, undefined)
+      if ('code' in issued) return error(400, 'invalid_recovery')
+      return Response.json({ guestId: issued.guest_id }, {
+        headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, secret, policy.absolute) },
+      })
+    }
+
+    const session = await sessionHash(request, secure)
+    if (path === '/api/session') {
+      if (method === 'DELETE') {
+        if (session) await revokeSession(db, session, now)
+        return new Response(null, {
+          status: 204, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, '', 0) },
+        })
+      }
+      const expected = request.headers.get('X-Expected-Guest-Id')
+      const mayRenew = (method === 'POST' || explicitReadActivity(request, url)) && (expected === null || validId(expected))
+      const existing = !session ? null : mayRenew ? await resolveGuest(db, session, now, policy.idle, expected ?? undefined)
+        : await identifyGuest(db, session, now)
+      if (existing) return expectedGuestError(request, existing.guest_id) ?? reply({ guestId: existing.guest_id })
+      if (method === 'GET') return error(401, 'session_required')
+      const secret = newSecret()
+      const guestId = await createGuest(db, await hashSecret(secret), now, policy)
+      return Response.json({ guestId }, {
+        status: 201, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, secret, policy.absolute) },
+      })
+    }
+
+    if (!session) return error(401, 'session_required')
+    if (request.headers.has('X-Expected-Guest-Id')) {
+      const actor = await identifyGuest(db, session, now)
+      if (!actor) return error(401, 'session_required')
+      const mismatch = expectedGuestError(request, actor.guest_id)
+      if (mismatch) return mismatch
+    }
+    const credential = method === 'POST' ? newSecret() : undefined
+    const changed = await changeRecovery(db, session, now, policy, credential && await hashSecret(credential))
+    if (!changed) return error(401, 'session_required')
+    if (!credential) return new Response(null, { status: 204, headers: privateHeaders })
+    const link = new URL('/recover', url.origin)
+    link.hash = credential
+    return Response.json({ recoveryUrl: link.href, expiresAt: now + policy.recovery }, {
+      status: 201, headers: privateHeaders,
+    })
+  } catch {
+    // Do not expose D1 errors, request bodies, URL fragments, or credentials.
+    return error(500, 'identity_operation_failed')
+  }
+}

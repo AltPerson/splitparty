@@ -1,0 +1,32 @@
+name: splitparty-public
+
+services:
+  app:
+    image: node:22-bookworm
+    working_dir: /app
+    init: true
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - .:/app
+      - type: volume
+        source: node_modules
+        target: /app/node_modules
+        volume:
+          nocopy: true
+    command:
+      - sh
+      - -ec
+      - |
+        fingerprint="$$(node --version) $$(sha256sum package.json package-lock.json)"
+        stamp=node_modules/.splitparty-install
+        if [ ! -x node_modules/.bin/vite ] || [ ! -f "$$stamp" ] || [ "$$(cat "$$stamp")" != "$$fingerprint" ]; then
+          npm ci
+          printf '%s\n' "$$fingerprint" > "$$stamp"
+        fi
+        exec node node_modules/vite/bin/vite.js --host 0.0.0.0 --port 5173 --strictPort
+
+volumes:
+  node_modules:

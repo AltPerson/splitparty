@@ -1,0 +1,140 @@
+// Run against a local Worker with a clean D1. Uses three daily room creations.
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI entry
+async (page) => {
+  const origin = new globalThis.URL(page.url()).origin
+  if (new globalThis.URL(origin).hostname !== '127.0.0.1') throw new Error('Local Worker required')
+  const browser = page.context().browser()
+  const contexts = []
+  const assert = (condition, reason) => { if (!condition) throw new Error(reason) }
+  async function request(ctx, path, method = 'GET', data, status = 200, headers = {}) {
+    const response = await ctx.request.fetch(origin + path, {method, data, headers: {
+      Origin: origin, 'X-SplitParty-Finance':'expense-allocation-v4', ...headers,
+    }})
+    const body = await response.json()
+    assert([status].flat().includes(response.status()), method+' '+path+' '+response.status()+' '+JSON.stringify(body))
+    return body
+  }
+  async function guest() {
+    const ctx = await browser.newContext()
+    contexts.push(ctx)
+    await request(ctx,'/api/session','POST',undefined,201)
+    return ctx
+  }
+  const create = (ctx,name) => request(ctx,'/api/rooms','POST',{name,displayName:'Власник'},201)
+  try {
+    const [owner,member,competitor] = await Promise.all([guest(),guest(),guest()])
+    const {room,invitationUrl} = await create(owner,'Пізній вхід')
+    const root = '/api/rooms/'+room.id
+    const token = new globalThis.URL(invitationUrl).hash.slice(1)
+    const issue = async id => (await request(owner,root+'/profile-invitation','POST',{participantId:id},201)).invitationUrl
+    const max = await request(owner,root+'/participants','POST',{displayName:'Макс'},201)
+    const extra = await request(owner,root+'/participants','POST',{displayName:'Іра'},201)
+    for(let i=3;i<15;i++) await request(owner,root+'/participants','POST',{displayName:'Гість '+i},201)
+    const before = await request(owner,root)
+    const expense = {description:'Вечеря',payerId:room.participantId,consumerIds:[room.participantId,max.id],amount:10000}
+    const headers = { 'X-Membership-Version':String(before.room.membershipVersion),'X-Roster-Version':String(before.room.rosterVersion) }
+    const {expense:saved} = await request(owner,root+'/expenses','POST',expense,201,headers)
+    const final = {confirmed:true,selection:[{expenseId:saved.id,expectedRevision:saved.revision}]}
+    const {round} = await request(owner,root+'/settlements','POST',final,201,headers)
+    const audit = () => request(owner,root+'/settlements/'+round.id)
+    const sealed = await audit()
+    const ownCalc = await request(owner,root+'/calculations')
+    assert((await request(member,'/api/invitations/preview','POST',{token,versioned:true},409)).error.code==='profile_invitation_required','Missing private admission refusal')
+    const outsider = await guest()
+    assert((await request(outsider,'/api/invitations/join','POST',{token,displayName:'Новий'},409)).error.code==='profile_creation_finalized','Join must reject new profiles')
+    assert((await request(owner,root+'/participants','POST',{displayName:'Новий'},409)).error.code==='profile_creation_finalized','Inline/free profile creation must be sealed')
+    const tab = await member.newPage()
+    await tab.setViewportSize({width:320,height:720})
+    await tab.goto(await issue(max.id))
+    await tab.getByRole('dialog',{name:'Приєднатися до кімнати'}).waitFor()
+    assert(await tab.getByRole('radio').count()===0,'Guest may not select a different profile')
+    await tab.getByRole('region',{name:'Уже в кімнаті · 1'}).getByText('Власник',{exact:true}).waitFor()
+    assert(await tab.getByText('Іра',{exact:true}).count()===0,'Other free profiles must not be shown')
+    await tab.getByRole('button',{name:'Приєднатися як Макс',exact:true}).click()
+    await tab.waitForURL(origin+'/rooms/'+room.id)
+    await tab.getByRole('button',{name:'Мої розрахунки'}).click()
+    await tab.getByRole('dialog',{name:'Мої розрахунки'}).getByText('Власник',{exact:false}).first().waitFor()
+    await tab.keyboard.press('Escape')
+    const after = await request(member,root)
+    assert(after.room.participantId===max.id && after.participants.length===15 && after.room.createdAt===before.room.createdAt,'Claim changed identity, count or lifetime')
+    assert((await request(member,root+'/calculations')).pairs.some(p=>p.outgoing===5000),'Wrong personal calculation')
+    assert(JSON.stringify(await audit())===JSON.stringify(sealed),'Sealed settlement changed')
+    assert(JSON.stringify((await request(owner,root+'/calculations')).pairs)===JSON.stringify(ownCalc.pairs),'Owner balance changed')
+    await request(member,root+'/delete','POST',undefined,403)
+    await request(owner,root+'/expenses','POST',expense,409,headers)
+    await request(owner,root+'/expenses/'+saved.id,'PATCH',{...expense,amount:10002,expectedRevision:1},409,headers)
+    await request(owner,root+'/expenses/'+saved.id,'DELETE',{expectedRevision:1},409,headers)
+    await request(owner,root+'/settlements','POST',final,409,headers)
+    const profileToken = new globalThis.URL(await issue(extra.id)).hash.slice('#profile-'.length)
+    const results=await Promise.all([outsider,competitor].map(ctx=>request(ctx,'/api/invitations/join','POST',{profileToken},[200,404])))
+    assert(results.filter(body=>body.participantId===extra.id).length===1,'Exactly one claimant must win')
+    const ownerTab=await owner.newPage()
+    await ownerTab.goto(origin+'/rooms/'+room.id)
+    await ownerTab.getByRole('button',{name:'Видалити кімнату',exact:true}).click()
+    const dialog=ownerTab.getByRole('dialog',{name:'Видалити кімнату?'})
+    let posts=0, reads=0
+    await ownerTab.route('**'+root+'/delete',async route=>{
+      if(route.request().method()==='GET'){ reads++;return route.continue() }
+      posts++
+      const response=await route.fetch()
+      assert(response.ok(),'Server did not accept deletion')
+      await route.abort('failed')
+    })
+    await dialog.getByRole('button',{name:'Видалити кімнату'}).click()
+    await dialog.getByRole('button',{name:'Перевірити стан'}).click()
+    await dialog.getByRole('button',{name:'Готово'}).click()
+    assert(posts===1 && reads===1,'Delete was replayed or not reconciled by GET')
+    await ownerTab.waitForURL(origin+'/')
+    for (const suffix of ['', '/calculations','/expenses','/settlements','/invitation']) await request(member,root+suffix,'GET',undefined,404)
+    await request(competitor,'/api/invitations/preview','POST',{token},404)
+    await request(competitor,'/api/invitations/join','POST',{profileToken},404)
+    const allowance=await request(owner,'/api/rooms/allowance')
+    assert(allowance.remaining===0 && allowance.resetAt===room.createdAt+86400,'Delete refunded creation')
+    const otherOwner=await guest()
+    const blockedRoom=await create(otherOwner,'Ще одна')
+    const pendingOwner=await guest()
+    const pending=await create(pendingOwner,'З чернеткою')
+    const pendingPath='/api/rooms/'+pending.room.id
+    const fullToken=new globalThis.URL(blockedRoom.invitationUrl).hash.slice(1)
+    await request(member,'/api/invitations/join','POST',{token:fullToken,displayName:'Макс'},201)
+    const soloPath='/api/rooms/'+blockedRoom.room.id
+    const soloExpense=await request(otherOwner,soloPath+'/expenses','POST',{...expense,payerId:blockedRoom.room.participantId,consumerIds:[blockedRoom.room.participantId]},201)
+    const observer=await guest()
+    await request(observer,'/api/invitations/join','POST',{token:fullToken,displayName:'Оля'},201)
+    const stale=await observer.newPage()
+    // Keep the form on its pre-final snapshot to exercise the server refusal.
+    await stale.routeWebSocket('**'+soloPath+'/live', () => {})
+    await stale.goto(origin+'/rooms/'+blockedRoom.room.id)
+    await stale.getByRole('button',{name:'Додати людину'}).click()
+    const addDialog=stale.getByRole('dialog',{name:'Додати людину'})
+    await addDialog.getByRole('textbox').fill('Після фіналу')
+    let writes=0
+    stale.on('request',req=>{
+      if(req.method()==='POST' && req.url()===origin+soloPath+'/participants') writes++
+    })
+    await request(otherOwner,soloPath+'/settlements','POST',{confirmed:true,selection:[{expenseId:soloExpense.expense.id,expectedRevision:soloExpense.expense.revision}]},201)
+    const [refusal] = await Promise.all([
+      stale.waitForResponse(res=>res.url()===origin+soloPath+'/participants' && res.request().method()==='POST'),
+      addDialog.getByRole('button',{name:'Додати',exact:true}).click(),
+    ])
+    assert((await refusal.json()).error.code==='profile_creation_finalized','Stale form should receive the domain refusal')
+    await addDialog.waitFor({state:'hidden',timeout:5000})
+    await stale.getByText('Пораховано',{exact:true}).waitFor()
+    assert(writes===1 && await stale.getByRole('button',{name:'Додати людину'}).count()===0,'Refused form should refresh without a second write')
+    const visitor=await (await guest()).newPage()
+    await visitor.goto(blockedRoom.invitationUrl)
+    await visitor.getByRole('region',{name:'Стан відкриття сторінки'}).getByText('Кімната недоступна.',{exact:true}).waitFor()
+    assert(await visitor.getByRole('radio').count()===0,'No profiles should be offered')
+    await request(pendingOwner,pendingPath+'/expenses','POST',{...expense,payerId:pending.room.participantId,consumerIds:[pending.room.participantId]},201)
+    const listTab=await pendingOwner.newPage()
+    await listTab.goto(origin)
+    await listTab.getByRole('region',{name:'Мої кімнати'}).getByRole('button',{name:'Видалити кімнату'}).click()
+    const remove=listTab.getByRole('dialog',{name:'Видалити кімнату?'})
+    await remove.getByRole('button',{name:'Видалити кімнату'}).click()
+    await remove.getByRole('button',{name:'Готово'}).click()
+    assert(!(await request(pendingOwner,'/api/rooms')).rooms.length,'Pending-expense room still visible')
+    return 'PASS: single-use claim at 15/15, sealed balances, creation/finance guards, one claimant, direct deletion from both entry points, one lost-response write followed by status GET, stale add-person form refreshes after finalization'
+  } finally {
+    await Promise.all(contexts.map(ctx=>ctx.close()))
+  }
+}
