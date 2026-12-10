@@ -1,18 +1,6 @@
-<div align="center">
-  <img src="public/brand/splitparty-logo.svg" width="280" alt="SplitParty">
-</div>
+# SplitParty
 
-## About the project
-
-SplitParty helps friends split shared expenses. Create a room, invite your friends, add expenses and see who owes whom. The app supports Ukrainian and English, four room currencies (UAH, EUR, USD and PLN), and installation as a PWA.
-
-### Built with
-
-React · TypeScript · Vite · TanStack Query · Cloudflare Workers, D1 and Durable Objects
-
-<div align="center">
-  <img src="public/brand/link-preview.jpg" width="720" alt="Four friends gathered around a table">
-</div>
+SplitParty is a web app for sharing expenses with friends. Create a room, invite people and add expenses to see who owes whom. It uses React, TypeScript and Cloudflare Workers with D1 and Durable Objects.
 
 ## Run locally
 
