@@ -8,6 +8,8 @@ SplitParty is a mobile-first app for sharing expenses with friends. Start a room
 
 The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and PLN), and installation as a PWA.
 
+👉 [Live Demo (staging)](https://staging.splitparty.workers.dev/)
+
 👉 [Source code and local setup](https://github.com/AltPerson/splitparty/tree/master)
 
 ### Built with
