@@ -20,35 +20,30 @@ The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and 
 
 <h3 align="center">Home Page 🏡</h3>
 
-<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-desktop.jpg" width="510" alt="Desktop home page with room creation and joining"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-mobile.jpg" width="180" alt="Mobile home page with room creation and joining">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/home.svg" width="700" alt="Home page on desktop and mobile">
 </p>
 
 <h3 align="center">Shared Room 👥</h3>
 
-<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-desktop.jpg" width="510" alt="Desktop room with shared expenses"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-mobile.jpg" width="180" alt="Mobile room with shared expenses">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/room.svg" width="700" alt="Shared room on desktop and mobile">
 </p>
 
 <h3 align="center">Add an Expense 🧾</h3>
 
-<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-desktop.jpg" width="510" alt="Desktop expense form with amount and participants"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-mobile.jpg" width="180" alt="Mobile expense form with amount and participants">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/add-expense.svg" width="700" alt="Expense editor on desktop and mobile">
 </p>
 
 <h3 align="center">Settlement Preview 🧮</h3>
 
-<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-desktop.jpg" width="510" alt="Desktop preview of the transfers"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-mobile.jpg" width="180" alt="Mobile preview of the transfers">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/settlement.svg" width="700" alt="Settlement preview on desktop and mobile">
 </p>
 
 <h3 align="center">Final Settlement ✅</h3>
 
-<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-desktop.jpg" width="510" alt="Desktop room after the settlement is saved"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-mobile.jpg" width="180" alt="Mobile room after the settlement is saved">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/settled-room.svg" width="700" alt="Final settlement on desktop and mobile">
 </p>
