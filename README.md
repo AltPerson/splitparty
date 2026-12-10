@@ -23,8 +23,22 @@ The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and 
   <img src="images/home.jpg" width="760" alt="SplitParty home page in English with room creation limits and a room code form">
 </div>
 
-<h3 align="center">Room and Settlement Preview</h3>
+<h3 align="center">Shared Room 👥</h3>
 <div align="center">
   <img src="images/room.jpg" width="345" alt="Shared expense in a SplitParty room on mobile">
+</div>
+
+<h3 align="center">Add an Expense 🧾</h3>
+<div align="center">
+  <img src="images/add-expense.jpg" width="345" alt="Mobile expense form with the amount, payer, and selected participants">
+</div>
+
+<h3 align="center">Settlement Preview 🧮</h3>
+<div align="center">
   <img src="images/settlement.jpg" width="345" alt="Settlement preview showing the amount to transfer">
+</div>
+
+<h3 align="center">Final Settlement ✅</h3>
+<div align="center">
+  <img src="images/settled-room.jpg" width="345" alt="Finalized room with the settled expense history and personal balances">
 </div>
