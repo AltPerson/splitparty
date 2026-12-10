@@ -21,29 +21,29 @@ The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and 
 <h3 align="center">Home Page 🏡</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/home.svg" width="700" alt="Home page on desktop and mobile">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/home.svg" width="700" alt="Home page on desktop and mobile">
 </p>
 
 <h3 align="center">Shared Room 👥</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/room.svg" width="700" alt="Shared room on desktop and mobile">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/room.svg" width="700" alt="Shared room on desktop and mobile">
 </p>
 
 <h3 align="center">Add an Expense 🧾</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/add-expense.svg" width="700" alt="Expense editor on desktop and mobile">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/add-expense.svg" width="700" alt="Expense editor on desktop and mobile">
 </p>
 
 <h3 align="center">Settlement Preview 🧮</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/settlement.svg" width="700" alt="Settlement preview on desktop and mobile">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/settlement.svg" width="700" alt="Settlement preview on desktop and mobile">
 </p>
 
 <h3 align="center">Final Settlement ✅</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/6dcd135183d0e4eaf3f36243a296857b53819494/gallery/settled-room.svg" width="700" alt="Final settlement on desktop and mobile">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/settled-room.svg" width="700" alt="Final settlement on desktop and mobile">
 </p>
