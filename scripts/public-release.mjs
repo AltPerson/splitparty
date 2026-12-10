@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const origin = 'https://app.splitparty.workers.dev'
 const database = 'splitparty-public'
+const repository = 'AltPerson/splitparty'
+const repositoryOwner = 39427362
 const localConfig = 'wrangler.public.local.jsonc'
 const readConfig = path => JSON.parse(readFileSync(path, 'utf8'))
 const hash = data => createHash('sha256').update(data).digest('hex')
@@ -19,6 +21,53 @@ function requireThat(condition, message) {
 export function requireApprovedMigrations(approved, current) {
   requireThat(/^[a-f0-9]{40}$/.test(approved) && approved === current,
     'The production migration tree must be verified and approved separately before deploying')
+}
+
+export function hasApprovedReview(pull, reviews) {
+  const review = reviews
+    .filter(item => item.user?.id === repositoryOwner && item.commit_id === pull.head.sha
+      && Date.parse(item.submitted_at) <= Date.parse(pull.merged_at)
+      && (item.state === 'CHANGES_REQUESTED' || /^REVIEW_VERDICT:/m.test(item.body ?? '')))
+    .sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at) || b.id - a.id)[0]
+  if (!review || !['COMMENTED', 'APPROVED'].includes(review.state)) return false
+  const lines = (review.body ?? '').split(/\r?\n/).map(line => line.trim())
+  const hasField = (name, value) => {
+    const fields = lines.filter(line => line.startsWith(name + ':'))
+    return fields.length === 1 && fields[0] === name + ': ' + value
+  }
+  return hasField('REVIEW_VERDICT', 'APPROVED') && hasField('HEAD_SHA', pull.head.sha)
+    && hasField('BLOCKERS', '0')
+}
+
+async function github(path) {
+  const response = await globalThis.fetch('https://api.github.com/repos/' + repository + '/' + path, {
+    headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+    redirect: 'error',
+    signal: globalThis.AbortSignal.timeout(8000),
+  })
+  requireThat(response.ok, 'GitHub release evidence is unavailable')
+  return response
+}
+
+async function requireReview() {
+  const commit = process.env.GITHUB_SHA ?? ''
+  requireThat(process.env.GITHUB_REPOSITORY === repository && process.env.GITHUB_REF === 'refs/heads/master'
+    && process.env.GITHUB_EVENT_NAME === 'push' && /^[a-f0-9]{40}$/.test(commit) && process.env.GH_TOKEN,
+  'Unexpected production review context')
+  const associated = await (await github('commits/' + commit + '/pulls?per_page=100')).json()
+  const candidates = associated.filter(pull =>
+    pull.merged_at && pull.merge_commit_sha === commit && pull.base?.ref === 'master'
+    && pull.base.repo?.full_name === repository)
+  requireThat(candidates.length === 1, 'Production requires a merged pull request for this master commit')
+  const pull = candidates[0]
+  const reviews = []
+  for (let page = 1; ; page++) {
+    const response = await github('pulls/' + pull.number + '/reviews?per_page=100&page=' + page)
+    reviews.push(...await response.json())
+    if (!response.headers.get('link')?.includes('rel="next"')) break
+  }
+  requireThat(hasApprovedReview(pull, reviews), 'Production requires independent exact-head approval before merge')
+  console.log('Verified review and merge for PR #' + pull.number)
 }
 
 export function verifyTarget(config, account, databaseId) {
@@ -92,3 +141,4 @@ async function smoke() {
 if (process.argv[2] === 'prepare') prepare()
 if (process.argv[2] === 'verify') verify()
 if (process.argv[2] === 'smoke') await smoke()
+if (process.argv[2] === 'require-review') await requireReview()

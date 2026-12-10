@@ -34,6 +34,9 @@ jobs:
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     environment:
       name: production
       url: https://app.splitparty.workers.dev
@@ -51,6 +54,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Verify independent approval for the merged PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/public-release.mjs require-review
       - run: npm ci
       - name: Build and verify the public Worker
         env:
@@ -73,8 +80,9 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'The production Worker token is missing'; exit 1; }
           read -r current _ < <(git ls-remote --exit-code origin refs/heads/master)
           if [ "$current" != "$GITHUB_SHA" ]; then
-            echo 'This commit is no longer the current master. Skipping deploy.'
+            echo 'Production deployment skipped because master moved.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           node node_modules/wrangler/bin/wrangler.js deploy --config dist/worker/wrangler.json --message "$GITHUB_SHA"
           node scripts/public-release.mjs smoke
+          echo 'Production deployment and live smoke passed.' >> "$GITHUB_STEP_SUMMARY"
