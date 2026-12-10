@@ -4,8 +4,8 @@ import type { CalculationPair } from './api'
 import { defaultRoomCurrency, roomCurrencies } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
 import welcome from './assets/art/room-welcome.webp'
-import emptyExpenses from '../design/soft-gather/illustrations/empty-expenses.svg'
-import emptySettlements from '../design/soft-gather/illustrations/empty-settlements.svg'
+import emptyExpenses from './assets/art/empty-expenses.svg'
+import emptySettlements from './assets/art/empty-settlements.svg'
 
 export const art = { welcome, emptyExpenses, emptySettlements }
 export const roomName = 'Вихідні в Карпатах'

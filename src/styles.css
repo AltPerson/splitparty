@@ -1,4 +1,4 @@
-@import '../design/soft-gather/tokens/soft-gather-tokens.css';
+@import './assets/soft-gather-tokens.css';
 
 .room-sync-notice { padding: 1rem; }
 .room-sync-notice p { margin: 0; }

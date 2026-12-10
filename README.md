@@ -10,16 +10,8 @@ SplitParty helps friends split shared expenses. Create a room, invite your frien
 
 React · TypeScript · Vite · TanStack Query · Cloudflare Workers, D1 and Durable Objects
 
-## Screenshots 📸
-
-<h3 align="center">Home page</h3>
 <div align="center">
-  <img src="docs/images/home.jpg" width="760" alt="SplitParty home page with room creation and joining">
-</div>
-
-<h3 align="center">Room on mobile</h3>
-<div align="center">
-  <img src="docs/images/room.jpg" width="380" alt="SplitParty demo room showing shared expenses on mobile">
+  <img src="public/brand/link-preview.jpg" width="720" alt="Four friends gathered around a table">
 </div>
 
 ## Run locally
@@ -41,4 +33,4 @@ docker compose run --rm --no-deps app sh -ec 'npm ci && npx wrangler d1 migratio
 docker compose up -d app
 ```
 
-Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before a change. See [architecture](docs/ARCHITECTURE.md) and [testing and release](docs/RELEASE.md) for details. Third-party font licenses are in [public/licenses](public/licenses).
+Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before a change. CI also checks the Worker HTTP routes and the API against local D1. Third-party font licenses are in [public/licenses](public/licenses).

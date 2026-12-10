@@ -1,6 +1,6 @@
 # SplitParty working agreements
 
-- Read [architecture](docs/ARCHITECTURE.md) and [release checks](docs/RELEASE.md). Inspect the relevant contracts and existing behavior before changing it.
+- Read the [README](README.md) and inspect the relevant contracts and existing behavior before changing it.
 - Validate requests at trust boundaries and authorize operations on the server. Store money in integer minor units and preserve deterministic calculations and immutable settlement history.
 - Preserve existing product behavior outside the agreed scope. Keep interfaces accessible and mobile-first.
 - Test affected flows with local or disposable resources. Report hosted CI for the exact reviewed commit.
