@@ -8,7 +8,7 @@ SplitParty is a mobile-first app for sharing expenses with friends. Start a room
 
 The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and PLN), and installation as a PWA.
 
-👉 [Live Demo (staging)](https://staging.splitparty.workers.dev/)
+👉 [Live Demo](https://app.splitparty.workers.dev/)
 
 ### Built with
 
@@ -20,30 +20,35 @@ The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and 
 
 <h3 align="center">Home Page 🏡</h3>
 
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-desktop.jpg" width="510" alt="Desktop home page with room creation and joining"> | <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-mobile.jpg" width="180" alt="Mobile home page with room creation and joining"> |
+<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-desktop.jpg" width="510" alt="Desktop home page with room creation and joining"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-mobile.jpg" width="180" alt="Mobile home page with room creation and joining">
+</p>
 
 <h3 align="center">Shared Room 👥</h3>
 
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-desktop.jpg" width="510" alt="Desktop room with shared expenses"> | <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-mobile.jpg" width="180" alt="Mobile room with shared expenses"> |
+<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-desktop.jpg" width="510" alt="Desktop room with shared expenses"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-mobile.jpg" width="180" alt="Mobile room with shared expenses">
+</p>
 
 <h3 align="center">Add an Expense 🧾</h3>
 
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-desktop.jpg" width="510" alt="Desktop expense form with amount and participants"> | <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-mobile.jpg" width="180" alt="Mobile expense form with amount and participants"> |
+<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-desktop.jpg" width="510" alt="Desktop expense form with amount and participants"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-mobile.jpg" width="180" alt="Mobile expense form with amount and participants">
+</p>
 
 <h3 align="center">Settlement Preview 🧮</h3>
 
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-desktop.jpg" width="510" alt="Desktop preview of the transfers"> | <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-mobile.jpg" width="180" alt="Mobile preview of the transfers"> |
+<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-desktop.jpg" width="510" alt="Desktop preview of the transfers"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-mobile.jpg" width="180" alt="Mobile preview of the transfers">
+</p>
 
 <h3 align="center">Final Settlement ✅</h3>
 
-| Desktop | Mobile |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-desktop.jpg" width="510" alt="Desktop room after the settlement is saved"> | <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-mobile.jpg" width="180" alt="Mobile room after the settlement is saved"> |
+<p align="center"><strong>🖥️ Desktop</strong> &nbsp;·&nbsp; <strong>📱 Mobile</strong></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-desktop.jpg" width="510" alt="Desktop room after the settlement is saved"> &nbsp; <img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-mobile.jpg" width="180" alt="Mobile room after the settlement is saved">
+</p>
