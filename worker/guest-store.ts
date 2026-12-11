@@ -1,30 +1,30 @@
 import type { AccessPurpose, AccessState } from '../domain/profile-access'
+import { accessExpiry, activeSession, oldSession, profileAccessSeconds } from './retention-policy'
 
 export type SessionPolicy = { idle: number; absolute: number; recovery: number }
 export const maxActiveSessions = 2
-const profileAccessSeconds = 60
 
 type Identity = { guest_id: string }
-const liveSession = 'token_hash = ? AND revoked_at IS NULL AND idle_expires_at > MAX(?, unixepoch()) AND absolute_expires_at > MAX(?, unixepoch())'
+const liveSession = `token_hash = ? AND ${activeSession('guest_sessions', 'MAX(?, unixepoch())')}`
 const liveGuest = `SELECT guest_id FROM guest_sessions WHERE ${liveSession}`
 const unusedRecovery = 'revoked_at IS NULL AND consumed_at IS NULL'
-export const accessExpiry = (row: string) => `CASE WHEN ${row}.credential_id IS NULL THEN ${row}.expires_at
-  ELSE MIN(${row}.expires_at, ${row}.created_at + ${profileAccessSeconds}) END`
 const nextAccessIssue = (purpose: string) => `COALESCE((SELECT created_at + ${profileAccessSeconds} FROM recovery_tokens
   WHERE guest_id = actor.guest_id AND purpose = ${purpose} AND credential_id IS NOT NULL ORDER BY created_at DESC LIMIT 1), 0)`
-const activeAtDatabaseTime = 'revoked_at IS NULL AND idle_expires_at > unixepoch() AND absolute_expires_at > unixepoch()'
-const liveCount = (guest: string) => `(SELECT count(*) FROM guest_sessions WHERE guest_id = ${guest} AND ${activeAtDatabaseTime})`
+const activeAtDatabaseTime = activeSession('guest_sessions')
+const currentDevice = `NOT EXISTS (SELECT 1 FROM guest_session_rotations WHERE source_hash = guest_sessions.token_hash)`
+const liveCount = (guest: string) => `(SELECT count(*) FROM guest_sessions WHERE guest_id = ${guest} AND ${activeAtDatabaseTime} AND ${currentDevice})`
 const hasCapacity = (guest: string) => `(SELECT count(*) FROM (
-  SELECT 1 FROM guest_sessions WHERE guest_id = ${guest} AND ${activeAtDatabaseTime} LIMIT ${maxActiveSessions}
+  SELECT 1 FROM guest_sessions WHERE guest_id = ${guest} AND ${activeAtDatabaseTime} AND ${currentDevice} LIMIT ${maxActiveSessions}
 )) < ${maxActiveSessions}`
 
 function touchSession(db: D1Database, hash: string, now: number, idle: number, skipNoop = false, expected?: string) {
   return db.prepare(`UPDATE guest_sessions
-    SET idle_expires_at = MAX(idle_expires_at, MIN(absolute_expires_at, ?))
+    SET idle_expires_at = CASE WHEN NOT (${oldSession('guest_sessions')}) AND ${currentDevice}
+      THEN MAX(idle_expires_at, MIN(absolute_expires_at, ?)) ELSE idle_expires_at END
     WHERE ${liveSession}
     ${expected === undefined ? '' : 'AND guest_id = ?'}
-    ${skipNoop ? 'AND idle_expires_at < MIN(absolute_expires_at, ?)' : ''}
-    RETURNING guest_id`).bind(now + idle, hash, now, now, ...(expected === undefined ? [] : [expected]), ...(skipNoop ? [now + idle] : []))
+    ${skipNoop ? `AND NOT (${oldSession('guest_sessions')}) AND ${currentDevice} AND idle_expires_at < MIN(absolute_expires_at, ?)` : ''}
+    RETURNING guest_id`).bind(now + idle, hash, now, ...(expected === undefined ? [] : [expected]), ...(skipNoop ? [now + idle] : []))
 }
 
 export async function resolveGuest(db: D1Database, hash: string, now: number, idle: number, expected?: string) {
@@ -32,7 +32,7 @@ export async function resolveGuest(db: D1Database, hash: string, now: number, id
 }
 
 export function identifyGuest(db: D1Database, hash: string, now: number) {
-  return db.prepare(liveGuest).bind(hash, now, now).first<Identity>()
+  return db.prepare(liveGuest).bind(hash, now).first<Identity>()
 }
 
 export async function createGuest(db: D1Database, hash: string, now: number, policy: SessionPolicy) {
@@ -46,7 +46,10 @@ export async function createGuest(db: D1Database, hash: string, now: number, pol
 }
 
 export function revokeSession(db: D1Database, hash: string, now: number) {
-  return db.prepare('UPDATE guest_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')
+  return db.prepare(`UPDATE guest_sessions SET revoked_at = MAX(?1, created_at) WHERE revoked_at IS NULL AND token_hash IN (
+    SELECT ?2 UNION SELECT successor_hash FROM guest_session_rotations WHERE source_hash = ?2
+    UNION SELECT source_hash FROM guest_session_rotations WHERE successor_hash = ?2
+  )`)
     .bind(now, hash).run()
 }
 
@@ -57,12 +60,12 @@ export async function changeRecovery(
   const writes = [
     touchSession(db, session, now, policy.idle),
     db.prepare(`UPDATE recovery_tokens SET revoked_at = MAX(?, unixepoch()), revoked_reason = ?
-      WHERE guest_id = (${liveGuest}) AND ${unusedRecovery}`).bind(now, replacement ? 'replaced' : 'revoked', session, now, now),
+      WHERE guest_id = (${liveGuest}) AND ${unusedRecovery}`).bind(now, replacement ? 'replaced' : 'revoked', session, now),
   ]
   if (replacement) {
     writes.push(db.prepare(`INSERT INTO recovery_tokens (token_hash, guest_id, created_at, expires_at)
       SELECT ?, guest_id, ?, ? FROM guest_sessions WHERE ${liveSession}`)
-      .bind(replacement, now, now + policy.recovery, session, now, now))
+      .bind(replacement, now, now + policy.recovery, session, now))
   }
   const [sessionResult] = await db.batch<Identity>(writes)
   return sessionResult.results.length === 1
@@ -72,7 +75,7 @@ export function accessOptions(db: D1Database, session: string) {
   return db.prepare(`SELECT actor.guest_id, ${liveCount('actor.guest_id')} AS active_sessions,
     MAX(0, ${nextAccessIssue("'connect'")} - unixepoch()) AS connect_retry_after,
     MAX(0, ${nextAccessIssue("'transfer'")} - unixepoch()) AS transfer_retry_after
-    FROM guest_sessions actor WHERE actor.token_hash = ? AND ${activeAtDatabaseTime}`)
+    FROM guest_sessions actor WHERE actor.token_hash = ? AND ${activeSession('actor')}`)
     .bind(session).first<Identity & { active_sessions: number; connect_retry_after: number; transfer_retry_after: number }>()
 }
 
@@ -81,7 +84,7 @@ export function issueAccess(db: D1Database, actor: ActingSession, purpose: Acces
   return db.prepare(`INSERT INTO recovery_tokens
     (token_hash, guest_id, created_at, expires_at, purpose, credential_id, issuer_hash)
     SELECT ?, actor.guest_id, unixepoch(), unixepoch() + ${profileAccessSeconds}, ?, ?, actor.token_hash
-    FROM guest_sessions actor WHERE actor.token_hash = ? AND actor.guest_id = ? AND ${activeAtDatabaseTime}
+    FROM guest_sessions actor WHERE actor.token_hash = ? AND actor.guest_id = ? AND ${activeSession('actor')}
       AND (?6 = 'transfer' OR ${hasCapacity('actor.guest_id')})
       AND ${nextAccessIssue('?6')} <= unixepoch()
     RETURNING expires_at`).bind(tokenHash, purpose, credentialId, actor.hash, actor.guestId, purpose)
@@ -106,9 +109,10 @@ export function accessStatus(db: D1Database, actor: ActingSession, credentialId:
       ELSE 'pending' END AS state
     FROM guest_sessions actor
     LEFT JOIN recovery_tokens token ON token.credential_id = ? AND token.purpose = 'connect'
-      AND token.issuer_hash = actor.token_hash AND token.guest_id = actor.guest_id AND actor.guest_id = ?
-    WHERE actor.token_hash = ? AND actor.revoked_at IS NULL
-      AND actor.idle_expires_at > unixepoch() AND actor.absolute_expires_at > unixepoch()`)
+      AND (token.issuer_hash = actor.token_hash OR token.issuer_hash = (
+        SELECT source_hash FROM guest_session_rotations WHERE successor_hash = actor.token_hash
+      )) AND token.guest_id = actor.guest_id AND actor.guest_id = ?
+    WHERE actor.token_hash = ? AND ${activeSession('actor')}`)
     .bind(credentialId, actor.guestId, actor.hash).first<Identity & { state: AccessState | null }>()
 }
 
@@ -120,9 +124,7 @@ export function previewAccess(db: D1Database, hashes: AccessHashes, receiverHash
       WHEN receiver.guest_id IS NULL THEN 'anonymous'
       WHEN receiver.guest_id = recovery_tokens.guest_id THEN 'same-profile'
       ELSE 'other-profile' END AS receiver
-    FROM recovery_tokens LEFT JOIN guest_sessions receiver ON receiver.token_hash = ?3
-      AND receiver.revoked_at IS NULL AND receiver.idle_expires_at > unixepoch()
-      AND receiver.absolute_expires_at > unixepoch()
+    FROM recovery_tokens LEFT JOIN guest_sessions receiver ON receiver.token_hash = ?3 AND ${activeSession('receiver')}
     WHERE ${matchingToken} AND recovery_tokens.revoked_at IS NULL AND consumed_at IS NULL
       AND (${accessExpiry('recovery_tokens')}) > unixepoch()`)
     .bind(hashes.transfer, hashes.connect, receiverHash)

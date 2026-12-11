@@ -1,3 +1,5 @@
+import { activeSession, sessionExpiry } from './retention-policy'
+
 export const roomSubscriberLimit = 30
 
 export type RoomSyncState = { revision: number; expiresAt: number }
@@ -23,12 +25,12 @@ export async function validateRoomSubscribers(
   const values = distinct.map(() => '(?, ?)').join(', ')
   const result = await db.prepare(`WITH subscribers(hash, guest_id) AS (VALUES ${values})
     SELECT s.token_hash AS hash, s.guest_id AS guestId,
-      min(r.expires_at, s.idle_expires_at, s.absolute_expires_at) AS expiresAt
+      min(r.expires_at, ${sessionExpiry('s')}) AS expiresAt
     FROM subscribers AS requested
     JOIN guest_sessions AS s ON s.token_hash = requested.hash AND s.guest_id = requested.guest_id
     JOIN participants AS p ON p.guest_id = s.guest_id AND p.room_id = ?
     JOIN rooms AS r ON r.id = p.room_id
-    WHERE s.revoked_at IS NULL AND s.idle_expires_at > unixepoch() AND s.absolute_expires_at > unixepoch()
+    WHERE ${activeSession('s')}
       AND p.membership_state = 'active' AND r.deleted_at IS NULL AND r.expires_at > unixepoch()`)
     .bind(...distinct.flatMap(identity => [identity.hash, identity.guestId]), roomId)
     .all<AuthorizedRoomSubscriber>()
