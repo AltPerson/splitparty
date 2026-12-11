@@ -7,6 +7,7 @@ import { handleCalculation, calculationRoute } from './calculation-http'
 import { privateHeaders } from './http-security'
 import { cleanupExpiredRooms } from './room-cleanup'
 import { cleanupExpiredCredentials } from './credential-cleanup'
+import { cleanupOrphanGuests } from './guest-cleanup'
 import { handleRoomSync, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
 
 export { RoomSync } from './room-sync'
@@ -19,6 +20,11 @@ export default {
       console.log('Credential cleanup', await cleanupExpiredCredentials(env.DB))
     } catch {
       console.error('Credential cleanup failed')
+    }
+    try {
+      console.log('Orphan guest cleanup', await cleanupOrphanGuests(env.DB))
+    } catch {
+      console.error('Orphan guest cleanup failed')
     }
   },
   async fetch(request: Request, env?: GuestEnv, ctx?: ExecutionContext): Promise<Response> {

@@ -129,6 +129,14 @@ function writeError(error: unknown) {
 }
 
 export async function handleRoom(request: Request, url: URL, route: Route, env?: GuestEnv) {
+  let rotatedCookie: string | undefined
+  const response = await roomResponse(request, url, route, env, cookie => { rotatedCookie = cookie })
+  if (rotatedCookie && response.ok) response.headers.set('Set-Cookie', rotatedCookie)
+  return response
+}
+
+async function roomResponse(request: Request, url: URL, route: Route, env: GuestEnv | undefined,
+  rotatedCookie: (cookie: string) => void) {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')
@@ -144,7 +152,12 @@ export async function handleRoom(request: Request, url: URL, route: Route, env?:
     const renew = request.method === 'GET'
       ? (route.action === 'detail' || route.action === 'rooms') && explicitReadActivity(request, url)
       : route.action !== 'preview'
-    const session = await authenticatedSession(request, url, env, renew)
+    // Admissions need at least a room lifetime on the successor before the
+    // room or membership is written. Do not rotate for previews or polling.
+    const admission = request.method === 'POST' && (
+      route.action === 'rooms' || route.action === 'join' || route.action === 'restore' || route.action === 'membership'
+    )
+    const session = await authenticatedSession(request, url, env, renew, admission ? rotatedCookie : undefined)
     if (!session) return apiError(401, 'session_required')
     const actor = session.guestId
     const mismatch = expectedGuestError(request, actor)

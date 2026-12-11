@@ -35,6 +35,9 @@ jobs:
       - name: Verify scheduled credential retention on local D1
         run: node test/identity/run.mjs --credential-cleanup-only
         timeout-minutes: 2
+      - name: Verify guest rotation and orphan cleanup on local D1
+        run: node test/identity/run.mjs --guest-retention-only
+        timeout-minutes: 2
 
   plan-production:
     if: ${{ github.repository == 'AltPerson/splitparty' && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.PRODUCTION_CD_ENABLED == 'true' }}
