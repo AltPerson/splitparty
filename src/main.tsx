@@ -19,11 +19,25 @@ if (!root) throw new Error('Missing application root')
 
 const DemoApp = lazy(() => import('./App').then(({ App }) => ({ default: App })))
 const PrivacyNotice = lazy(() => import('./privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
+const TermsNotice = lazy(() => import('./terms').then(({ TermsNotice }) => ({ default: TermsNotice })))
 const demoModes = new Set(['home', 'preview', 'walkthrough', 'welcome', 'join', 'participants', 'expenses',
   'debts', 'settlements', 'recovery', 'loading', 'error', 'empty', 'closed', 'receivable', 'examples'])
 const locationView = () => ({ pathname: location.pathname, hash: location.hash })
-const privacyLink = '/#privacy'
-const isPrivacyEntry = ({ pathname, hash }: ReturnType<typeof locationView>) => pathname === '/' && hash === '#privacy'
+type LegalNotice = 'privacy' | 'terms'
+
+function directNotice({ pathname, hash }: ReturnType<typeof locationView>): LegalNotice | null {
+  if (pathname !== '/') return null
+  if (hash === '#privacy') return 'privacy'
+  if (hash === '#terms') return 'terms'
+  return null
+}
+
+function noticeFromHistory(): LegalNotice | null {
+  const notice = history.state?.legalNotice
+  if (notice === 'privacy' || notice === 'terms') return notice
+  // Keep existing Privacy history entries usable after an upgrade.
+  return history.state?.privacyNotice === true ? 'privacy' : null
+}
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -35,8 +49,11 @@ function Routes() {
   const language = useLanguage()
   const copy = useCopy()
   const [view, setView] = useState(locationView)
-  const [privacyOpen, setPrivacyOpen] = useState(() => history.state?.privacyNotice === true)
-  const privacyOpener = useRef<HTMLAnchorElement>(null)
+  const [contextualNotice, setContextualNotice] = useState(noticeFromHistory)
+  const direct = directNotice(view)
+  const activeNotice = direct ?? contextualNotice
+  const noticeOpeners = useRef<Record<LegalNotice, HTMLAnchorElement | null>>({ privacy: null, terms: null })
+  const previousNotice = useRef<LegalNotice | null>(null)
   const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
   const [problem, setProblem] = useState<LandingProblem>()
@@ -51,7 +68,7 @@ function Routes() {
   const navigate = useCallback((path: string, replace?: boolean) => {
     if (replace) history.replaceState(null, '', path)
     else history.pushState(null, '', path)
-    setPrivacyOpen(false)
+    setContextualNotice(null)
     sync()
     window.scrollTo(0, 0)
     document.querySelector('.room-landing')?.scrollTo(0, 0)
@@ -117,7 +134,7 @@ function Routes() {
   }, [problem])
   useEffect(() => {
     const syncHistory = () => {
-      setPrivacyOpen(history.state?.privacyNotice === true)
+      setContextualNotice(noticeFromHistory())
       if (location.pathname !== current.current.pathname || location.hash !== current.current.hash) sync()
     }
     window.addEventListener('popstate', syncHistory)
@@ -128,27 +145,35 @@ function Routes() {
     }
   }, [sync])
   useLayoutEffect(() => {
-    if (privacyOpen || !privacyOpener.current) return
-    privacyOpener.current.focus({ preventScroll: true })
-  }, [privacyOpen])
-  const directPrivacy = isPrivacyEntry(view)
-  const notice = (directPrivacy || privacyOpen) && <Suspense fallback={null}>
-    <PrivacyNotice onClose={() => {
-      if (directPrivacy) navigate('/', true)
+    const closed = previousNotice.current
+    previousNotice.current = activeNotice
+    if (closed && !activeNotice) noticeOpeners.current[closed]?.focus({ preventScroll: true })
+  }, [activeNotice])
+  const Notice = activeNotice === 'terms' ? TermsNotice : PrivacyNotice
+  const notice = activeNotice && <Suspense fallback={null}>
+    <Notice onClose={() => {
+      if (direct) navigate('/', true)
       else history.back()
     }} />
   </Suspense>
-  if (directPrivacy) return notice
+  if (direct) return notice
   const privacyLabel = copy('Конфіденційність', 'Privacy')
-  const footer = <LanguageFooter privacyLink={<a className="privacy-link" href={privacyLink}
-    aria-label={privacyLabel} title={privacyLabel}
-    onClick={event => followLink(event, () => {
-      privacyOpener.current = event.currentTarget
-      // Preserve the room or demo URL and its mounted state. The link itself
-      // always points to the clean, shareable notice entry.
-      history.pushState({ privacyNotice: true }, '')
-      setPrivacyOpen(true)
-    })}><Icon name="shield" size={19} /></a>} />
+  const termsLabel = copy('Умови використання', 'Terms of Use')
+  const openNotice = (event: MouseEvent<HTMLAnchorElement>, legalNotice: LegalNotice) => followLink(event, () => {
+    // Keep the current workspace mounted while giving each notice its own history entry.
+    history.pushState({ legalNotice }, '')
+    setContextualNotice(legalNotice)
+  })
+  const footer = <LanguageFooter>
+    <a className="footer-link privacy-link" href="/#privacy" aria-label={privacyLabel} title={privacyLabel}
+      ref={element => { noticeOpeners.current.privacy = element }} onClick={event => openNotice(event, 'privacy')}>
+      <Icon name="shield" size={19} />
+    </a>
+    <a className="footer-link terms-link" href="/#terms" aria-label={termsLabel}
+      ref={element => { noticeOpeners.current.terms = element }} onClick={event => openNotice(event, 'terms')}>
+      {copy('Умови', 'Terms')}
+    </a>
+  </LanguageFooter>
   if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp
       onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
@@ -169,7 +194,7 @@ function Routes() {
 }
 
 const initialView = locationView()
-const opensLiveApp = !isPrivacyEntry(initialView) && initialView.pathname !== '/connect' && initialView.pathname !== '/recover' &&
+const opensLiveApp = !directNotice(initialView) && initialView.pathname !== '/connect' && initialView.pathname !== '/recover' &&
   !(initialView.pathname === '/' && demoModes.has(initialView.hash.slice(1).split('/')[0]))
 if (opensLiveApp) void guestSession.openDocument().catch(() => undefined)
 
