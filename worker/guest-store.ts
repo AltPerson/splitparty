@@ -8,7 +8,7 @@ type Identity = { guest_id: string }
 const liveSession = 'token_hash = ? AND revoked_at IS NULL AND idle_expires_at > MAX(?, unixepoch()) AND absolute_expires_at > MAX(?, unixepoch())'
 const liveGuest = `SELECT guest_id FROM guest_sessions WHERE ${liveSession}`
 const unusedRecovery = 'revoked_at IS NULL AND consumed_at IS NULL'
-const accessExpiry = (row: string) => `CASE WHEN ${row}.credential_id IS NULL THEN ${row}.expires_at
+export const accessExpiry = (row: string) => `CASE WHEN ${row}.credential_id IS NULL THEN ${row}.expires_at
   ELSE MIN(${row}.expires_at, ${row}.created_at + ${profileAccessSeconds}) END`
 const nextAccessIssue = (purpose: string) => `COALESCE((SELECT created_at + ${profileAccessSeconds} FROM recovery_tokens
   WHERE guest_id = actor.guest_id AND purpose = ${purpose} AND credential_id IS NOT NULL ORDER BY created_at DESC LIMIT 1), 0)`
