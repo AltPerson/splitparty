@@ -152,5 +152,8 @@ export async function testCredentialCleanup(env: GuestEnv, room: string) {
   check((await db.prepare('PRAGMA foreign_key_check').all()).results.length === 0, 'Credential cleanup broke foreign keys')
   const repeat = await cleanupExpiredCredentials(observed)
   check(repeat.sessions === 0 && repeat.recovery === 0, 'Repeated cleanup deleted extra credentials')
+  await session('scheduled-retry', cutoff).run()
+  for (let i = 0; i < 3; i++) await scheduled()
+  check(!await has('guest_sessions', 'scheduled-retry'), 'Scheduled handler did not resume credential cleanup')
   return { metrics, plans }
 }
