@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { PointerEvent } from 'react'
 import { useCopy } from './language'
 import { Icon, Sheet } from './ui'
 import './guide.css'
 
 export function GuideNotice({ onClose }: { onClose: () => void }) {
   const copy = useCopy()
-  const [step, setStep] = useState(0)
+  const [{ step, direction }, setPosition] = useState<{ step: number; direction?: 'next' | 'back' }>({ step: 0 })
   const slide = useRef<HTMLElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
   const nextButton = useRef<HTMLButtonElement>(null)
+  const swipe = useRef<{ id: number; x: number; y: number } | undefined>(undefined)
   const slides = [
     {
       title: copy('Витрати без плутанини', 'Shared expenses, made simple'),
@@ -55,7 +58,12 @@ export function GuideNotice({ onClose }: { onClose: () => void }) {
       text: copy('Організатор натискає «Порахувати всі», а інші учасники — «Переглянути підрахунок». Кімната доступна до 24 годин від створення. Перевір суми й переказуй гроші поза сайтом.',
         'The organizer uses “Settle all”; other members can use “Review settlement”. Check the amounts and settle up outside the app. Rooms are available for up to 24 hours after creation.'),
       diagram: <div className="guide-example">
-        <div className="guide-example-row tone-sage"><Icon name="person" size={17} /><Icon name="arrow" size={17} /><Icon name="person" size={17} /><b>150 ₴</b></div>
+        <div className="guide-example-row tone-sage">
+          <span className="guide-transfer-person"><Icon name="person" size={17} />{copy('Переказує', 'Sends')}</span>
+          <Icon name="arrow" size={17} />
+          <span className="guide-transfer-person"><Icon name="person" size={17} />{copy('Отримує', 'Receives')}</span>
+          <b>150 ₴</b>
+        </div>
         <div className="guide-example-row tone-lavender"><Icon name="calculator" size={17} /><strong>{copy('Переглянути підрахунок', 'Review settlement')}</strong></div>
       </div>,
     },
@@ -72,6 +80,24 @@ export function GuideNotice({ onClose }: { onClose: () => void }) {
   ]
   const { title, text, diagram } = slides[step]
   const last = step === slides.length - 1
+
+  function move(direction: 'next' | 'back') {
+    const next = step + (direction === 'next' ? 1 : -1)
+    if (next < 0 || next >= slides.length) return
+    setPosition({ step: next, direction })
+    if (next === 0 && document.activeElement === backButton.current) nextButton.current?.focus()
+  }
+
+  function finishSwipe(event: PointerEvent<HTMLElement>, complete: boolean) {
+    const start = swipe.current
+    if (!start || start.id !== event.pointerId) return
+    swipe.current = undefined
+    event.currentTarget.removeAttribute('data-dragging')
+    event.currentTarget.style.removeProperty('--guide-drag-offset')
+    const x = event.clientX - start.x
+    const y = event.clientY - start.y
+    if (complete && Math.abs(x) >= Math.max(42, 1.3 * Math.abs(y))) move(x < 0 ? 'next' : 'back')
+  }
 
   useLayoutEffect(() => {
     slide.current?.parentElement?.scrollTo(0, 0)
@@ -90,18 +116,32 @@ export function GuideNotice({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       <div className="guide-actions">
-        <button className="button quiet" type="button" disabled={step === 0} onClick={() => {
-          setStep(step - 1)
-          if (step === 1) nextButton.current?.focus()
-        }}>{copy('Назад', 'Back')}</button>
+        <button className="button quiet" ref={backButton} type="button" disabled={step === 0}
+          onClick={() => move('back')}>{copy('Назад', 'Back')}</button>
         <button className="button primary" ref={nextButton} type="button"
-          onClick={() => { if (last) close(); else setStep(step + 1) }}>
+          onClick={() => { if (last) close(); else move('next') }}>
           {last ? copy('Готово', 'Done') : copy('Далі', 'Next')}
           <Icon name={last ? 'check' : 'arrow'} size={16} />
         </button>
       </div>
     </div>}>
-    {() => <article className="guide-slide" ref={slide}>
+    {() => <article key={step} className="guide-slide" data-direction={direction} ref={slide}
+      onPointerDown={event => {
+        if (event.pointerType === 'touch' && event.isPrimary) {
+          swipe.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
+        }
+      }}
+      onPointerMove={event => {
+        const start = swipe.current
+        if (!start || start.id !== event.pointerId) return
+        const x = event.clientX - start.x
+        if (Math.abs(x) < Math.max(8, 1.3 * Math.abs(event.clientY - start.y))) return
+        const atEnd = x < 0 ? last : step === 0
+        event.currentTarget.setAttribute('data-dragging', '')
+        event.currentTarget.style.setProperty('--guide-drag-offset', `${x * (atEnd ? .08 : .28)}px`)
+      }}
+      onPointerUp={event => finishSwipe(event, true)}
+      onPointerCancel={event => finishSwipe(event, false)}>
       <h3>{title}</h3>
       <p>{text}</p>
       <div className="guide-diagram" aria-hidden="true">{diagram}</div>

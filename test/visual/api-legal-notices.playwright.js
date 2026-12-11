@@ -45,6 +45,23 @@ async (page) => {
     check(await notice.locator('.guide-diagram').count() === 1, 'A slide must have one schematic')
     check(await notice.locator('.guide-diagram :is(button, a, input, textarea, select)').count() === 0, 'Schematic must be static')
   }
+  async function swipeGuide(tab, notice, horizontal, vertical = 0) {
+    const bounds = await notice.getByRole('region').boundingBox()
+    check(bounds, 'Guide swipe surface is missing')
+    const x = Math.round(bounds.x + bounds.width / 2)
+    const y = Math.round(bounds.y + bounds.height * (vertical < 0 ? .78 : .5))
+    const cdp = await tab.context().newCDPSession(tab)
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      for (const progress of [0.25, 0.5, 0.75, 1]) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+          touchPoints: [{ x: x + horizontal * progress, y: y + vertical * progress }] })
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } finally {
+      await cdp.detach()
+    }
+  }
   async function checkFooter(tab, textZoom = false) {
     const footer = tab.locator('.language-footer')
     check(await footer.locator('.footer-utilities').innerText() === '', 'Footer added a visible caption')
@@ -134,11 +151,23 @@ async (page) => {
     await guide.getByRole('button', { name: 'Назад' }).press('Enter')
     await expectStep(guide, ukrainianSteps[0], 1)
     check(await guide.getByRole('button', { name: 'Далі' }).evaluate(node => node.ownerDocument.activeElement === node), 'Back left focus on disabled button')
+    await swipeGuide(landing, guide, -80)
+    await expectStep(guide, ukrainianSteps[1], 2)
+    await swipeGuide(landing, guide, 80)
+    await expectStep(guide, ukrainianSteps[0], 1)
+    await swipeGuide(landing, guide, 80)
+    await expectStep(guide, ukrainianSteps[0], 1)
     const onGuideHistory = await landing.evaluate(() => globalThis.history.length)
     for (let step = 1; step < ukrainianSteps.length; step++) {
       await guide.getByRole('button', { name: 'Далі' }).click()
       await expectStep(guide, ukrainianSteps[step], step + 1)
+      if (ukrainianSteps[step] === 'Перевір підрахунок') {
+        const diagram = await guide.locator('.guide-diagram').innerText()
+        check(diagram.includes('Переказує') && diagram.includes('Отримує'), 'Transfer roles must be labeled')
+      }
     }
+    await swipeGuide(landing, guide, -80)
+    await expectStep(guide, ukrainianSteps.at(-1), ukrainianSteps.length)
     check((await guide.getByRole('region').textContent()).includes('тобі лишається переказати їй 100 ₴'),
       'Guide must explain the net transfer in the text')
     check(await landing.evaluate(() => globalThis.history.length) === onGuideHistory, 'Guide slides added history entries')
@@ -248,19 +277,26 @@ async (page) => {
       await expectStep(dialog(tab, guideName), ukrainianSteps.at(-1), ukrainianSteps.length)
       await dialog(tab, guideName).getByRole('button', { name: 'Готово' }).click()
       await dialog(tab, guideName).waitFor({ state: 'detached' })
-      await tab.setViewportSize({ width: 320, height: 380 })
-      await tab.evaluate(() => { globalThis.document.documentElement.style.fontSize = '200%' })
-      await checkFooter(tab, true)
-      await openFromFooter(tab, guideName, 'guide')
-      const zoomed = dialog(tab, guideName)
+      const zoomedPhone = await first.newPage()
+      await zoomedPhone.goto(origin)
+      await zoomedPhone.evaluate(() => { globalThis.document.documentElement.style.fontSize = '200%' })
+      await checkFooter(zoomedPhone, true)
+      await openFromFooter(zoomedPhone, guideName, 'guide')
+      const zoomed = dialog(zoomedPhone, guideName)
       for (let step = 1; step < ukrainianSteps.length; step++) await zoomed.getByRole('button', { name: 'Далі' }).click()
       const scrollable = zoomed.getByRole('region')
       check(await scrollable.evaluate(element => element.clientHeight > 0 && element.scrollHeight > element.clientHeight &&
         element.scrollWidth <= element.clientWidth), 'Zoomed short guide must scroll without horizontal overflow')
+      const height = await scrollable.evaluate(element => element.clientHeight)
+      await swipeGuide(zoomedPhone, zoomed, 0, -Math.min(85, height * .6))
+      await zoomedPhone.waitForFunction(() => globalThis.document.querySelector('.sheet[open] .room-detail-content')?.scrollTop > 0,
+        undefined, { timeout: 3500 })
+      await expectStep(zoomed, ukrainianSteps.at(-1), ukrainianSteps.length)
       const done = zoomed.getByRole('button', { name: 'Готово' })
       check(await done.evaluate(button => button.getBoundingClientRect().bottom <= globalThis.innerHeight), 'Zoomed guide navigation is offscreen')
       await done.click()
       await zoomed.waitFor({ state: 'detached' })
+      await zoomedPhone.close()
       await tab.getByRole('button', { name: 'Українська' }).click()
       await tab.goto(origin + '/#terms')
       await dialog(tab, termsName).waitFor()
