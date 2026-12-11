@@ -361,6 +361,7 @@ button.danger-action[aria-busy='true']::after { color: var(--sg-danger-text); }
 .form-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; overflow-wrap: anywhere; }
 .form-stack > p { font-size: .88rem; }
 .field { display: grid; gap: .22rem; font-size: .86rem; font-weight: 650; }
+.participant-name-hint { font-size: .82rem; font-weight: 400; }
 .field input, .field select { inline-size: 100%; min-inline-size: 0; min-block-size: 2.75rem; padding: .45rem .65rem; border: 1px solid var(--field-border); border-radius: .62rem; background: var(--sg-surface); font-size: 1rem; font-weight: 400; }
 .field input[aria-invalid='true'] { border-color: var(--sg-danger-text); }
 .field :is(input, select):focus { outline: .125rem solid var(--focus); outline-offset: -.125rem; }

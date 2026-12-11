@@ -39,7 +39,7 @@ async (page) => {
         check(response.status() === 201, 'Host created a real room to join')
         await actor.goto((await response.json()).invitationUrl)
       }
-      await role(actor, 'textbox', 'Твоє ім’я').fill('Данило')
+      await role(actor, 'textbox', 'Як тебе називати?').fill('Данило')
       // Finish the initial landing read before capturing a separate wake snapshot.
       await actor.waitForLoadState('networkidle')
       let release
@@ -125,7 +125,7 @@ async (page) => {
       headers: { Origin: base }, data: { name: 'Кімната попередньої сесії', displayName: 'Організатор' },
     })
     await original.goto((await created.json()).invitationUrl)
-    await role(original, 'textbox', 'Твоє ім’я').fill('Іра')
+    await role(original, 'textbox', 'Як тебе називати?').fill('Іра')
     let committed = false
     let captured
     let release

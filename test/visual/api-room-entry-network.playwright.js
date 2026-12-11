@@ -24,7 +24,7 @@ async (page) => {
     await owner.goto(base)
     await role(owner, 'link', 'Створити кімнату').click()
     await role(owner, 'textbox', 'Назва кімнати').fill('Кімната після збою')
-    await role(owner, 'textbox', 'Твоє ім’я').fill('Данило')
+    await role(owner, 'textbox', 'Як тебе називати?').fill('Данило')
     await role(owner, 'button', 'Створити кімнату').click()
     const resume = 'Відкрити кімнату · Кімната після збою'
     await role(owner, 'link', resume).waitFor()
@@ -41,7 +41,7 @@ async (page) => {
     await role(guest, 'button', 'Приєднатися до кімнати').click()
     const createProfile = role(guest, 'radio', 'Створити свій профіль')
     if (await createProfile.count()) await createProfile.check()
-    await role(guest, 'textbox', 'Твоє ім’я').fill('Мая')
+    await role(guest, 'textbox', 'Як тебе називати?').fill('Мая')
     await role(guest, 'button', 'Приєднатися').click()
     await role(guest, 'link', resume).waitFor()
     check(joins.length === 1 && joins[0] === 201, 'The lost join response produced one membership and no client replay')

@@ -104,7 +104,7 @@ async (page) => {
     const people = await openRoomDialog(owner, 'Додати людину')
     const additions = []
     await drop(owner, path + '/participants', additions)
-    await role(people, 'textbox', 'Ім’я').fill('Мая')
+    await role(people, 'textbox', 'Ім’я або нікнейм').fill('Мая')
     await role(people, 'button', 'Додати').press('Enter')
     await people.getByRole('status').filter({ hasText: 'Хто його додав, підтвердити не вдалося' }).waitFor()
     check(additions.length === 1 && additions[0] === 201, 'Lost response does not replay participant write')

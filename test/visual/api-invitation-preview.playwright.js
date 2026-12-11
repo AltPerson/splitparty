@@ -51,7 +51,7 @@ async (page) => {
         await free.first().check()
         check(await role(tokenGuest, 'button', 'Приєднатися як Профіль 1').isEnabled(), 'The chosen profile is named before joining')
       } else {
-        check(await role(tokenGuest, 'textbox', 'Твоє ім’я').isVisible(), 'An empty roster of free profiles opens the name form')
+        check(await role(tokenGuest, 'textbox', 'Як тебе називати?').isVisible(), 'An empty roster of free profiles opens the name form')
       }
       for (const width of [390, 1440]) {
         await tokenGuest.setViewportSize({ width, height: 850 })
@@ -67,7 +67,7 @@ async (page) => {
     await owner.waitForURL((url) => url.pathname === '/rooms/' + room.id && !url.hash)
     const confirm = name => role(tokenGuest, 'button', 'Приєднатися як ' + name)
     const newProfile = role(tokenGuest, 'radio', 'Створити свій профіль')
-    const name = role(tokenGuest, 'textbox', 'Твоє ім’я')
+    const name = role(tokenGuest, 'textbox', 'Як тебе називати?')
     const rosterChanged = tokenGuest.getByRole('alert').filter({ hasText: 'Список людей змінився' })
     const changeFree = async (oldName, displayName) => {
       const { room: current, participants } = await (await owner.request.get(base + root)).json()

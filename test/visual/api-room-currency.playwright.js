@@ -24,7 +24,7 @@ async (page) => {
     check((await currency.locator('option').evaluateAll(options => options.map(option => option.value))).join(',') === 'UAH,EUR,USD,PLN',
       'The form must offer exactly the four approved currencies')
     await form.getByLabel('Назва кімнати').fill('Вихідні у Львові')
-    await form.getByLabel('Твоє ім’я').fill('Оля')
+    await form.getByLabel('Як тебе називати?').fill('Оля')
     await currency.selectOption('EUR')
     await tab.screenshot({ path: 'room-currency-form.png' })
     const created = tab.waitForResponse(response => response.request().method() === 'POST' &&

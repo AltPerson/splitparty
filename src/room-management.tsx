@@ -7,6 +7,7 @@ import { api, ApiError, isAmbiguousWrite } from './api'
 import type { Calculation, Membership, MembershipCommand, RoomDetails } from './api'
 import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from './guest-session'
 import { Participants } from './participants'
+import { ParticipantNameField } from './participant-name-field'
 import { CopyButton } from './copy-button'
 import { ShareQr } from './share-qr'
 import { Icon, Sheet } from './ui'
@@ -198,8 +199,8 @@ function RenameFreeProfile({ guest, room, subject, refresh }: {
         }, (details) => details.participants.find(({ id }) => id === subject.id)?.displayName === name.display
           ? copy("Нове ім’я вже відображається у списку.", "The new name is already in the list.") : copy("Зміну не підтверджено. Закрий вікно й перевір актуальний профіль.", "The change couldn’t be confirmed. Close this dialog and check the profile."), close)
       }}>
-        <label className="field">{copy("Ім’я", "Name")}<input value={draft.value} maxLength={80} readOnly={operation.busy}
-          onChange={(event) => setDraft({ ...draft, value: event.target.value })} /></label>
+        <ParticipantNameField value={draft.value} maxLength={80} readOnly={operation.busy}
+          onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
         <button className="button primary" type="submit" disabled={operation.blocked} aria-busy={operation.writing || undefined}>{copy("Зберегти", "Save")}</button>
         {operation.feedback}
       </form>}
@@ -248,9 +249,8 @@ export function AddRoomPerson({ guest, data, refresh, onBusy }: {
 
   return <form className="form-stack" onSubmit={add}>
     {open && hasSpace ? <>
-      <label className="field">{copy("Ім’я", "Name")}
-        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} readOnly={operation.busy} required />
-      </label>
+      <ParticipantNameField value={name} onChange={(event) => setName(event.target.value)}
+        maxLength={80} readOnly={operation.busy} required />
       <button className="button primary" type="submit" disabled={operation.blocked}
         aria-busy={operation.writing || undefined} aria-disabled={added || undefined} data-action-confirmed={added || undefined}>
         {added ? <><Icon name="check" size={16} /> {copy("Додано", "Added")}</> : copy("Додати", "Add")}

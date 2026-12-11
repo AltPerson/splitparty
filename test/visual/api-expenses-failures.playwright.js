@@ -131,7 +131,7 @@ async (page) => {
     const picker = dialog(a, 'Хто ділить витрату?')
     await button(picker, 'Додати нову людину').press('Enter')
     const profile = dialog(a, 'Як звати цю людину?')
-    await field(profile, 'Ім’я').fill('Оля')
+    await field(profile, 'Ім’я або нікнейм').fill('Оля')
     const added = await drop(a, path + '/participants', 'POST')
     try {
       await button(profile, 'Додати').press('Enter')
@@ -144,7 +144,7 @@ async (page) => {
     check(!await role(picker, 'checkbox', 'Оля').isChecked(), 'Uncertain profile is never auto-selected')
     await button(picker, 'Додати нову людину').press('Enter')
     await json(b, path + '/participants', 201, 'POST', { displayName: 'Мая' })
-    await field(profile, 'Ім’я').fill('МАЯ')
+    await field(profile, 'Ім’я або нікнейм').fill('МАЯ')
     await button(profile, 'Додати').press('Enter')
     await profile.getByRole('alert').filter({ hasText: 'Таке ім’я вже є' }).waitFor()
     await close(a, profile)

@@ -18,7 +18,7 @@ async (page) => {
   const create = async (tab, name, person) => {
     await role(tab, 'link', 'Створити кімнату').click()
     await role(tab, 'textbox', 'Назва кімнати').fill(name)
-    await role(tab, 'textbox', 'Твоє ім’я').fill(person)
+    await role(tab, 'textbox', 'Як тебе називати?').fill(person)
     await role(tab, 'button', 'Створити кімнату').click()
   }
   const enterCode = async (tab, code) => {
@@ -28,7 +28,7 @@ async (page) => {
   const newName = async (tab, name) => {
     const createProfile = role(tab, 'radio', 'Створити свій профіль')
     if (await createProfile.count()) await createProfile.check()
-    await role(tab, 'textbox', 'Твоє ім’я').fill(name)
+    await role(tab, 'textbox', 'Як тебе називати?').fill(name)
     await role(tab, 'button', 'Приєднатися').click()
   }
   const inviteLink = async (tab, url) => {
@@ -98,7 +98,7 @@ async (page) => {
     await heading(guest, 'Приєднатися до кімнати')
     await newName(guest, 'Софія')
     await guest.getByRole('alert').filter({ hasText: 'уже створено й він вільний' }).waitFor()
-    check(await role(guest, 'textbox', 'Твоє ім’я').inputValue() === 'Софія', 'Name conflict preserves the draft')
+    check(await role(guest, 'textbox', 'Як тебе називати?').inputValue() === 'Софія', 'Name conflict preserves the draft')
     await role(guest, 'radio', 'Софія Вільний').check()
     await role(guest, 'button', 'Приєднатися як Софія').click()
     await guest.waitForURL((url) => url.pathname === roomUrl.pathname)

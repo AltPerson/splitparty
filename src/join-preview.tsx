@@ -1,5 +1,6 @@
 import { useCopy } from './language'
 import { useId, useState } from 'react'
+import { ParticipantNameField } from './participant-name-field'
 import type { FormEvent, ReactNode } from 'react'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { newParticipantName } from '../domain/room-names'
@@ -55,7 +56,6 @@ export function JoinPreview({ preview, available, choice, choose, offered, block
   cancel: () => void
 }) {
   const copy = useCopy()
-  const nameId = useId()
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const { claimedDisplayNames, claimedCount, unclaimedParticipants } = preview
@@ -110,10 +110,8 @@ export function JoinPreview({ preview, available, choice, choose, offered, block
           {canCreateProfile && <label className="join-option join-new-profile"><input type="radio" name="profile" checked={choice === 'new'}
             onChange={() => { choose('new'); setError('') }} /><span>{copy("Створити свій профіль", "Create my profile")}</span></label>}
         </fieldset>}
-        {newProfile && <label className="field" htmlFor={nameId}>{copy("Твоє ім’я", "Your name")}
-          <input id={nameId} placeholder={copy("Як тебе звати?", "What’s your name?")} autoComplete="nickname" value={name} disabled={blocked || Boolean(loading)}
-            onChange={(event) => { setName(event.target.value); setError('') }} />
-        </label>}
+        {newProfile && <ParticipantNameField own autoComplete="nickname" value={name} disabled={blocked || Boolean(loading)}
+          onChange={(event) => { setName(event.target.value); setError('') }} />}
         {error && <p role="alert" className="field-error">{error}</p>}
         {!canCreateProfile && !preview.finalized && <p className="muted">{copy("Усі місця для нових профілів зайняті.", "All slots for new profiles are taken.")}</p>}
         {preview.finalized && unclaimedCount === 0 && <p className="muted">{copy("Підрахунок завершено. Вільних профілів немає.", "The room is settled and no profiles are available.")}</p>}
