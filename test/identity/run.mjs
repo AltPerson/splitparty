@@ -122,7 +122,7 @@ function assertCookie(header, name, secure, age) {
   return cookie
 }
 
-async function create(cookie, secure = false, age = 90 * 86_400) {
+async function create(cookie, secure = false, age = 7 * 86_400) {
   const response = await expectResponse(sessionPath, 201, { method: 'POST', cookie })
   const { guestId } = await response.json()
   assert.match(guestId, /^[0-9a-f-]{36}$/)
@@ -166,8 +166,8 @@ async function testSessions() {
   const a = await create(forged)
   assert.ok(a.cookie !== forged, 'Server reused an attacker-selected token')
   const initial = sessionRow(await state(), a.cookie)
-  assert.equal(initial.idle_expires_at - initial.created_at, 30 * 86_400)
-  assert.equal(initial.absolute_expires_at - initial.created_at, 90 * 86_400)
+  assert.equal(initial.idle_expires_at - initial.created_at, 2 * 86_400)
+  assert.equal(initial.absolute_expires_at - initial.created_at, 7 * 86_400)
   const seen = await expectResponse(`${sessionPath}?guestId=forged`, 200, { cookie: a.cookie })
   assert.deepEqual(await seen.json(), { guestId: a.guestId })
   const reused = await expectResponse(sessionPath, 200, { method: 'POST', cookie: a.cookie })
@@ -189,10 +189,10 @@ async function testExpiryAndLogout() {
   await expectError(recoveryPath, 401, 'session_required', { method: 'POST', cookie: idle.cookie })
   const absolute = await create()
   await fixture('near-absolute', { hash: hash(secretOf(absolute.cookie)) })
-  await expectResponse(sessionPath, 200, { cookie: absolute.cookie,
-    headers: { 'Sec-Fetch-Site': 'same-origin', 'X-Session-Activity': 'explicit' } })
-  const updated = sessionRow(await state(), absolute.cookie)
-  assert.equal(updated.idle_expires_at, updated.absolute_expires_at)
+  const beforeAbsolute = sessionRow(await state(), absolute.cookie)
+  const passive = await expectResponse(sessionPath, 200, { cookie: absolute.cookie })
+  assert.equal(passive.headers.get('Set-Cookie'), null)
+  assert.deepEqual(sessionRow(await state(), absolute.cookie), beforeAbsolute)
   await fixture('expire-absolute', { hash: hash(secretOf(absolute.cookie)) })
   await rejectSession(absolute.cookie)
   const outgoing = await create()
@@ -286,7 +286,7 @@ async function testRecovery(a, b) {
   const beforeRegeneration = await state()
   const firstRow = beforeRegeneration.recovery.find((row) => row.token_hash === hash(first.token))
   assert.equal(firstRow.guest_id, a.guestId)
-  assert.equal(firstRow.expires_at - firstRow.created_at, 90 * 86_400)
+  assert.equal(firstRow.expires_at - firstRow.created_at, 2 * 86_400)
   assert.equal(first.expiresAt, firstRow.expires_at)
   assert.ok(!JSON.stringify(beforeRegeneration).includes(first.token), 'Raw recovery token stored')
   const expected = { 'X-Expected-Guest-Id': a.guestId }
@@ -341,7 +341,7 @@ async function testRecovery(a, b) {
     assert.deepEqual(await winner.json(), { guestId: a.guestId })
     assert.deepEqual(await loser.json(), { error: { code: 'invalid_recovery' } })
     assert.equal(loser.headers.get('Set-Cookie'), null)
-    const next = assertCookie(winner.headers.get('Set-Cookie'), 'splitparty-dev', false, 90 * 86_400)
+    const next = assertCookie(winner.headers.get('Set-Cookie'), 'splitparty-dev', false, 7 * 86_400)
     const after = await state()
     assert.deepEqual(after.guests, before.guests, 'Recovery changed or merged guest identities')
     assert.equal(after.sessions.length, before.sessions.length + 1)
@@ -433,6 +433,72 @@ async function testCredentialRetention() {
   console.log('Credential cleanup D1 evidence', JSON.stringify(evidence))
 }
 
+async function testGuestRetention() {
+  const owner = await create()
+  const ownerHash = hash(secretOf(owner.cookie))
+  const explicit = { 'X-Session-Activity': 'explicit', 'Sec-Fetch-Site': 'same-origin', 'X-Expected-Guest-Id': owner.guestId }
+  const ownerRequest = { cookie: owner.cookie, headers: explicit }
+  await fixture('near-absolute', { hash: ownerHash })
+  const original = sessionRow(await state(), owner.cookie)
+  assert.equal((await expectResponse(sessionPath, 200, { cookie: owner.cookie })).headers.get('Set-Cookie'), null)
+  await withFault('session-insert', async () => {
+    const before = await state()
+    await expectError(sessionPath, 500, 'identity_operation_failed', ownerRequest)
+    assert.deepEqual(await state(), before)
+  })
+  const admitted = await expectResponse('/api/rooms', 201, { ...ownerRequest, method: 'POST',
+    data: { name: 'Near absolute deadline', displayName: 'Owner' } })
+  const { room } = await admitted.json()
+  const cookieOf = response => response.headers.get('Set-Cookie')?.split('; ')[0]
+  const replacement = cookieOf(admitted)
+  assert.ok(replacement && replacement !== owner.cookie, 'Room creation must return a replacement cookie')
+  // Send the original cookie twice to simulate an unobserved response and a race.
+  const retried = await Promise.all(Array.from({ length: 2 }, () => expectResponse(sessionPath, 200, ownerRequest)))
+  for (const response of retried) {
+    assert.ok(cookieOf(response) === replacement, 'Retries did not reproduce the same replacement')
+    assert.deepEqual(await response.json(), { guestId: owner.guestId })
+  }
+  const after = await state()
+  assert.deepEqual(sessionRow(after, owner.cookie), original)
+  const next = sessionRow(after, replacement)
+  assert.equal(next.guest_id, owner.guestId)
+  assert.equal(next.idle_expires_at - next.created_at, 2 * 86400)
+  assert.equal(next.absolute_expires_at - next.created_at, 7 * 86400)
+  await fixture('expire-absolute', { hash: ownerHash })
+  await rejectSession(owner.cookie)
+  await expectResponse('/api/rooms/' + room.id, 200, { cookie: replacement, headers: explicit })
+  await expectResponse(sessionPath, 204, { method: 'DELETE', cookie: replacement })
+  await rejectSession(replacement)
+
+  const legacy = await create()
+  const legacyHash = hash(secretOf(legacy.cookie))
+  const existingRoom = await (await expectResponse('/api/rooms', 201, { cookie: legacy.cookie, method: 'POST',
+    data: { name: 'Existing room at cutover', displayName: 'Legacy owner' } })).json()
+  const oldLink = await issue(legacy.cookie)
+  await fixture('retention-old-session', { hash: legacyHash })
+  await fixture('retention-old-recovery', { hash: hash(oldLink.token) })
+  const oldOptions = { cookie: legacy.cookie, headers: { ...explicit, 'X-Expected-Guest-Id': legacy.guestId } }
+  await expectResponse('/api/rooms/' + existingRoom.room.id, 200, { cookie: legacy.cookie })
+  const migrated = await Promise.all(Array.from({ length: 2 }, () => expectResponse(sessionPath, 200, oldOptions)))
+  const renewed = cookieOf(migrated[0])
+  assert.ok(renewed && renewed !== legacy.cookie && renewed === cookieOf(migrated[1]), 'Concurrent cutover rotation diverged')
+  const unrotated = await create()
+  await fixture('retention-old-session', { hash: hash(secretOf(unrotated.cookie)) })
+  await fixture('retention-window-ended')
+  await rejectSession(unrotated.cookie)
+  await rejectSession(legacy.cookie)
+  await rejectRecovery(oldLink.token)
+  await expectResponse('/api/rooms/' + existingRoom.room.id, 200, { cookie: renewed })
+
+  const cleanupResponse = await send('/__fixture', {
+    method: 'POST', data: { action: 'guest-cleanup', room: existingRoom.room.id },
+  })
+  const cleanupBody = await cleanupResponse.text()
+  assert.equal(cleanupResponse.status, 200, cleanupBody)
+  const cleanup = JSON.parse(cleanupBody)
+  console.log('Guest retention local D1 evidence', JSON.stringify(cleanup))
+}
+
 async function runBeta() {
   for (const action of ['apply', 'apply', 'list']) {
     await migrate(action, action === 'apply' ? 120_000 : 40_000)
@@ -496,7 +562,11 @@ try {
   const attemptOutput = process.argv.find((arg) => arg.startsWith('--attempt-output='))?.slice('--attempt-output='.length)
   const referenceOutput = process.argv.find(arg => arg.startsWith('--reference-output='))?.slice('--reference-output='.length)
   const lifecycleOnly = process.argv.includes('--lifecycle-only')
-  if (process.argv.includes('--credential-cleanup-only')) {
+  if (process.argv.includes('--guest-retention-only')) {
+    await migrate('apply', 60_000)
+    await start('http', 8797, ['ALLOW_LOCAL_HTTP:true'])
+    await testGuestRetention()
+  } else if (process.argv.includes('--credential-cleanup-only')) {
     await migrate('apply', 60_000)
     await start('http', 8798, ['ALLOW_LOCAL_HTTP:true'])
     await testCredentialRetention()

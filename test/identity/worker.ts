@@ -10,6 +10,7 @@ import { cleanupExpiredRooms } from '../../worker/room-cleanup'
 import { createGuest, resolveGuest } from '../../worker/guest-store'
 import { formerRooms } from '../../worker/calculation-store'
 import { testCredentialCleanup } from './credential-cleanup'
+import { testGuestCleanup } from './guest-retention'
 
 // Only metered local fixtures install an application timestamp. Concurrent requests keep their own clock.
 const benchmarkClock = new AsyncLocalStorage<number>()
@@ -79,6 +80,19 @@ async function fixture(request: Request, env: GuestEnv) {
   switch (input.action) {
     case 'credential-cleanup':
       return Response.json(await testCredentialCleanup(env, input.room))
+    case 'guest-cleanup':
+      return Response.json(await testGuestCleanup(env, input.room))
+    case 'retention-old-session':
+      await db.prepare(`UPDATE guest_sessions SET created_at=unixepoch()-70*86400,
+        idle_expires_at=unixepoch()+20*86400, absolute_expires_at=unixepoch()+20*86400 WHERE token_hash=?`).bind(input.hash).run()
+      break
+    case 'retention-old-recovery':
+      await db.prepare(`UPDATE recovery_tokens SET created_at=unixepoch()-86400,
+        expires_at=unixepoch()+89*86400 WHERE token_hash=?`).bind(input.hash).run()
+      break
+    case 'retention-window-ended':
+      await db.prepare('UPDATE guest_retention_cutover SET started_at=unixepoch()-2*86400').run()
+      break
     case 'calculator-cooldown-expire':
       await db.prepare('UPDATE room_creator_cooldowns SET expires_at=unixepoch() WHERE guest_id=?').bind(input.id).run()
       break
@@ -254,8 +268,8 @@ async function fixture(request: Request, env: GuestEnv) {
         .bind(input.hash).run()
       break
     case 'near-absolute':
-      await db.prepare(`UPDATE guest_sessions SET created_at = unixepoch() - 2,
-        idle_expires_at = unixepoch() + 10, absolute_expires_at = unixepoch() + 20
+      await db.prepare(`UPDATE guest_sessions SET created_at = unixepoch() - 7*86400 + 3600,
+        idle_expires_at = unixepoch() + 3600, absolute_expires_at = unixepoch() + 3600
         WHERE token_hash = ?`).bind(input.hash).run()
       break
     case 'expire-recovery':

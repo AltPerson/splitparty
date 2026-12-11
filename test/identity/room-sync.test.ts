@@ -20,6 +20,12 @@ async function makeFixture(through = Infinity) {
   for (const name of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
     if (Number(name.slice(0,4)) <= through) sqlite.exec(readFileSync('migrations/' + name, 'utf8'))
   }
+  if (through < 38) {
+    // The historical fixtures exercise room/expense schema backfills via today's
+    // store. Provide only its credential-clock dependency for those fixtures.
+    sqlite.exec('CREATE TABLE guest_retention_cutover (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL);' +
+      'INSERT INTO guest_retention_cutover VALUES (1,unixepoch())')
+  }
   class Statement {
     constructor(readonly sql: string, readonly values: SQLInputValue[] = []) {}
     bind(...values: SQLInputValue[]) { return new Statement(this.sql, values) }
@@ -67,12 +73,16 @@ async function makeFixture(through = Infinity) {
     consumerIds: [room.participant_id, member.id].sort() }
   function seedLegacyRoom() {
     const id = crypto.randomUUID()
-    const participantId = crypto.randomUUID()
     sqlite.prepare("INSERT INTO rooms (id, organizer_guest_id, name, created_at) VALUES (?, ?, 'Gathering', unixepoch())").run(id, owner.guestId)
-    sqlite.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
-      VALUES (?, ?, ?, 'Owner', 'owner', unixepoch(), unixepoch())`).run(participantId, id, owner.guestId)
+    const participant = seedLegacyPerson(id, owner.guestId, 'Owner')
     sqlite.prepare('INSERT INTO room_invitations (room_id, token) VALUES (?, ?)').run(id, invitation.value)
-    return { id, participant_id: participantId }
+    return { id, participant_id: participant.id }
+  }
+  function seedLegacyPerson(room: string, guest: string, name: string) {
+    const id = crypto.randomUUID()
+    sqlite.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
+      VALUES (?, ?, ?, ?, ?, unixepoch(), unixepoch())`).run(id, room, guest, name, name.toLowerCase())
+    return { id }
   }
   return { sqlite, db, room, owner, member, memberSession, later, outsider, invitation, input, revision, roster, intent,
     get now() { return now }, advance: (seconds: number) => { now += seconds } }

@@ -5,6 +5,7 @@ import type { InvitationPage } from '../domain/invitation-preview'
 import { apiError } from './http-security'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
+import { activeSession } from './retention-policy'
 
 type Room = { id: string; name: string; currency: RoomCurrency; name_revision: number; created_at: number; closed_at: number | null }
 export type Membership = Room & { participant_id: string; is_organizer: number; membership_version: number; roster_version: number
@@ -19,8 +20,7 @@ export type Session = { guestId: string; hash: string }
 export type MemberIntent = { actorVersion: number; rosterVersion: number }
 export type FinancialMembership = Membership & { lifecycle_changed: number }
 
-export const liveSession = `SELECT 1 FROM guest_sessions WHERE token_hash = ? AND guest_id = ? AND revoked_at IS NULL
-  AND idle_expires_at > unixepoch() AND absolute_expires_at > unixepoch()`
+export const liveSession = `SELECT 1 FROM guest_sessions WHERE token_hash = ? AND guest_id = ? AND ${activeSession('guest_sessions')}`
 export const sessionBindings = (session: Session) => [session.hash, session.guestId] as const
 
 export function invitationSessionIsLive(db: D1Database, session: Session) {
