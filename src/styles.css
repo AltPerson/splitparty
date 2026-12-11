@@ -73,6 +73,16 @@ small { font-size: .8125rem; }
 .brand span { overflow-wrap: anywhere; }
 .workspace { --workspace-block-space: clamp(1.1rem, 5vw, 2.65rem); padding-block-start: var(--workspace-block-space); }
 .room-landing { padding-block-end: var(--workspace-block-space); }
+.landing-intro {
+  display: grid;
+  justify-items: center;
+  gap: .55rem;
+  margin-block: .2rem .35rem;
+  text-align: center;
+}
+.landing-intro h1 { text-wrap: balance; }
+.landing-intro h1 span { display: block; color: var(--sg-outgoing-ink); }
+.landing-intro p { max-inline-size: 35ch; color: var(--sg-text-muted); text-wrap: balance; overflow-wrap: anywhere; }
 #root:has(> .room-landing) { block-size: 100dvh; }
 #root:has(> .room-landing) > :is(.topbar, .language-footer) { flex: none; }
 #root > .room-landing {

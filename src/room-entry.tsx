@@ -72,8 +72,12 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
 
   return <main className="workspace entry room-landing" id="main" tabIndex={-1}>
     <img src={art.welcome} width="1152" height="648" alt="" />
-    <h1 tabIndex={-1}>{copy('Спільні витрати з друзями', 'Shared expenses with friends')}</h1>
-    <p>{copy('Додавай витрати й дізнавайся, хто кому має переказати.', 'Add shared expenses and see who owes whom.')}</p>
+    <header className="landing-intro">
+      <h1 tabIndex={-1}>{copy('Спільні витрати', 'Shared expenses')}{' '}
+        <span>{copy('з друзями', 'with friends')}</span>
+      </h1>
+      <p>{copy('Додавай витрати й дізнавайся, хто кому має переказати.', 'Add shared expenses and see who owes whom.')}</p>
+    </header>
     {memberships}
     {canCreate && creationLimits}
     <section className="surface panel form-stack room-entry-actions" aria-label={copy('Вхід до кімнати', 'Room entry')}>
