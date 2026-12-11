@@ -21,4 +21,12 @@ docker compose run --rm --no-deps app sh -ec 'npm ci && npx wrangler d1 migratio
 docker compose up -d app
 ```
 
-Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before a change. CI also checks the Worker HTTP routes and the API against local D1. Third-party font licenses are in [public/licenses](public/licenses).
+Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before a change. CI also checks the Worker HTTP routes and the API against local D1.
+
+## License
+
+The [MIT License](LICENSE) applies to SplitParty's application source code and its software documentation.
+
+- Artwork in `src/assets/art/` and brand assets in `public/brand/` are excluded from the MIT grant. Their reuse terms have not been verified.
+- The Baloo 2 and Inter fonts in `src/assets/type/` retain the SIL Open Font License 1.1. [Baloo 2 notice](public/licenses/baloo-2-OFL.txt) · [Inter notice](public/licenses/inter-OFL.txt).
+- Third-party dependencies retain their own licenses.
