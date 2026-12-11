@@ -75,10 +75,20 @@ small { font-size: .8125rem; }
 .room-landing { padding-block-end: var(--workspace-block-space); }
 .language-footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: .5rem 1rem;
   padding: .5rem 1rem max(1rem, env(safe-area-inset-bottom));
   color: var(--sg-text-muted);
 }
+.privacy-link { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-size: .875rem; }
+.privacy-page { display: grid; gap: 1rem; padding-block-end: 1rem; }
+.privacy-page > a { justify-self: start; }
+.privacy-header { display: grid; gap: .35rem; }
+.privacy-content { display: grid; gap: 1.2rem; padding: clamp(1rem, 4vw, 1.6rem); }
+.privacy-content section { display: grid; gap: .45rem; }
+.privacy-content h2 { font-size: 1.12rem; }
 .language-options {
   display: inline-flex;
   gap: .2rem;
