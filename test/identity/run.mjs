@@ -422,6 +422,17 @@ async function testHistoricalUpgrade() {
   await stop()
 }
 
+async function testCredentialRetention() {
+  const guest = await create()
+  const room = await (await expectResponse('/api/rooms', 201, {
+    cookie: guest.cookie, method: 'POST', data: { name: 'Credential cleanup fixture', displayName: 'Owner' },
+  })).json()
+  const evidence = await (await expectResponse('/__fixture', 200, {
+    method: 'POST', data: { action: 'credential-cleanup', room: room.room.id },
+  })).json()
+  console.log('Credential cleanup D1 evidence', JSON.stringify(evidence))
+}
+
 async function runBeta() {
   for (const action of ['apply', 'apply', 'list']) {
     await migrate(action, action === 'apply' ? 120_000 : 40_000)
@@ -485,7 +496,11 @@ try {
   const attemptOutput = process.argv.find((arg) => arg.startsWith('--attempt-output='))?.slice('--attempt-output='.length)
   const referenceOutput = process.argv.find(arg => arg.startsWith('--reference-output='))?.slice('--reference-output='.length)
   const lifecycleOnly = process.argv.includes('--lifecycle-only')
-  if (process.argv.includes('--legacy-upgrade-only')) {
+  if (process.argv.includes('--credential-cleanup-only')) {
+    await migrate('apply', 60_000)
+    await start('http', 8798, ['ALLOW_LOCAL_HTTP:true'])
+    await testCredentialRetention()
+  } else if (process.argv.includes('--legacy-upgrade-only')) {
     assert.equal(direct, false, '--direct cannot be combined with --legacy-upgrade-only')
     await testHistoricalUpgrade()
   } else if (referenceOutput || budgetOutput || attemptOutput || lifecycleOnly || process.argv.includes('--capacity-only') || process.argv.includes('--calculator-only')) {

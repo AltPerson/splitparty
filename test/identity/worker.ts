@@ -9,6 +9,7 @@ import { roomCodeRetryAfter } from '../../worker/room-code-rate-limit'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
 import { createGuest, resolveGuest } from '../../worker/guest-store'
 import { formerRooms } from '../../worker/calculation-store'
+import { testCredentialCleanup } from './credential-cleanup'
 
 // Only metered local fixtures install an application timestamp. Concurrent requests keep their own clock.
 const benchmarkClock = new AsyncLocalStorage<number>()
@@ -62,7 +63,8 @@ const historyProbes = {
   'round-delete-audit': 'DELETE FROM settlement_audit WHERE round_id = ?',
 }
 
-async function fixture(request: Request, db: D1Database) {
+async function fixture(request: Request, env: GuestEnv) {
+  const { DB: db } = env
   const input = await request.json<{ action: string; hash: string; fault: keyof typeof faults; room: string; id: string; value?: string; guests?: string[] }>()
   if (Object.hasOwn(historyProbes, input.action)) {
     const sql = historyProbes[input.action as keyof typeof historyProbes]
@@ -75,6 +77,8 @@ async function fixture(request: Request, db: D1Database) {
     }
   }
   switch (input.action) {
+    case 'credential-cleanup':
+      return Response.json(await testCredentialCleanup(env, input.room))
     case 'calculator-cooldown-expire':
       await db.prepare('UPDATE room_creator_cooldowns SET expires_at=unixepoch() WHERE guest_id=?').bind(input.id).run()
       break
@@ -595,7 +599,7 @@ export default {
       const { results } = await env.DB.prepare('SELECT name FROM d1_migrations ORDER BY id').all()
       return Response.json(results)
     }
-    if (pathname === '/__fixture' && request.method === 'POST') return fixture(request, env.DB)
+    if (pathname === '/__fixture' && request.method === 'POST') return fixture(request, env)
     const fixtureCode = request.headers.get('X-Test-Room-Code')
     if (pathname === '/api/rooms' && request.method === 'POST' && fixtureCode !== null) {
       const forcedWrites = request.headers.get('X-Test-Repeated-Collision') === '1' ? 4 : 1

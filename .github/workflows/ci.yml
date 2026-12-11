@@ -32,6 +32,9 @@ jobs:
       - name: Verify the MVP backend on local D1
         run: node test/identity/run.mjs
         timeout-minutes: 3
+      - name: Verify scheduled credential retention on local D1
+        run: node test/identity/run.mjs --credential-cleanup-only
+        timeout-minutes: 2
 
   plan-production:
     if: ${{ github.repository == 'AltPerson/splitparty' && github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.PRODUCTION_CD_ENABLED == 'true' }}

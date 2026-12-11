@@ -6,6 +6,7 @@ import { handleSettlement, settlementRoute } from './settlement-http'
 import { handleCalculation, calculationRoute } from './calculation-http'
 import { privateHeaders } from './http-security'
 import { cleanupExpiredRooms } from './room-cleanup'
+import { cleanupExpiredCredentials } from './credential-cleanup'
 import { handleRoomSync, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
 
 export { RoomSync } from './room-sync'
@@ -14,6 +15,11 @@ export default {
   async scheduled(_controller: ScheduledController, env: GuestEnv) {
     const activity = await cleanupExpiredRooms(env.DB)
     console.log('Room cleanup', activity)
+    try {
+      console.log('Credential cleanup', await cleanupExpiredCredentials(env.DB))
+    } catch {
+      console.error('Credential cleanup failed')
+    }
   },
   async fetch(request: Request, env?: GuestEnv, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
