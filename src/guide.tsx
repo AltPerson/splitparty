@@ -59,6 +59,16 @@ export function GuideNotice({ onClose }: { onClose: () => void }) {
         <div className="guide-example-row tone-lavender"><Icon name="calculator" size={17} /><strong>{copy('Переглянути підрахунок', 'Review settlement')}</strong></div>
       </div>,
     },
+    {
+      title: copy('Взаємні борги', 'How mutual debts are offset'),
+      text: copy('Після фінального підрахунку SplitParty автоматично зараховує взаємні борги між двома людьми, а результат показує в «Мої розрахунки». Якщо ти маєш переказати Олі 150 ₴, а вона тобі 50 ₴, тобі лишається переказати їй 100 ₴.',
+        'After the final settlement, SplitParty automatically offsets debts between two people and shows the result in “My balances”. If you owe Olya 150 ₴ and she owes you 50 ₴, you only need to send her 100 ₴.'),
+      diagram: <div className="guide-example">
+        <div className="guide-example-row"><span>{copy('Я', 'Me')}</span><Icon name="arrow" size={17} />{copy('Оля', 'Olya')}<b>150 ₴</b></div>
+        <div className="guide-example-row"><span>{copy('Оля', 'Olya')}</span><Icon name="arrow" size={17} />{copy('Я', 'Me')}<b>50 ₴</b></div>
+        <div className="guide-example-row tone-sage"><span>{copy('Я', 'Me')}</span><Icon name="arrow" size={17} />{copy('Оля', 'Olya')}<b>100 ₴</b></div>
+      </div>,
+    },
   ]
   const { title, text, diagram } = slides[step]
   const last = step === slides.length - 1

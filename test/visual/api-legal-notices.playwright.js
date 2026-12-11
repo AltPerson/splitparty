@@ -9,8 +9,8 @@ async (page) => {
   const termsName = 'Умови використання'
   const privacyName = 'Конфіденційність'
   const guideName = 'Як користуватися'
-  const ukrainianSteps = ['Витрати без плутанини', 'Створи кімнату або приєднайся', 'Запроси друзів', 'Додай витрату', 'Перевір підрахунок']
-  const englishSteps = ['Shared expenses, made simple', 'Create or join a room', 'Invite your friends', 'Add an expense', 'Review the settlement']
+  const ukrainianSteps = ['Витрати без плутанини', 'Створи кімнату або приєднайся', 'Запроси друзів', 'Додай витрату', 'Перевір підрахунок', 'Взаємні борги']
+  const englishSteps = ['Shared expenses, made simple', 'Create or join a room', 'Invite your friends', 'Add an expense', 'Review the settlement', 'How mutual debts are offset']
   const dialog = (tab, name) => tab.getByRole('dialog', { name, exact: true })
   const link = (tab, name) => tab.getByRole('link', { name, exact: true })
   const noGuest = async (context, requests) => {
@@ -40,7 +40,7 @@ async (page) => {
   }
   async function expectStep(notice, label, number, english = false) {
     await notice.getByRole('heading', { name: label, exact: true }).waitFor()
-    const progress = english ? `Step ${number} of 5. ${label}` : `Крок ${number} із 5. ${label}`
+    const progress = english ? `Step ${number} of 6. ${label}` : `Крок ${number} із 6. ${label}`
     check(await notice.locator('.guide-progress').getByRole('status').textContent() === progress, 'Guide must announce the current step and progress')
     check(await notice.locator('.guide-diagram').count() === 1, 'A slide must have one schematic')
     check(await notice.locator('.guide-diagram :is(button, a, input, textarea, select)').count() === 0, 'Schematic must be static')
@@ -139,6 +139,8 @@ async (page) => {
       await guide.getByRole('button', { name: 'Далі' }).click()
       await expectStep(guide, ukrainianSteps[step], step + 1)
     }
+    check((await guide.getByRole('region').textContent()).includes('тобі лишається переказати їй 100 ₴'),
+      'Guide must explain the net transfer in the text')
     check(await landing.evaluate(() => globalThis.history.length) === onGuideHistory, 'Guide slides added history entries')
     await guide.getByRole('button', { name: 'Готово' }).click()
     await guide.waitFor({ state: 'detached' })
@@ -243,7 +245,7 @@ async (page) => {
       await englishGuide.screenshot({ path: 'guide-desktop-en.png' })
       // A native modal keeps the rest of the page inert. Exercise the existing language handler without leaving the slide.
       await tab.getByRole('button', { name: 'Українська', includeHidden: true }).evaluate(button => button.click())
-      await expectStep(dialog(tab, guideName), ukrainianSteps[4], 5)
+      await expectStep(dialog(tab, guideName), ukrainianSteps.at(-1), ukrainianSteps.length)
       await dialog(tab, guideName).getByRole('button', { name: 'Готово' }).click()
       await dialog(tab, guideName).waitFor({ state: 'detached' })
       await tab.setViewportSize({ width: 320, height: 380 })
@@ -251,7 +253,7 @@ async (page) => {
       await checkFooter(tab, true)
       await openFromFooter(tab, guideName, 'guide')
       const zoomed = dialog(tab, guideName)
-      for (let step = 0; step < 4; step++) await zoomed.getByRole('button', { name: 'Далі' }).click()
+      for (let step = 1; step < ukrainianSteps.length; step++) await zoomed.getByRole('button', { name: 'Далі' }).click()
       const scrollable = zoomed.getByRole('region')
       check(await scrollable.evaluate(element => element.clientHeight > 0 && element.scrollHeight > element.clientHeight &&
         element.scrollWidth <= element.clientWidth), 'Zoomed short guide must scroll without horizontal overflow')
