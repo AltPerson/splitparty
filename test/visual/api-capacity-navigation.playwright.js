@@ -35,7 +35,7 @@ async page => {
     phase='create'
     await tab.getByRole('link',{name:'Створити кімнату'}).click()
     await tab.getByRole('textbox',{name:'Назва кімнати'}).fill('Вимірювання навігації')
-    await tab.getByRole('textbox',{name:'Твоє ім’я'}).fill('Мая')
+    await tab.getByRole('textbox',{name:'Як тебе називати?'}).fill('Мая')
     await tab.getByRole('button',{name:'Створити кімнату',exact:true}).click()
     await tab.getByRole('button',{name:'Запросити друзів'}).waitFor()
     const path='/api'+new globalThis.URL(tab.url()).pathname

@@ -41,7 +41,7 @@ async (page) => {
     await a.goto(base + '/create')
     const sheet = dialog(a, 'Створити кімнату')
     await field(sheet, 'Назва кімнати').fill(label)
-    await field(sheet, 'Твоє ім’я').fill('Іра')
+    await field(sheet, 'Як тебе називати?').fill('Іра')
     await button(sheet, 'Створити кімнату').click()
     await a.waitForURL('**/rooms/*')
     const url = a.url()
@@ -137,7 +137,7 @@ async (page) => {
     const { client: b } = await join(f, payer ? 'Данило Б' : 'Данило А')
     const writes = await instrument(a, base + root + '/participants', 'POST')
     const { expense, picker, form } = await openProfile(a, payer)
-    await field(form, 'Ім’я').fill('Видалена Оля')
+    await field(form, 'Ім’я або нікнейм').fill('Видалена Оля')
     await button(form, 'Додати').click()
     const participant = await committed(writes, 0, 201)
     const { room } = await request(b, root, 200)
@@ -164,7 +164,7 @@ async (page) => {
     const { a, root, url } = f
     const writes = await instrument(a, base + root + '/participants', 'POST')
     const { picker, form } = await openProfile(a)
-    await field(form, 'Ім’я').fill('Оля')
+    await field(form, 'Ім’я або нікнейм').fill('Оля')
     await button(form, 'Додати').click()
     const participant = await committed(writes, 0, 201)
     const unavailable = (route) => route.request().method() === 'GET' ? route.fulfill({ status: 503 }) : route.fallback()
@@ -183,7 +183,7 @@ async (page) => {
     check(writes.length === 1 && details.participants.filter(({ displayName }) => displayName === 'Оля')[0].id === participant.id,
       'the retry keeps the original profile and sends no second POST')
     await button(picker, 'Додати нову людину').click()
-    await field(form, 'Ім’я').fill('Пізній профіль')
+    await field(form, 'Ім’я або нікнейм').fill('Пізній профіль')
     await button(form, 'Додати').click()
     await committed(writes, 1, 201)
     let lateReads = 0
@@ -204,7 +204,7 @@ async (page) => {
     const writes = await instrument(a, base + root + '/participants', 'POST')
     const { expense, picker, form } = await openProfile(a, payer)
     const profileName = 'Оля ' + (payer ? 'платник ' : 'учасник ') + state
-    await field(form, 'Ім’я').fill(profileName)
+    await field(form, 'Ім’я або нікнейм').fill(profileName)
     await button(form, 'Додати').click()
     const { id } = await committed(writes, 0, 201)
     const unavailable = (route) => route.request().method() === 'GET' ? route.fulfill({ status: 503 }) : route.fallback()

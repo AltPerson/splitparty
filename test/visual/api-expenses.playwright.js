@@ -53,7 +53,7 @@ async (page) => {
   const addPerson = async (tab, picker, name) => {
     await button(picker, 'Додати нову людину').press('Enter')
     const form = dialog(tab, 'Як звати цю людину?')
-    await text(form, 'Ім’я').fill(name)
+    await text(form, 'Ім’я або нікнейм').fill(name)
     const add = button(form, 'Додати')
     check(await add.locator('svg').count() === 0, 'Nested add uses a text-only button')
     await add.press('Enter')
@@ -81,7 +81,7 @@ async (page) => {
     await a.routeWebSocket('**/live', () => {})
     await a.goto(base + '/create')
     await text(a, 'Назва кімнати').fill(roomName)
-    await text(a, 'Твоє ім’я').fill('Іра')
+    await text(a, 'Як тебе називати?').fill('Іра')
     await button(a, 'Створити кімнату').press('Enter')
     await role(a, 'heading', roomName).waitFor()
     await role(a, 'heading', 'Поки немає витрат').waitFor()
@@ -94,7 +94,7 @@ async (page) => {
     await button(b, 'Приєднатися до кімнати').press('Enter')
     const createProfile = role(b, 'radio', 'Створити свій профіль')
     if (await createProfile.count()) await createProfile.check()
-    await text(b, 'Твоє ім’я').fill('Данило')
+    await text(b, 'Як тебе називати?').fill('Данило')
     const [joined] = await Promise.all([
       b.waitForResponse(response => response.url() === base + '/api/invitations/join' && response.request().method() === 'POST'),
       button(b, 'Приєднатися').press('Enter'),

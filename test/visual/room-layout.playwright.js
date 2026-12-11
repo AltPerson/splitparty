@@ -64,7 +64,7 @@ async (page) => {
   await page.setViewportSize({ width: 390, height: 580 })
   await page.goto(base + '#walkthrough/start')
   await page.getByRole('textbox', { name: 'Назва кімнати' }).fill('Довгий список')
-  await page.getByRole('textbox', { name: 'Твоє ім’я' }).fill('Іра')
+  await page.getByRole('textbox', { name: 'Як тебе називати?' }).fill('Іра')
   await page.getByRole('button', { name: 'Створити кімнату' }).click()
   const add = page.getByRole('button', { name: 'Додати витрату' })
   const editor = page.getByRole('dialog', { name: 'Додати витрату' })

@@ -180,7 +180,7 @@ async (page) => {
 
       await anonymous.goto(base + '/create')
       await anonymous.getByRole('textbox', { name: 'Назва кімнати' }).fill('Нова кімната')
-      await anonymous.getByRole('textbox', { name: 'Твоє ім’я' }).fill('Мая')
+      await anonymous.getByRole('textbox', { name: 'Як тебе називати?' }).fill('Мая')
       await anonymous.getByRole('button', { name: 'Створити кімнату', exact: true }).click()
       await anonymous.getByRole('heading', { name: 'Нова кімната', exact: true }).waitFor()
       check((await timeline(anonymous)).prompt === undefined, 'Fast creation opens the new room without a loading dialog')

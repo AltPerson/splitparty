@@ -31,7 +31,7 @@ async (page) => {
     await tab.getByRole('link', { name: 'Create a room' }).click()
     const creation = tab.getByRole('dialog', { name: 'Create a room' })
     await creation.getByLabel('Room name', { exact: true }).fill('Друзі QA')
-    await creation.getByLabel('Your name', { exact: true }).fill('Оля QA')
+    await creation.getByLabel('What should we call you?', { exact: true }).fill('Оля QA')
     const currency = creation.getByLabel('Currency', { exact: true })
     const options = await currency.locator('option').allTextContents()
     if (options.join('|') !== '₴ Ukrainian hryvnia · UAH|€ Euro · EUR|$ US dollar · USD|zł Polish złoty · PLN') {

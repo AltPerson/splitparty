@@ -77,7 +77,7 @@ async (page) => {
     await show(joiner, invitationUrl)
     await joiner.getByRole('heading', { name: 'Приєднатися до кімнати' }).waitFor()
     await joiner.getByRole('radio', { name: 'Створити свій профіль' }).check()
-    const name = joiner.getByRole('textbox', { name: 'Твоє ім’я' })
+    const name = joiner.getByRole('textbox', { name: 'Як тебе називати?' })
     await name.focus()
     await checkFieldFocus(name)
     await checkFit(joiner, 'join')
@@ -106,7 +106,7 @@ async (page) => {
       await sheet.waitFor()
       if (title === 'Запросити друзів') await sheet.locator('code').first().waitFor()
       if (title === 'Додати людину') {
-        const name = sheet.getByRole('textbox', { name: 'Ім’я' })
+        const name = sheet.getByRole('textbox', { name: 'Ім’я або нікнейм' })
         await button(sheet, 'Закрити вікно').focus()
         await tab.keyboard.press('Tab')
         await checkFieldFocus(name)

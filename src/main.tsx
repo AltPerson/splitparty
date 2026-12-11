@@ -1,4 +1,5 @@
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
 import { guestSession, queryClient } from './guest-session'
@@ -8,7 +9,8 @@ import { RecoveryPrompt } from './recovery'
 import { NotificationProvider, useNotifications } from './notifications'
 import { notificationMessage } from './notification-events'
 import type { NotificationEvent } from './notification-events'
-import { LanguageFooter, LanguageProvider, useLanguage } from './language'
+import { LanguageFooter, LanguageProvider, useCopy, useLanguage } from './language'
+import { Icon } from './ui'
 import './styles.css'
 import './expenses-visual.css'
 
@@ -16,13 +18,25 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
 const DemoApp = lazy(() => import('./App').then(({ App }) => ({ default: App })))
+const PrivacyNotice = lazy(() => import('./privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
 const demoModes = new Set(['home', 'preview', 'walkthrough', 'welcome', 'join', 'participants', 'expenses',
   'debts', 'settlements', 'recovery', 'loading', 'error', 'empty', 'closed', 'receivable', 'examples'])
 const locationView = () => ({ pathname: location.pathname, hash: location.hash })
+const privacyLink = '/#privacy'
+const isPrivacyEntry = ({ pathname, hash }: ReturnType<typeof locationView>) => pathname === '/' && hash === '#privacy'
+
+function followLink(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  action()
+}
 
 function Routes() {
   const language = useLanguage()
+  const copy = useCopy()
   const [view, setView] = useState(locationView)
+  const [privacyOpen, setPrivacyOpen] = useState(() => history.state?.privacyNotice === true)
+  const privacyOpener = useRef<HTMLAnchorElement>(null)
   const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
   const [problem, setProblem] = useState<LandingProblem>()
@@ -37,8 +51,10 @@ function Routes() {
   const navigate = useCallback((path: string, replace?: boolean) => {
     if (replace) history.replaceState(null, '', path)
     else history.pushState(null, '', path)
+    setPrivacyOpen(false)
     sync()
     window.scrollTo(0, 0)
+    document.querySelector('.room-landing')?.scrollTo(0, 0)
   }, [sync])
   const navigateCurrent = (destination: string) => {
     if (current.current !== view || location.pathname !== view.pathname || location.hash !== view.hash) return false
@@ -100,30 +116,60 @@ function Routes() {
     })
   }, [problem])
   useEffect(() => {
-    window.addEventListener('popstate', sync)
-    window.addEventListener('hashchange', sync)
+    const syncHistory = () => {
+      setPrivacyOpen(history.state?.privacyNotice === true)
+      if (location.pathname !== current.current.pathname || location.hash !== current.current.hash) sync()
+    }
+    window.addEventListener('popstate', syncHistory)
+    window.addEventListener('hashchange', syncHistory)
     return () => {
-      window.removeEventListener('popstate', sync)
-      window.removeEventListener('hashchange', sync)
+      window.removeEventListener('popstate', syncHistory)
+      window.removeEventListener('hashchange', syncHistory)
     }
   }, [sync])
-  if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <Suspense fallback={null}><DemoApp
-    onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
+  useLayoutEffect(() => {
+    if (privacyOpen || !privacyOpener.current) return
+    privacyOpener.current.focus({ preventScroll: true })
+  }, [privacyOpen])
+  const directPrivacy = isPrivacyEntry(view)
+  const notice = (directPrivacy || privacyOpen) && <Suspense fallback={null}>
+    <PrivacyNotice onClose={() => {
+      if (directPrivacy) navigate('/', true)
+      else history.back()
+    }} />
+  </Suspense>
+  if (directPrivacy) return notice
+  const privacyLabel = copy('Конфіденційність', 'Privacy')
+  const footer = <LanguageFooter privacyLink={<a className="privacy-link" href={privacyLink}
+    aria-label={privacyLabel} title={privacyLabel}
+    onClick={event => followLink(event, () => {
+      privacyOpener.current = event.currentTarget
+      // Preserve the room or demo URL and its mounted state. The link itself
+      // always points to the clean, shareable notice entry.
+      history.pushState({ privacyNotice: true }, '')
+      setPrivacyOpen(true)
+    })}><Icon name="shield" size={19} /></a>} />
+  if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
+    <Suspense fallback={null}><DemoApp
+      onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
+    {footer}
+    {notice}
+  </>
   const recovering = view.pathname === '/recover' || view.pathname === '/connect'
   const app = <RealApp pathname={recovering ? '/' : view.pathname} hash={recovering ? '' : view.hash} recovering={recovering}
     onSessionLost={() => showLandingProblem('sourceEnded', notificationMessage('sourceEnded', language), 'check-rooms')} reportFailure={reportFailure}
     landingProblem={problem?.valid() ? problem : undefined}
     navigate={navigate} />
-  return <QueryClientProvider client={queryClient}>
+  return <><QueryClientProvider client={queryClient}>
     {recovering ? <><div inert>{app}</div><RecoveryPrompt key={view.pathname + view.hash}
       fragment={view.hash} path={view.pathname} onFailure={reportFailure} onSuccess={(purpose, guest) => {
         notifyAfterNavigation('/', purpose === 'connect' ? 'receiverConnected' : 'receiverRecovered', guest)
       }} /></> : app}
-  </QueryClientProvider>
+  </QueryClientProvider>{footer}{notice}</>
 }
 
 const initialView = locationView()
-const opensLiveApp = initialView.pathname !== '/connect' && initialView.pathname !== '/recover' &&
+const opensLiveApp = !isPrivacyEntry(initialView) && initialView.pathname !== '/connect' && initialView.pathname !== '/recover' &&
   !(initialView.pathname === '/' && demoModes.has(initialView.hash.slice(1).split('/')[0]))
 if (opensLiveApp) void guestSession.openDocument().catch(() => undefined)
 
@@ -131,7 +177,6 @@ createRoot(root).render(
   <StrictMode>
     <LanguageProvider>
       <NotificationProvider><Routes /></NotificationProvider>
-      <LanguageFooter />
     </LanguageProvider>
   </StrictMode>,
 )

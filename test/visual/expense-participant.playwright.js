@@ -20,7 +20,7 @@ async (page) => {
     if (name === 'Назар') await picker.getByRole('searchbox', { name: 'Пошук за іменем' }).fill('немає збігів')
     await picker.getByRole('button', { name: 'Додати нову людину' }).click()
     const add = page.getByRole('dialog', { name: 'Як звати цю людину?' })
-    await add.getByRole('textbox', { name: 'Ім’я' }).fill(name)
+    await add.getByRole('textbox', { name: 'Ім’я або нікнейм' }).fill(name)
     await add.getByRole('button', { name: 'Додати', exact: true }).click()
     await add.waitFor({ state: 'hidden' })
     if (!await picker.getByRole('checkbox', { name, exact: true }).isChecked()) throw new Error('New person must be selected')

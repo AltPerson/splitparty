@@ -120,7 +120,7 @@ async (page) => {
       const name = 'Карпати · спільні витрати'
       await tab.goto(base + '/create')
       await text(tab, 'Назва кімнати').fill(name)
-      await text(tab, 'Твоє ім’я').fill('Мая')
+      await text(tab, 'Як тебе називати?').fill('Мая')
       await button(tab, 'Створити кімнату').press('Enter')
       await role(tab, 'heading', name).waitFor()
       await role(tab, 'heading', 'Поки немає витрат').waitFor()
@@ -209,11 +209,11 @@ async (page) => {
       tab.on('request', (request) => {
         if (request.method() === 'POST' && new globalThis.URL(request.url()).pathname.endsWith('/participants')) additions++
       })
-      await text(add, 'Ім’я').fill('Оля')
+      await text(add, 'Ім’я або нікнейм').fill('Оля')
       await button(add, 'Додати').press('Enter')
       await add.getByRole('status').filter({ hasText: 'Людину додано.' }).waitFor({ state: 'attached' })
       check(await button(add, 'Додано').isDisabled(), 'Confirmed button temporarily blocks a repeat')
-      await text(add, 'Ім’я').fill('Друге ім’я')
+      await text(add, 'Ім’я або нікнейм').fill('Друге ім’я')
       await add.locator('form').evaluate((form) => form.requestSubmit())
       await noToast()
       await fullCapture(tab, 'add-person-local', width)
@@ -527,7 +527,7 @@ async (page) => {
         toast = tab.locator('.notification')
         await tab.goto(base + '/create')
         await text(tab, 'Назва кімнати').fill('Перевірка оновлення витрат')
-        await text(tab, 'Твоє ім’я').fill('Мая')
+        await text(tab, 'Як тебе називати?').fill('Мая')
         await button(tab, 'Створити кімнату').press('Enter')
         await role(tab, 'heading', 'Перевірка оновлення витрат').waitFor()
         const expenses = base + '/api' + new globalThis.URL(tab.url()).pathname + '/expenses'

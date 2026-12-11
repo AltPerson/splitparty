@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useCopy } from './language'
+import { ParticipantNameField } from './participant-name-field'
 import type { FormEvent, ReactNode } from "react";
 import { newParticipantName, newRoomLabel } from "../domain/room-names";
 import { art, people } from "./demo";
@@ -171,18 +172,8 @@ export function Entry(props: EntryProps) {
         </div>
         </>
       )}
-      {(!join || choice === "new") && (
-        <label className="field">
-          {copy("Твоє ім’я", "Your name")}
-          <input
-            name="name"
-            placeholder={copy("Як тебе звати?", "What’s your name?")}
-            maxLength={80}
-            readOnly={busy}
-            required
-          />
-        </label>
-      )}
+      {(!join || choice === "new") &&
+        <ParticipantNameField own name="name" autoComplete="nickname" maxLength={80} readOnly={busy} required />}
       {error && (
         <p className="field-error" role="alert">
           {error}

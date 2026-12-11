@@ -102,7 +102,7 @@ async (page) => {
       await capture(member, 'free-profile-actions', width)
       await role(freeRow, 'button', 'Перейменувати вільний профіль').click()
       const rename = role(member, 'dialog', 'Перейменувати вільний профіль')
-      await role(rename, 'textbox', 'Ім’я').fill('Степанко')
+      await role(rename, 'textbox', 'Ім’я або нікнейм').fill('Степанко')
       await capture(member, 'rename-profile', width)
       await role(rename, 'button', 'Зберегти').click()
       await rename.waitFor({ state: 'hidden' })

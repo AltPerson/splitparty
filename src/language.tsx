@@ -57,13 +57,15 @@ export function useApiCopy() {
   }), [language])
 }
 
-export function LanguageFooter() {
+export function LanguageFooter({ privacyLink }: { privacyLink: ReactNode }) {
   const { language, choose } = useContext(LanguageContext)
-  if (!previewEnabled) return null
   return <footer className="language-footer">
-    <div className="language-options" role="group" aria-label={language === 'en' ? 'Language' : 'Мова'}>
-      <button type="button" lang="uk" aria-label="Українська" aria-pressed={language === 'uk'} onClick={() => choose('uk')}>УКР</button>
-      <button type="button" lang="en" aria-label="English" aria-pressed={language === 'en'} onClick={() => choose('en')}>EN</button>
+    <div className="footer-controls">
+      {previewEnabled && <div className="language-options" role="group" aria-label={language === 'en' ? 'Language' : 'Мова'}>
+        <button type="button" lang="uk" aria-label="Українська" aria-pressed={language === 'uk'} onClick={() => choose('uk')}>УКР</button>
+        <button type="button" lang="en" aria-label="English" aria-pressed={language === 'en'} onClick={() => choose('en')}>EN</button>
+      </div>}
+      {privacyLink}
     </div>
   </footer>
 }

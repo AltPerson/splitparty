@@ -1,6 +1,7 @@
 import { roomCurrencies } from '../domain/room-currency'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
+import { ParticipantNameField } from './participant-name-field'
 import type { FormEvent, ReactNode } from 'react'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { newParticipantName, participantName } from '../domain/room-names'
@@ -401,12 +402,9 @@ function AddParticipant({ roster, onAdd, onClose, readOnly, reviewingAddition }:
   }
   return <Sheet variant="compact" title={copy("Як звати цю людину?", "What’s their name?")} onClose={onClose} closingDisabled={busy}>{(close) =>
     <form className="form-stack" noValidate onSubmit={(event) => void submit(event, close)}>
-      <label className="field">{copy("Ім’я", "Name")}
-        <input ref={input} name="participant-name" autoComplete="off" placeholder={copy("Наприклад, Марко", "For example, Mark")}
-          readOnly={busy || readOnly}
-          aria-invalid={Boolean(error)} aria-describedby={error ? 'new-participant-error' : undefined}
-          onChange={() => setError('')} />
-      </label>
+      <ParticipantNameField ref={input} name="participant-name" autoComplete="off" readOnly={busy || readOnly}
+        aria-invalid={Boolean(error)} aria-describedby={error ? 'new-participant-error' : undefined}
+        onChange={() => setError('')} />
       {error && <p className="field-error" id="new-participant-error" role="alert">{error}</p>}
       {readOnly && <p role="status">{copy("Зміни більше недоступні.", "Changes are no longer available.")}</p>}
       <button className="button primary" type="submit" disabled={busy || readOnly} aria-busy={busy || undefined}>{copy("Додати", "Add")}</button>
