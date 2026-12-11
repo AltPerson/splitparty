@@ -83,12 +83,10 @@ small { font-size: .8125rem; }
   color: var(--sg-text-muted);
 }
 .privacy-link { display: inline-flex; align-items: center; min-block-size: 2.75rem; font-size: .875rem; }
-.privacy-page { display: grid; gap: 1rem; padding-block-end: 1rem; }
-.privacy-page > a { justify-self: start; }
-.privacy-header { display: grid; gap: .35rem; }
-.privacy-content { display: grid; gap: 1.2rem; padding: clamp(1rem, 4vw, 1.6rem); }
+.privacy-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.privacy-content > .language-options { justify-self: start; }
 .privacy-content section { display: grid; gap: .45rem; }
-.privacy-content h2 { font-size: 1.12rem; }
+.privacy-content h3 { font-size: 1.05rem; }
 .language-options {
   display: inline-flex;
   gap: .2rem;

@@ -67,13 +67,6 @@ request GET /join 200 --header 'Sec-Fetch-Mode: navigate'
 expect_page_title
 grep -qi '^referrer-policy: no-referrer' "$temp_dir/headers"
 grep -qi "^content-security-policy: .*script-src 'self'" "$temp_dir/headers"
-request GET /privacy 200 --header 'Sec-Fetch-Mode: navigate'
-expect_page_title
-grep -qi '^referrer-policy: no-referrer' "$temp_dir/headers"
-if grep -qi '^set-cookie:' "$temp_dir/headers"; then
-  echo 'Privacy page must not set a cookie.' >&2
-  exit 1
-fi
 for path in /recover /connect; do
   request GET "$path" 200 --header 'Sec-Fetch-Mode: navigate'
   expect_page_title
