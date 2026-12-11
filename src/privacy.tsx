@@ -1,4 +1,4 @@
-import { LanguageOptions, useCopy, useLanguage } from './language'
+import { useCopy, useLanguage } from './language'
 import { Sheet } from './ui'
 
 const updated = '2026-12-11'
@@ -13,7 +13,6 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
 
   return <Sheet title={title} variant="room-detail" context={updatedLabel} onClose={onClose}
     scrollLabel={copy('Текст про конфіденційність', 'Privacy notice text')}>{() => <article className="privacy-content">
-      <LanguageOptions />
       <section>
         <h3>{copy('Які дані використовуємо', 'What data we use')}</h3>
         <p>{copy('Для роботи кімнат і підрахунків ми використовуємо назви кімнат, імена учасників, описи витрат, суми й валюти, інформацію про те, хто платив і хто ділить витрату, результати підрахунків та історію змін. Для доступу зберігаємо запрошення, ідентифікатори гостьових профілів і записи про сесії та відновлення доступу.',

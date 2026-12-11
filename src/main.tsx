@@ -10,6 +10,7 @@ import { NotificationProvider, useNotifications } from './notifications'
 import { notificationMessage } from './notification-events'
 import type { NotificationEvent } from './notification-events'
 import { LanguageFooter, LanguageProvider, useCopy, useLanguage } from './language'
+import { Icon } from './ui'
 import './styles.css'
 import './expenses-visual.css'
 
@@ -137,14 +138,16 @@ function Routes() {
     }} />
   </Suspense>
   if (directPrivacy) return notice
+  const privacyLabel = copy('Конфіденційність', 'Privacy')
   const footer = <LanguageFooter privacyLink={<a className="privacy-link" href={privacyLink}
+    aria-label={privacyLabel} title={privacyLabel}
     onClick={event => followLink(event, () => {
       privacyOpener.current = event.currentTarget
       // Preserve the room or demo URL and its mounted state. The link itself
       // always points to the clean, shareable notice entry.
       history.pushState({ privacyNotice: true }, '')
       setPrivacyOpen(true)
-    })}>{copy('Конфіденційність', 'Privacy')}</a>} />
+    })}><Icon name="shield" size={19} /></a>} />
   if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp
       onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
