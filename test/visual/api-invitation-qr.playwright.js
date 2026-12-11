@@ -9,7 +9,7 @@ async (page) => {
   const role = (scope, kind, name) => scope.getByRole(kind, { name, exact: true })
   async function tab(width) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390,
-      bypassCSP: true, reducedMotion: 'reduce' })
+      bypassCSP: true, reducedMotion: 'reduce', locale: 'uk-UA' })
     contexts.push(context)
     context.setDefaultTimeout(12_000)
     return context.newPage()
@@ -43,6 +43,22 @@ async (page) => {
     await role(target, 'button', 'Доступ до профілю').click()
     return role(target, 'dialog', 'Доступ до профілю')
   }
+  async function verifyShare(target, dialog, issued, language) {
+    const en = language === 'en'
+    const original = new globalThis.URL(issued)
+    check(original.search === '', 'API credential must not contain a query')
+    const expected = original.origin + original.pathname + '?lang=' + language + original.hash
+    const qr = role(dialog, 'img', en ? 'Invitation QR code' : 'QR-код запрошення')
+    check(await dialog.locator('.invite-preview code').innerText() === expected, 'Visible URL has the wrong locale or token')
+    await decode(target, qr, expected)
+    await target.evaluate(() => {
+      Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true,
+        value: { writeText: async (text) => { globalThis.copiedInvitation = text } } })
+    })
+    await role(dialog, 'button', en ? 'Copy link' : 'Скопіювати посилання').click()
+    await target.waitForFunction((value) => globalThis.copiedInvitation === value, expected)
+    return expected
+  }
   try {
     const [owner, member, receiver, failing] = await Promise.all([tab(1440), tab(390), tab(320), tab(390)])
     for (const target of [owner, member, failing]) await request(target, '/api/session', 201, 'POST')
@@ -68,8 +84,16 @@ async (page) => {
     const invite = role(member, 'dialog', 'Запросити друзів')
     check(await role(member, 'button', 'Закрити кімнату').count() === 0, 'Member may share without closure permission')
     const inviteQR = role(invite, 'img', 'QR-код запрошення')
-    const decodedInvite = await decode(member, inviteQR, invitationUrl)
-    await invite.screenshot({ path: 'invitation-390.png' })
+    let decodedInvite = await verifyShare(member, invite, invitationUrl, 'uk')
+    const english = role(member, 'button', 'English')
+    if (await english.count()) {
+      // The footer is behind a native dialog. Trigger its existing handler to exercise a rerender while open.
+      await english.evaluate((button) => button.click())
+      decodedInvite = await verifyShare(member, role(member, 'dialog', 'Invite friends'), invitationUrl, 'en')
+      await role(member, 'button', 'Українська').evaluate((button) => button.click())
+      await invite.waitFor()
+    }
+    await invite.screenshot({ path: 'invitation-390.png', mask: [inviteQR, invite.locator('.invite-preview, .invite-code')] })
     const bounds = await inviteQR.boundingBox()
     check(bounds.width <= 224 && bounds.width === bounds.height, 'QR fits narrow dialog and stays square')
     check(requests.every(({ url, body }) => new globalThis.URL(url).origin === base &&
@@ -83,8 +107,17 @@ async (page) => {
     await member.touchscreen.tap(195, 2)
     await invite.waitFor({ state: 'hidden' })
 
+    await receiver.addInitScript(() => globalThis.localStorage.setItem('splitparty-language', 'uk'))
+    const inviteRequests = []
+    receiver.on('request', (entry) => {
+      if (entry.isNavigationRequest()) inviteRequests.push(entry.url())
+    })
     await receiver.goto(decodedInvite)
     await role(receiver, 'heading', 'Уже в кімнаті · 4').waitFor()
+    const inviteToken = new globalThis.URL(invitationUrl).hash.slice(1)
+    check(inviteRequests.length > 0 && inviteRequests.every((url) => !url.includes(inviteToken)),
+      'Browser sent the fragment in an HTTP navigation')
+    check(await receiver.evaluate(() => globalThis.document.documentElement.lang) === 'uk', 'Sender language overrode recipient preference')
     await role(receiver, 'radio', 'Іра Вільний').check()
     const createProfile = receiver.locator('.join-new-profile')
     const spacing = await createProfile.evaluate((node) =>
@@ -160,6 +193,42 @@ async (page) => {
     check(!requests.some(({ url }) => new globalThis.URL(url).pathname === '/api/session/status'), 'Public invitation never polls')
     await request(owner, '/api/session', 401)
     await request(member, '/api/session', 200)
+
+    const infoResponse = await receiver.request.get(base + root, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
+    check(infoResponse.ok(), 'Organizer cannot read room after recovery')
+    const info = await infoResponse.json()
+    const freeProfile = info.participants.find((person) => person.displayName === 'Іра')
+    const headers = { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4',
+      'X-Membership-Version': String(info.room.membershipVersion), 'X-Roster-Version': String(info.room.rosterVersion) }
+    const saved = await receiver.request.post(base + root + '/expenses', { headers,
+      data: { description: 'Чай', payerId: info.room.participantId, consumerIds: [info.room.participantId, freeProfile.id], amount: 10000 } })
+    check(saved.status() === 201, 'Could not create a disposable expense for profile invitation')
+    const { expense } = await saved.json()
+    const settled = await receiver.request.post(base + root + '/settlements', { headers,
+      data: { confirmed: true, selection: [{ expenseId: expense.id, expectedRevision: expense.revision }] } })
+    check(settled.status() === 201, 'Could not finalize a disposable room for profile invitation')
+    await receiver.setViewportSize({ width: 1440, height: 900 })
+    await receiver.goto(roomHref)
+    await receiver.getByRole('button', { name: /^Люди,/ }).click()
+    await role(receiver, 'button', 'Запросити · Іра').click()
+    const profileInvite = role(receiver, 'dialog', 'Одноразове запрошення')
+    const issuedProfile = receiver.waitForResponse((res) => new globalThis.URL(res.url()).pathname === root + '/profile-invitation')
+    await role(profileInvite, 'button', 'Створити посилання').click()
+    const profileResponse = await issuedProfile
+    check(profileResponse.status() === 201, 'Could not issue the one-time invitation')
+    const { invitationUrl: profileUrl } = await profileResponse.json()
+    await profileInvite.locator('.invite-preview code').waitFor()
+    let localizedProfile = await verifyShare(receiver, profileInvite, profileUrl, 'uk')
+    if (await role(receiver, 'button', 'English').count()) {
+      await role(receiver, 'button', 'English').evaluate((button) => button.click())
+      localizedProfile = await verifyShare(receiver, role(receiver, 'dialog', 'One-time invitation'), profileUrl, 'en')
+    }
+    const claimant = await tab(390)
+    await claimant.addInitScript(() => globalThis.localStorage.setItem('splitparty-language', 'uk'))
+    await claimant.goto(localizedProfile)
+    const claim = role(claimant, 'button', 'Приєднатися як Іра')
+    await claim.click()
+    await claimant.waitForURL(roomHref)
 
     await request(receiver, root + '/delete', 200, 'POST')
 

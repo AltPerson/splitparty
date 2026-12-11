@@ -5,7 +5,8 @@ import { art } from './demo'
 import { Icon } from './ui'
 import { ShareQr } from './share-qr'
 import { CopyButton } from './copy-button'
-import { useApiCopy, useCopy } from './language'
+import { useApiCopy, useCopy, useLanguage } from './language'
+import { localizedInvitationUrl } from './api'
 
 type EntryFailure = ({ error: string } | { apiError: unknown }) & { retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
@@ -109,9 +110,10 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
 
 export function InvitationContent({ code, href, guest, demo = false }: { code: string; href: string; guest?: string; demo?: boolean }) {
   const copy = useCopy()
+  const language = useLanguage()
   const canonical = normalizeRoomCode(code)
   const formatted = canonical ? formatRoomCode(canonical) : code
-  const url = demo ? new URL(href, window.location.href).href : href
+  const url = demo ? new URL(href, window.location.href).href : localizedInvitationUrl(href, language)
 
   return <div className="form-stack">
     <ShareQr url={url} />

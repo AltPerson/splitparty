@@ -29,6 +29,14 @@ jobs:
       - name: Verify Worker HTTP routes
         run: bash scripts/smoke-worker.sh
         timeout-minutes: 2
+      - name: Verify localized public invitation previews
+        env:
+          CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: wrangler.public.example.jsonc
+          SPLITPARTY_PUBLIC_ORIGIN: https://app.splitparty.workers.dev
+        run: |
+          npm run build
+          bash scripts/smoke-worker.sh --public
+        timeout-minutes: 2
       - name: Verify the MVP backend on local D1
         run: node test/identity/run.mjs
         timeout-minutes: 3
@@ -105,7 +113,7 @@ jobs:
           node scripts/public-release.mjs prepare
           npm run build
           node scripts/public-release.mjs verify
-          bash scripts/smoke-worker.sh
+          bash scripts/smoke-worker.sh --public
       - name: Apply and verify pending migrations on public D1
         env:
           PRODUCTION_MIGRATIONS_ENABLED: ${{ vars.PRODUCTION_MIGRATIONS_ENABLED }}
