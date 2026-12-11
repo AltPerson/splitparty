@@ -169,6 +169,19 @@ function invitation(value: unknown): value is Invitation {
   return record(value) && Boolean(normalizeRoomCode(value.joinCode)) && credentialUrl(value.invitationUrl, '/join')
 }
 
+export function localizedInvitationUrl(value: string, language: ApiMessageLanguage, origin = location.origin) {
+  const url = URL.parse(value)
+  if (!url || url.origin !== origin || url.pathname !== '/join' || url.username || url.password ||
+    [...url.searchParams.keys()].some((key) => key !== 'lang')) return value
+
+  const fragment = url.hash.slice(1)
+  const token = fragment.startsWith(profileInvitationPrefix) ? fragment.slice(profileInvitationPrefix.length) : fragment
+  if (!invitationTokenPattern.test(token)) return value
+
+  url.searchParams.set('lang', language)
+  return url.href
+}
+
 function retryAt(header: string | null) {
   if (!header) return undefined
   const time = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header)

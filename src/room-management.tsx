@@ -3,7 +3,7 @@ import { useApiCopy, useCopy, useLanguage } from './language'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { newParticipantName, participantName } from '../domain/room-names'
-import { api, ApiError, isAmbiguousWrite } from './api'
+import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl } from './api'
 import type { Calculation, Membership, MembershipCommand, RoomDetails } from './api'
 import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from './guest-session'
 import { Participants } from './participants'
@@ -122,9 +122,11 @@ function ProfileInvitationButton({ guest, room, subject }: {
   guest: string; room: string; subject: { id: string; displayName: string }
 }) {
   const copy = useCopy()
+  const language = useLanguage()
   const { apiMessage } = useApiCopy()
   const [open, setOpen] = useState(false)
-  const [url, setUrl] = useState<string>()
+  const [invitationUrl, setInvitationUrl] = useState<string>()
+  const url = invitationUrl && localizedInvitationUrl(invitationUrl, language)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
@@ -136,7 +138,7 @@ function ProfileInvitationButton({ guest, room, subject }: {
     setError('')
     try {
       const { invitationUrl } = await guestSession.scoped(guest, (actor) => api.issueProfileInvitation(actor, room, subject.id))
-      setUrl(invitationUrl)
+      setInvitationUrl(invitationUrl)
     } catch (failure) {
       setError(apiMessage(failure))
     } finally {
@@ -151,7 +153,7 @@ function ProfileInvitationButton({ guest, room, subject }: {
       title={copy(`Запросити · ${subject.displayName}`, `Invite · ${subject.displayName}`)}
       aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name="link" size={18} /></button>
     {open && <Sheet title={copy("Одноразове запрошення", "One-time invitation")} variant="compact" closingDisabled={busy}
-      onClose={() => { setOpen(false); setUrl(undefined); setError('') }}>
+      onClose={() => { setOpen(false); setInvitationUrl(undefined); setError('') }}>
       {() => <div className="form-stack">
         <strong><bdi>{subject.displayName}</bdi></strong>
         <p className="muted">{copy("Запрошення діє до першого вступу.", "This invitation can only be used once.")}</p>

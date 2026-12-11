@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, appendInvitationPage, isAmbiguousWrite, matchesExpenseBalances, request } from './api'
+import { api, ApiError, appendInvitationPage, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
@@ -11,6 +11,20 @@ const missing = new ApiError(401, 'session_required')
 afterEach(() => vi.unstubAllGlobals())
 
 describe('same-origin API', () => {
+  it('adds exactly one language to real invitation URLs without changing their credential', () => {
+    const origin = 'https://splitparty.test'
+    const token = 'aB_-'.repeat(10) + 'Cde'
+    for (const fragment of ['#' + token, '#profile-' + token]) {
+      const url = origin + '/join'
+      expect(localizedInvitationUrl(url + fragment, 'uk', origin)).toBe(url + '?lang=uk' + fragment)
+      expect(localizedInvitationUrl(url + '?lang=uk&lang=uk' + fragment, 'en', origin)).toBe(url + '?lang=en' + fragment)
+    }
+    for (const value of [origin + '/recover#' + token, origin + '/connect#' + token, 'https://other.test/join#' + token,
+      origin + '/#join', origin + '/join#invalid', origin + '/join?token=demo#' + token]) {
+      expect(localizedInvitationUrl(value, 'en', origin)).toBe(value)
+    }
+  })
+
   it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
     const origin = 'https://splitparty.test'
     const fragment = '#' + 'A'.repeat(43)
