@@ -136,10 +136,12 @@
   background: transparent; color: var(--sg-text-muted); font-size: .74rem;
   font-weight: 650; line-height: 1; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.room-expiry-badge:hover { background: var(--sg-neutral); }
 .room-expiry-badge .room-clock-caption { translate: 0 .0625rem; }
 .room-expiry-badge[data-urgent] { background: #fff0ce; color: #704500; border-color: #e5c788; }
-.room-expiry-badge[data-urgent]:hover { background: #ffe8b5; }
+@media (hover: hover) and (pointer: fine) {
+  .room-expiry-badge:hover { background: var(--sg-neutral); }
+  .room-expiry-badge[data-urgent]:hover { background: #ffe8b5; }
+}
 .room-expiry-remaining { display: block; margin-block-start: .15rem; }
 .room-name-trigger, .room-name-input { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; font: inherit; text-align: start; }
 .room-name-trigger { max-inline-size: 100%; overflow-wrap: anywhere; }

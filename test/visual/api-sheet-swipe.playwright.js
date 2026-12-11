@@ -13,23 +13,27 @@ async (page) => {
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
   })
-  async function dismissAndTap(closingName, target, nextName) {
+  async function dismissBySwipe(closingName, target, nextName) {
     const closing = dialog(closingName)
     await closing.waitFor()
     await closing.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
     const grip = await closing.locator('.sheet-grip').boundingBox()
-    const next = await target.boundingBox()
-    check(grip && next, 'Could not locate the swipe grip and the next target')
+    const next = await target?.boundingBox()
+    check(grip && (!target || next), 'Could not locate the swipe grip and the next target')
     const x = Math.round(grip.x + grip.width / 2)
     const y = Math.round(grip.y + grip.height / 2)
-    const tapX = Math.round(next.x + next.width / 2)
-    const tapY = Math.round(next.y + next.height / 2)
     const bottom = tab.viewportSize().height - 2
-    check(tapY > 0 && tapY < bottom, 'The next target is outside the touch viewport')
 
     await touch('touchStart', x, y)
     for (const progress of [.25, .5, .75, 1]) await touch('touchMove', x, Math.round(y + (bottom - y) * progress))
     await touch('touchEnd')
+    if (!next) {
+      await closing.waitFor({ state: 'detached' })
+      return
+    }
+    const tapX = Math.round(next.x + next.width / 2)
+    const tapY = Math.round(next.y + next.height / 2)
+    check(tapY > 0 && tapY < bottom, 'The next target is outside the touch viewport')
     // Send the next touch without waiting for the dialog or its animation to disappear.
     await touch('touchStart', tapX, tapY)
     await touch('touchEnd')
@@ -40,8 +44,14 @@ async (page) => {
   try {
     await tab.goto(origin)
     const guide = tab.getByRole('link', { name: 'Як користуватися', exact: true })
+    const background = locator => locator.evaluate(node => globalThis.getComputedStyle(node).backgroundColor)
+    const guideBackground = await background(guide)
     await guide.tap()
-    await dismissAndTap('Як користуватися', button('Конфіденційність', true), 'Конфіденційність')
+    await dismissBySwipe('Як користуватися')
+    check(await background(guide) === guideBackground, 'Swipe dismissal left the guide trigger highlighted')
+
+    await guide.tap()
+    await dismissBySwipe('Як користуватися', button('Конфіденційність', true), 'Конфіденційність')
     await dialog('Конфіденційність').getByRole('button', { name: 'Закрити вікно' }).tap()
     await dialog('Конфіденційність').waitFor({ state: 'detached' })
     check(await button('Конфіденційність').evaluate(node => node.ownerDocument.activeElement === node),
@@ -57,7 +67,7 @@ async (page) => {
         globalThis.setTimeout(back, 100)
       }
     })
-    await dismissAndTap('Як користуватися', button('Умови використання', true), 'Умови використання')
+    await dismissBySwipe('Як користуватися', button('Умови використання', true), 'Умови використання')
     await dialog('Умови використання').getByRole('button', { name: 'Закрити вікно' }).tap()
     await dialog('Умови використання').waitFor({ state: 'detached' })
 
@@ -72,8 +82,14 @@ async (page) => {
     check(created.status() === 201, 'Could not create the local test room')
     const { room } = await created.json()
     await tab.goto(origin + '/rooms/' + room.id)
-    await button('Додати людину').tap()
-    await dismissAndTap('Додати людину', button('Додати витрату', true), 'Додати витрату')
+    const addPerson = button('Додати людину')
+    const addPersonBackground = await background(addPerson)
+    await addPerson.tap()
+    await dismissBySwipe('Додати людину')
+    check(await background(addPerson) === addPersonBackground, 'Swipe dismissal left the add-person trigger highlighted')
+
+    await addPerson.tap()
+    await dismissBySwipe('Додати людину', button('Додати витрату', true), 'Додати витрату')
     await dialog('Додати витрату').getByRole('button', { name: 'Закрити вікно' }).tap()
     await dialog('Додати витрату').waitFor({ state: 'detached' })
     check(tab.url() === origin + '/rooms/' + room.id, 'Opening the next modal changed the room route')
