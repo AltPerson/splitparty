@@ -58,10 +58,15 @@ function Routes() {
   const activeNotice = direct ?? contextualNotice
   const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLElement | null>>>({})
   const previousNotice = useRef<FooterNotice | null>(null)
+  const noticeDismissal = useRef<{ next?: FooterNotice } | null>(null)
   const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
   const [problem, setProblem] = useState<LandingProblem>()
   const { begin, invalidate, scope } = useNotifications()
+  const showNotice = useCallback((legalNotice: FooterNotice) => {
+    history.pushState({ legalNotice }, '')
+    setContextualNotice(legalNotice)
+  }, [])
   const sync = useCallback(() => {
     invalidate()
     handoff.current = undefined
@@ -138,8 +143,12 @@ function Routes() {
   }, [problem])
   useEffect(() => {
     const syncHistory = () => {
-      setContextualNotice(noticeFromHistory())
-      if (location.pathname !== current.current.pathname || location.hash !== current.current.hash) sync()
+      const next = noticeDismissal.current?.next
+      noticeDismissal.current = null
+      const changedView = location.pathname !== current.current.pathname || location.hash !== current.current.hash
+      if (next && !changedView) showNotice(next)
+      else setContextualNotice(noticeFromHistory())
+      if (changedView) sync()
     }
     window.addEventListener('popstate', syncHistory)
     window.addEventListener('hashchange', syncHistory)
@@ -147,7 +156,7 @@ function Routes() {
       window.removeEventListener('popstate', syncHistory)
       window.removeEventListener('hashchange', syncHistory)
     }
-  }, [sync])
+  }, [showNotice, sync])
   useLayoutEffect(() => {
     const closed = previousNotice.current
     previousNotice.current = activeNotice
@@ -157,14 +166,18 @@ function Routes() {
   const notice = Notice && <Suspense fallback={null}>
     <Notice onClose={() => {
       if (direct) navigate('/', true)
-      else history.back()
+      else {
+        noticeDismissal.current = {}
+        setContextualNotice(null)
+        history.back()
+      }
     }} />
   </Suspense>
   if (direct) return notice
   const openNotice = (legalNotice: FooterNotice) => {
-    // Keep the current workspace mounted while giving each notice its own history entry.
-    history.pushState({ legalNotice }, '')
-    setContextualNotice(legalNotice)
+    // Do not let the outgoing notice's pending history traversal consume the next tap.
+    if (noticeDismissal.current) noticeDismissal.current.next = legalNotice
+    else showNotice(legalNotice)
   }
   const footerItems = [
     ['guide', 'help', copy('Як користуватися', 'How to use')],
