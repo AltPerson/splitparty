@@ -54,6 +54,7 @@ function Routes() {
     setPrivacyOpen(false)
     sync()
     window.scrollTo(0, 0)
+    document.querySelector('.room-landing')?.scrollTo(0, 0)
   }, [sync])
   const navigateCurrent = (destination: string) => {
     if (current.current !== view || location.pathname !== view.pathname || location.hash !== view.hash) return false
