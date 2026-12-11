@@ -128,7 +128,9 @@ small { font-size: .8125rem; }
   background: transparent;
   color: var(--sg-text-muted);
 }
-.footer-link:hover { background: var(--sg-neutral); color: var(--sg-text); }
+@media (hover: hover) and (pointer: fine) {
+  .footer-link:hover { background: var(--sg-neutral); color: var(--sg-text); }
+}
 .footer-link:active { background: var(--sg-neutral-pressed); }
 .legal-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
 .legal-content section { display: grid; gap: .45rem; }
@@ -153,7 +155,9 @@ small { font-size: .8125rem; }
   min-inline-size: 3rem;
   min-block-size: 2.75rem;
 }
-.language-options button:hover { background: var(--sg-bg); color: var(--sg-text); }
+@media (hover: hover) and (pointer: fine) {
+  .language-options button:hover { background: var(--sg-bg); color: var(--sg-text); }
+}
 .language-options button[aria-pressed="true"] { background: var(--sg-surface); color: var(--sg-text); font-weight: 700; box-shadow: var(--sg-shadow-card); }
 .room-header { display: flex; align-items: center; justify-content: space-between; gap: .65rem; }
 .room-header p { display: flex; align-items: center; gap: .4rem; margin-block-start: .3rem; color: var(--sg-text-muted); font-size: .875rem; }
@@ -369,7 +373,7 @@ button.danger-action[aria-busy='true']::after { color: var(--sg-danger-text); }
 .recovery-notice svg { color: var(--sg-focus); }
 .recovery-cancel { justify-self: center; }
 .sheet[open]::backdrop { animation: appear 205ms ease-out; }
-.sheet.closing::backdrop { animation: fade-out 190ms ease-in both; }
+.sheet.closing::backdrop { animation: fade-out var(--sheet-close-duration, 190ms) ease-in both; }
 .sheet-header { display: flex; justify-content: space-between; align-items: center; gap: .55rem; margin-block-end: .65rem; }
 .sheet-header > div { min-inline-size: 0; overflow-wrap: anywhere; }
 .room-options { display: grid; gap: .25rem; }
@@ -560,7 +564,7 @@ input[type='checkbox'] { margin: 0; accent-color: var(--focus); cursor: pointer;
     transition: transform 190ms ease-out;
   }
   .sheet.sheet-dragging[open] { transition: none; }
-  .sheet.closing[open] { animation: mobile-sheet-out 190ms ease-in both; transition: none; }
+  .sheet.closing[open] { animation: mobile-sheet-out var(--sheet-close-duration, 190ms) ease-in both; transition: none; }
 }
 @keyframes mobile-sheet-in { from { transform: translateY(100%); } }
 @keyframes mobile-sheet-out { from { transform: translateY(var(--sheet-drag-offset, 0px)); } to { transform: translateY(100%); } }
@@ -604,7 +608,9 @@ input[type='checkbox'] { margin: 0; accent-color: var(--focus); cursor: pointer;
   min-inline-size: 0; padding: .75rem; border: 1px solid var(--sg-border); border-radius: .85rem;
   background: var(--sg-surface); color: var(--sg-text); text-align: start; cursor: pointer;
 }
-.profile-access-option:hover:not(:disabled) { background: var(--sg-bg); }
+@media (hover: hover) and (pointer: fine) {
+  .profile-access-option:hover:not(:disabled) { background: var(--sg-bg); }
+}
 .profile-access-option:disabled { background: var(--sg-bg); color: var(--sg-text-muted); cursor: default; }
 .profile-access-option strong, .profile-access-option span > span { display: block; }
 .profile-access-option span > span { margin-block-start: .2rem; color: var(--sg-text-muted); font-size: .86rem; }
@@ -626,7 +632,9 @@ input[type='checkbox'] { margin: 0; accent-color: var(--focus); cursor: pointer;
 }
 .profile-access-back { justify-self: start; }
 .icon-button.profile-access-trigger { background: #e3ebf4; color: #405e78; }
-.icon-button.profile-access-trigger:hover { background: #d7e3f0; }
+@media (hover: hover) and (pointer: fine) {
+  .icon-button.profile-access-trigger:hover { background: #d7e3f0; }
+}
 
 .join-preview h2,
 .join-names li,
@@ -774,7 +782,10 @@ input[type='checkbox'] { margin: 0; accent-color: var(--focus); cursor: pointer;
   font-size: .8rem;
   visibility: hidden;
 }
-.blocked-room-delete:is(:hover, :focus-within) .blocked-delete-tooltip { visibility: visible; }
+.blocked-room-delete:focus-within .blocked-delete-tooltip { visibility: visible; }
+@media (hover: hover) and (pointer: fine) {
+  .blocked-room-delete:hover .blocked-delete-tooltip { visibility: visible; }
+}
 .lifecycle-revoke { background: #f8e8e7; color: var(--sg-danger-text); }
 .lifecycle-grant { background: var(--sg-sage); color: var(--sg-success-text); }
 .lifecycle-close { --action-bg: #fde4da; }
