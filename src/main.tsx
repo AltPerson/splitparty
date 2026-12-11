@@ -20,21 +20,25 @@ if (!root) throw new Error('Missing application root')
 const DemoApp = lazy(() => import('./App').then(({ App }) => ({ default: App })))
 const PrivacyNotice = lazy(() => import('./privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
 const TermsNotice = lazy(() => import('./terms').then(({ TermsNotice }) => ({ default: TermsNotice })))
+const GuideNotice = lazy(() => import('./guide').then(({ GuideNotice }) => ({ default: GuideNotice })))
+const footerNotices = { guide: GuideNotice, privacy: PrivacyNotice, terms: TermsNotice }
 const demoModes = new Set(['home', 'preview', 'walkthrough', 'welcome', 'join', 'participants', 'expenses',
   'debts', 'settlements', 'recovery', 'loading', 'error', 'empty', 'closed', 'receivable', 'examples'])
 const locationView = () => ({ pathname: location.pathname, hash: location.hash })
-type LegalNotice = 'privacy' | 'terms'
+type FooterNotice = keyof typeof footerNotices
 
-function directNotice({ pathname, hash }: ReturnType<typeof locationView>): LegalNotice | null {
-  if (pathname !== '/') return null
-  if (hash === '#privacy') return 'privacy'
-  if (hash === '#terms') return 'terms'
-  return null
+function isFooterNotice(notice: unknown): notice is FooterNotice {
+  return notice === 'guide' || notice === 'privacy' || notice === 'terms'
 }
 
-function noticeFromHistory(): LegalNotice | null {
+function directNotice({ pathname, hash }: ReturnType<typeof locationView>): FooterNotice | null {
+  const notice = hash.slice(1)
+  return pathname === '/' && isFooterNotice(notice) ? notice : null
+}
+
+function noticeFromHistory(): FooterNotice | null {
   const notice = history.state?.legalNotice
-  if (notice === 'privacy' || notice === 'terms') return notice
+  if (isFooterNotice(notice)) return notice
   // Keep existing Privacy history entries usable after an upgrade.
   return history.state?.privacyNotice === true ? 'privacy' : null
 }
@@ -52,8 +56,8 @@ function Routes() {
   const [contextualNotice, setContextualNotice] = useState(noticeFromHistory)
   const direct = directNotice(view)
   const activeNotice = direct ?? contextualNotice
-  const noticeOpeners = useRef<Record<LegalNotice, HTMLAnchorElement | null>>({ privacy: null, terms: null })
-  const previousNotice = useRef<LegalNotice | null>(null)
+  const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLAnchorElement | null>>>({})
+  const previousNotice = useRef<FooterNotice | null>(null)
   const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
   const [problem, setProblem] = useState<LandingProblem>()
@@ -149,30 +153,30 @@ function Routes() {
     previousNotice.current = activeNotice
     if (closed && !activeNotice) noticeOpeners.current[closed]?.focus({ preventScroll: true })
   }, [activeNotice])
-  const Notice = activeNotice === 'terms' ? TermsNotice : PrivacyNotice
-  const notice = activeNotice && <Suspense fallback={null}>
+  const Notice = activeNotice && footerNotices[activeNotice]
+  const notice = Notice && <Suspense fallback={null}>
     <Notice onClose={() => {
       if (direct) navigate('/', true)
       else history.back()
     }} />
   </Suspense>
   if (direct) return notice
-  const privacyLabel = copy('Конфіденційність', 'Privacy')
-  const termsLabel = copy('Умови використання', 'Terms of Use')
-  const openNotice = (event: MouseEvent<HTMLAnchorElement>, legalNotice: LegalNotice) => followLink(event, () => {
+  const openNotice = (event: MouseEvent<HTMLAnchorElement>, legalNotice: FooterNotice) => followLink(event, () => {
     // Keep the current workspace mounted while giving each notice its own history entry.
     history.pushState({ legalNotice }, '')
     setContextualNotice(legalNotice)
   })
+  const footerItems = [
+    ['guide', 'help', copy('Як користуватися', 'How to use')],
+    ['privacy', 'shield', copy('Конфіденційність', 'Privacy')],
+    ['terms', 'document', copy('Умови використання', 'Terms of Use')],
+  ] as const
   const footer = <LanguageFooter>
-    <a className="footer-link privacy-link" href="/#privacy" aria-label={privacyLabel} title={privacyLabel}
-      ref={element => { noticeOpeners.current.privacy = element }} onClick={event => openNotice(event, 'privacy')}>
-      <Icon name="shield" size={19} />
-    </a>
-    <a className="footer-link terms-link" href="/#terms" aria-label={termsLabel}
-      ref={element => { noticeOpeners.current.terms = element }} onClick={event => openNotice(event, 'terms')}>
-      {copy('Умови', 'Terms')}
-    </a>
+    {footerItems.map(([id, icon, label]) => <a key={id} className="footer-link" href={'/#' + id}
+      aria-label={label} title={label} aria-haspopup="dialog"
+      ref={element => { noticeOpeners.current[id] = element }} onClick={event => openNotice(event, id)}>
+      <Icon name={icon} size={19} />
+    </a>)}
   </LanguageFooter>
   if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp

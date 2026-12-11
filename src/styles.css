@@ -86,7 +86,8 @@ small { font-size: .8125rem; }
 .language-footer {
   display: flex;
   justify-content: center;
-  padding: .5rem 1rem max(1rem, env(safe-area-inset-bottom));
+  padding-block: .5rem max(1rem, env(safe-area-inset-bottom));
+  padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
   color: var(--sg-text-muted);
 }
 .footer-controls {
@@ -96,27 +97,37 @@ small { font-size: .8125rem; }
   flex-wrap: wrap;
   gap: .5rem;
 }
+.footer-utilities {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .125rem;
+  padding: .1875rem;
+  border: 1px solid var(--sg-border);
+  border-radius: .95rem;
+  background: var(--sg-surface);
+}
 .footer-link {
   display: grid;
   place-items: center;
   min-inline-size: 2.75rem;
   min-block-size: 2.75rem;
-  border: 1px solid var(--sg-border);
-  border-radius: .85rem;
-  background: var(--sg-surface);
+  border-radius: .7rem;
+  color: var(--sg-text-muted);
 }
-.privacy-link { color: var(--sg-success-text); }
-.privacy-link:hover { background: var(--sg-sage); }
-.terms-link { padding-inline: .7rem; color: var(--sg-text); font-size: .8125rem; font-weight: 600; }
-.terms-link:hover { background: var(--sg-bg); }
+.footer-link:hover { background: var(--sg-neutral); color: var(--sg-text); }
+.footer-link:active { background: var(--sg-neutral-pressed); }
 .legal-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
 .legal-content section { display: grid; gap: .45rem; }
 .legal-content h3 { font-size: 1.05rem; }
 .language-options {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: .125rem;
   padding: .1875rem;
-  border-radius: .85rem;
+  border: 1px solid var(--sg-border);
+  border-radius: .95rem;
   background: var(--sg-lavender);
   font-size: .8125rem;
   font-weight: 600;
@@ -125,9 +136,9 @@ small { font-size: .8125rem; }
   border: 0;
   border-radius: .65rem;
   background: transparent;
-  padding: .25rem .75rem;
+  padding: .25rem .55rem;
   min-inline-size: 3rem;
-  min-block-size: 2.375rem;
+  min-block-size: 2.75rem;
 }
 .language-options button:hover { background: var(--sg-bg); color: var(--sg-text); }
 .language-options button[aria-pressed="true"] { background: var(--sg-surface); color: var(--sg-text); font-weight: 700; box-shadow: var(--sg-shadow-card); }

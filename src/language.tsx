@@ -65,7 +65,9 @@ export function LanguageFooter({ children }: { children: ReactNode }) {
         <button type="button" lang="uk" aria-label="Українська" aria-pressed={language === 'uk'} onClick={() => choose('uk')}>УКР</button>
         <button type="button" lang="en" aria-label="English" aria-pressed={language === 'en'} onClick={() => choose('en')}>EN</button>
       </div>}
-      {children}
+      <div className="footer-utilities" role="group" aria-label={language === 'en' ? 'Help and policies' : 'Довідка й правила'}>
+        {children}
+      </div>
     </div>
   </footer>
 }
