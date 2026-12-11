@@ -19,8 +19,8 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
           'To run rooms and calculate balances, we use room and participant names, expense descriptions, amounts and currencies, who paid and who shares each expense, settlement results, and change history. To manage access, we store invitations, guest profile identifiers, and session and recovery records.')}</p>
         <p>{copy('Імена учасників допомагають розрізняти людей у кімнаті й правильно розподіляти витрати. Можете вказати справжні імена або скористатися нікнеймами, як вам зручніше.',
           'Participant names help distinguish people in a room and assign expenses correctly. You can use real names or nicknames, whichever you prefer.')}</p>
-        <p>{copy('Перекази відбуваються поза SplitParty. Застосунок показує, хто кому має переказати.',
-          'Money transfers take place outside SplitParty. The app shows who owes whom.')}</p>
+        <p>{copy('SplitParty не проводить, не фіксує й не відстежує грошові перекази. Сайт показує учасникам кімнати, хто кому й скільки має переказати. Учасники переказують гроші самостійно, поза сайтом.',
+          'SplitParty does not process, record, or track money transfers. It shows room participants who owes whom and how much. Participants make their own transfers outside the website.')}</p>
         <p>{copy('Якщо тобі некомфортно ділитися цими даними, можеш не вводити їх або не користуватися застосунком.',
           'If you are uncomfortable sharing this information, you can leave it out or choose not to use the app.')}</p>
       </section>
