@@ -56,7 +56,7 @@ function Routes() {
   const [contextualNotice, setContextualNotice] = useState(noticeFromHistory)
   const direct = directNotice(view)
   const activeNotice = direct ?? contextualNotice
-  const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLAnchorElement | null>>>({})
+  const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLElement | null>>>({})
   const previousNotice = useRef<FooterNotice | null>(null)
   const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
@@ -161,22 +161,30 @@ function Routes() {
     }} />
   </Suspense>
   if (direct) return notice
-  const openNotice = (event: MouseEvent<HTMLAnchorElement>, legalNotice: FooterNotice) => followLink(event, () => {
+  const openNotice = (legalNotice: FooterNotice) => {
     // Keep the current workspace mounted while giving each notice its own history entry.
     history.pushState({ legalNotice }, '')
     setContextualNotice(legalNotice)
-  })
+  }
   const footerItems = [
     ['guide', 'help', copy('Як користуватися', 'How to use')],
     ['privacy', 'shield', copy('Конфіденційність', 'Privacy')],
     ['terms', 'document', copy('Умови використання', 'Terms of Use')],
   ] as const
   const footer = <LanguageFooter>
-    {footerItems.map(([id, icon, label]) => <a key={id} className="footer-link" href={'/#' + id}
-      aria-label={label} title={label} aria-haspopup="dialog"
-      ref={element => { noticeOpeners.current[id] = element }} onClick={event => openNotice(event, id)}>
-      <Icon name={icon} size={19} />
-    </a>)}
+    {footerItems.map(([id, icon, label]) => {
+      const control = {
+        className: 'footer-link',
+        'aria-label': label,
+        'aria-haspopup': 'dialog' as const,
+        title: label,
+        ref: (element: HTMLElement | null) => { noticeOpeners.current[id] = element },
+        children: <Icon name={icon} size={19} />,
+      }
+      return id === 'guide'
+        ? <a key={id} {...control} href="/#guide" onClick={event => followLink(event, () => openNotice(id))} />
+        : <button key={id} {...control} type="button" onClick={() => openNotice(id)} />
+    })}
   </LanguageFooter>
   if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp

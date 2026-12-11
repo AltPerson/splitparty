@@ -12,7 +12,8 @@ async (page) => {
   const ukrainianSteps = ['Витрати без плутанини', 'Створи кімнату або приєднайся', 'Запроси друзів', 'Додай витрату', 'Перевір підрахунок', 'Взаємні борги']
   const englishSteps = ['Shared expenses, made simple', 'Create or join a room', 'Invite your friends', 'Add an expense', 'Review the settlement', 'How mutual debts are offset']
   const dialog = (tab, name) => tab.getByRole('dialog', { name, exact: true })
-  const link = (tab, name) => tab.getByRole('link', { name, exact: true })
+  const footerControl = (tab, name, hash) => tab.locator('.footer-utilities')
+    .getByRole(hash === 'guide' ? 'link' : 'button', { name, exact: true })
   const noGuest = async (context, requests) => {
     check(requests.length === 0, 'A direct notice made an app API request')
     check((await context.cookies()).length === 0, 'A direct notice created a session cookie')
@@ -24,9 +25,16 @@ async (page) => {
   }
   async function openFromFooter(tab, name, hash) {
     const url = tab.url()
-    const opener = link(tab, name)
-    check(await opener.getAttribute('href') === '/#' + hash, 'Footer control lost its shareable link')
-    await opener.click()
+    const opener = footerControl(tab, name, hash)
+    if (hash === 'guide') {
+      check(await opener.getAttribute('href') === '/#guide', 'Guide lost its shareable link')
+      await opener.click()
+    } else {
+      // A button opens the dialog even with a modifier and cannot launch a new tab.
+      const tabs = tab.context().pages().length
+      await opener.click({ modifiers: ['Control'] })
+      check(tab.context().pages().length === tabs, 'A policy button opened another tab')
+    }
     await dialog(tab, name).waitFor()
     check(tab.url() === url, 'Opening a notice changed the underlying URL')
     check(await tab.locator('dialog[open]').count() === 1, 'More than one legal notice is open')
@@ -65,13 +73,14 @@ async (page) => {
   async function checkFooter(tab, textZoom = false) {
     const footer = tab.locator('.language-footer')
     check(await footer.locator('.footer-utilities').innerText() === '', 'Footer added a visible caption')
-    const icons = footer.getByRole('link')
+    const icons = footer.locator('.footer-utilities :is(a, button)')
     const targets = await icons.evaluateAll(elements => elements.map(element => ({
       width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height,
       x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y, href: element.getAttribute('href'),
-      label: element.getAttribute('aria-label'), title: element.getAttribute('title'),
+      tag: element.tagName, label: element.getAttribute('aria-label'), title: element.getAttribute('title'),
     })))
-    check(targets.map(({ href }) => href).join(',') === '/#guide,/#privacy,/#terms', 'Guide, Privacy and Terms icon order is incorrect')
+    check(targets.map(({ tag, href }) => tag + (href ?? '')).join(',') === 'A/#guide,BUTTON,BUTTON',
+      'Guide must be a shareable link and Privacy and Terms must be buttons')
     check(targets.every(({ width, height, label, title }) => width >= 44 && height >= 44 && label && label === title),
       'Footer icon affordances fail size, accessible name or tooltip')
     check(await footer.evaluate(element => element.scrollWidth <= element.clientWidth), 'Footer overflows')
@@ -140,7 +149,7 @@ async (page) => {
     landing.on('request', request => {
       if (request.method() === 'POST' && new globalThis.URL(request.url()).pathname === '/api/session') posts.push('session')
     })
-    const guideControl = link(landing, guideName)
+    const guideControl = footerControl(landing, guideName, 'guide')
     await guideControl.focus()
     await guideControl.press('Enter')
     const guide = dialog(landing, guideName)
@@ -217,9 +226,9 @@ async (page) => {
     await demo.goForward()
     await dialog(demo, privacyName).waitFor()
     check(await dialog(demo, termsName).count() === 0, 'Forward reopened the wrong notice')
-    await closeToFooter(demo, privacyName, link(demo, privacyName))
+    await closeToFooter(demo, privacyName, footerControl(demo, privacyName, 'privacy'))
     await openFromFooter(demo, guideName, 'guide')
-    await closeToFooter(demo, guideName, link(demo, guideName), true)
+    await closeToFooter(demo, guideName, footerControl(demo, guideName, 'guide'), true)
     check(await demoHeading.evaluate(node => node.isConnected), 'Demo was remounted')
 
     const owner = await fresh('uk-UA')
