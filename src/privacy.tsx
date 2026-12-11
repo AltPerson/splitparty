@@ -43,16 +43,16 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
       </section>
       <section>
         <h3>{copy('Строки зберігання й видалення', 'Retention and deletion')}</h3>
-        <p>{copy('Кімната доступна 24 години від створення, якщо її не видалили раніше. Планове очищення запускається кожні п’ять хвилин і прибирає дані кімнати порціями, тому фізичне видалення може відбутися пізніше.',
-          'A room is available for 24 hours after creation unless it is deleted sooner. Scheduled cleanup runs every five minutes and removes room data in batches, so physical deletion can happen later.')}</p>
-        <p>{copy('Гостьова сесія спливає після 48 годин без активності або щонайпізніше через сім днів після видачі. Автоматичні оновлення не подовжують сесію. Під час активного користування SplitParty може видати нову сесію, щоб зберегти доступ до кімнати.',
-          'A guest session expires after 48 hours of inactivity or seven days after issue, whichever comes first. Background refreshes do not extend it. During active use, SplitParty can issue a replacement session to preserve room access.')}</p>
+        <p>{copy('Кімната доступна 24 години від створення, якщо її не видалили раніше. Планове очищення запускається кожні 5 хвилин і прибирає дані кімнати порціями, тому фізичне видалення може відбутися пізніше.',
+          'A room is available for 24 hours after creation unless it is deleted sooner. Scheduled cleanup runs every 5 minutes and removes room data in batches, so physical deletion can happen later.')}</p>
+        <p>{copy('Гостьова сесія спливає після 48 годин без активності або щонайпізніше через 7 днів після видачі. Автоматичні оновлення не подовжують сесію. Під час активного користування SplitParty може видати нову сесію, щоб зберегти доступ до кімнати.',
+          'A guest session expires after 48 hours of inactivity or 7 days after issue, whichever comes first. Background refreshes do not extend it. During active use, SplitParty can issue a replacement session to preserve room access.')}</p>
         <p>{copy('Посилання відновлення старого типу діють до 48 годин. Сесії та посилання відновлення, видані за попередніми правилами, діють не довше 48 годин після переходу на нові строки й можуть спливти раніше. Посилання для підключення пристрою або перенесення доступу діють до 60 секунд.',
           'Legacy recovery links are valid for up to 48 hours. Sessions and recovery links issued under the previous limits expire no later than 48 hours after the change, or sooner if their original expiry comes first. Device connection and access transfer links are valid for up to 60 seconds.')}</p>
         <p>{copy('Записи про сесії та посилання доступу стають придатними до очищення через 24 години після закінчення дії, відкликання або використання одноразового посилання. Гостьовий профіль може бути видалений через 24 години після того, як очищення вперше виявить, що з ним більше не пов’язані кімнати, записи доступу чи службові записи. Очищення відбувається порціями, тому видалення може тривати довше.',
           'Session and access link records become eligible for cleanup 24 hours after expiry, revocation, or use of a one-time link. A guest profile can be deleted 24 hours after cleanup first finds that it has no remaining links to rooms, access records, or operational records. Cleanup runs in batches, so deletion can take longer.')}</p>
-        <p>{copy('Після видалення з робочої бази дані можуть залишатися в історії відновлення Cloudflare D1 до семи днів на поточному тарифі.',
-          'After removal from the live database, data can remain in Cloudflare D1 recovery history for up to seven days on the current plan.')}{' '}
+        <p>{copy('Після видалення з робочої бази дані можуть залишатися в історії відновлення Cloudflare D1 до 7 днів на поточному тарифі.',
+          'After removal from the live database, data can remain in Cloudflare D1 recovery history for up to 7 days on the current plan.')}{' '}
           <a href="https://developers.cloudflare.com/d1/reference/time-travel/" referrerPolicy="no-referrer">
             {copy('Історія відновлення D1', 'D1 recovery history')}</a>.</p>
       </section>
