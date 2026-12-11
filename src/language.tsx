@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { apiMessage, roomCreationBudgetMessage } from './api'
 import type { ApiMessageLanguage } from './api'
@@ -57,17 +57,28 @@ export function useApiCopy() {
   }), [language])
 }
 
-export function LanguageFooter({ children }: { children: ReactNode }) {
+export function FooterLanguage({ children }: { children: ReactNode }) {
   const { language, choose } = useContext(LanguageContext)
-  return <footer className="language-footer">
-    <div className="footer-controls">
-      {previewEnabled && <div className="language-options" role="group" aria-label={language === 'en' ? 'Language' : 'Мова'}>
-        <button type="button" lang="uk" aria-label="Українська" aria-pressed={language === 'uk'} onClick={() => choose('uk')}>УКР</button>
-        <button type="button" lang="en" aria-label="English" aria-pressed={language === 'en'} onClick={() => choose('en')}>EN</button>
-      </div>}
-      <div className="footer-utilities" role="group" aria-label={language === 'en' ? 'Help and policies' : 'Довідка й правила'}>
-        {children}
-      </div>
+  const id = useId()
+  const options = useRef<HTMLDivElement>(null)
+  const label = language === 'en' ? 'Language' : 'Мова'
+  if (!previewEnabled) return null
+
+  function select(next: Language) {
+    choose(next)
+    options.current?.hidePopover()
+  }
+
+  return <>
+    <button type="button" className="footer-link footer-language" aria-label={label} title={label} popoverTarget={id}>
+      {children}
+    </button>
+    <div ref={options} id={id} popover="auto" className="language-options" role="group" aria-label={label}>
+      {([['uk', 'Українська'], ['en', 'English']] as const).map(([value, name]) => (
+        <button key={value} type="button" lang={value} aria-pressed={language === value} onClick={() => select(value)}>
+          {name}
+        </button>
+      ))}
     </div>
-  </footer>
+  </>
 }
