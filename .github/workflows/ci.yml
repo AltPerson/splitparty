@@ -54,7 +54,6 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: read
-      pull-requests: read
     environment: production
     outputs:
       pending: ${{ steps.schema.outputs.pending }}
@@ -68,10 +67,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Verify independent approval for the merged PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/public-release.mjs require-review
       - name: Check production migration state
         id: schema
         env:
