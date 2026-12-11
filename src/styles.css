@@ -92,22 +92,26 @@ small { font-size: .8125rem; }
 .footer-controls {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: .5rem;
 }
-.privacy-link {
+.footer-link {
   display: grid;
   place-items: center;
-  inline-size: 2.75rem;
+  min-inline-size: 2.75rem;
   min-block-size: 2.75rem;
   border: 1px solid var(--sg-border);
   border-radius: .85rem;
-  color: var(--sg-success-text);
   background: var(--sg-surface);
 }
+.privacy-link { color: var(--sg-success-text); }
 .privacy-link:hover { background: var(--sg-sage); }
-.privacy-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
-.privacy-content section { display: grid; gap: .45rem; }
-.privacy-content h3 { font-size: 1.05rem; }
+.terms-link { padding-inline: .7rem; color: var(--sg-text); font-size: .8125rem; font-weight: 600; }
+.terms-link:hover { background: var(--sg-bg); }
+.legal-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.legal-content section { display: grid; gap: .45rem; }
+.legal-content h3 { font-size: 1.05rem; }
 .language-options {
   display: inline-flex;
   gap: .125rem;
