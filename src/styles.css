@@ -124,8 +124,7 @@ small { font-size: .8125rem; }
 @media (hover: hover) and (pointer: fine) {
   .footer-link:hover { background: var(--sg-neutral); color: var(--sg-text); }
 }
-.footer-link:active { background: var(--sg-neutral-pressed); }
-.footer-language { color: var(--sg-text); background: var(--sg-lavender); }
+.footer-link:active,
 .footer-utilities:has(.language-options:popover-open) .footer-language { background: var(--sg-neutral-pressed); }
 .legal-content { display: grid; gap: 1rem; overflow-wrap: anywhere; }
 .legal-content section { display: grid; gap: .45rem; }
