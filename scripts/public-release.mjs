@@ -5,11 +5,11 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { isExactHeadApproval, latestReviewForHead } from './review-evidence.mjs'
 
 const origin = 'https://app.splitparty.workers.dev'
 const database = 'splitparty-public'
 const repository = 'AltPerson/splitparty'
-const repositoryOwner = 39427362
 const localConfig = 'wrangler.public.local.jsonc'
 const readConfig = path => JSON.parse(readFileSync(path, 'utf8'))
 const hash = data => createHash('sha256').update(data).digest('hex')
@@ -24,19 +24,8 @@ export function requireApprovedMigrations(approved, current) {
 }
 
 export function hasApprovedReview(pull, reviews) {
-  const review = reviews
-    .filter(item => item.user?.id === repositoryOwner && item.commit_id === pull.head.sha
-      && Date.parse(item.submitted_at) <= Date.parse(pull.merged_at)
-      && (item.state === 'CHANGES_REQUESTED' || /^REVIEW_VERDICT:/m.test(item.body ?? '')))
-    .sort((a, b) => Date.parse(b.submitted_at) - Date.parse(a.submitted_at) || b.id - a.id)[0]
-  if (!review || !['COMMENTED', 'APPROVED'].includes(review.state)) return false
-  const lines = (review.body ?? '').split(/\r?\n/).map(line => line.trim())
-  const hasField = (name, value) => {
-    const fields = lines.filter(line => line.startsWith(name + ':'))
-    return fields.length === 1 && fields[0] === name + ': ' + value
-  }
-  return hasField('REVIEW_VERDICT', 'APPROVED') && hasField('HEAD_SHA', pull.head.sha)
-    && hasField('BLOCKERS', '0')
+  const head = pull.head.sha
+  return isExactHeadApproval(head, latestReviewForHead(head, reviews, Date.parse(pull.merged_at)))
 }
 
 async function github(path) {
