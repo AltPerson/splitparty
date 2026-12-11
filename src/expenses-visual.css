@@ -2,7 +2,12 @@
 .room-topbar { --topbar-width: var(--room-width); flex: none; background: var(--sg-bg); border-color: transparent; }
 .workspace-room, .room-footer { inline-size: min(100%, var(--room-width)); }
 .workspace-room { display: flex; flex: 0 1 auto; flex-direction: column; min-block-size: 0; padding-block-start: .9rem; }
-.workspace-live-room { padding-block-end: env(safe-area-inset-bottom); }
+.workspace-live-room { padding-block-end: env(safe-area-inset-bottom); overflow-y: auto; overflow-anchor: none; }
+#root:has(> .workspace-live-room):has(> .language-footer) { block-size: 100dvh; }
+#root:has(> .workspace-live-room) > .language-footer {
+  flex: none;
+  margin-block-start: auto;
+}
 .workspace-room > :not(.expense-section) { flex: none; }
 .workspace-room .room-header { position: relative; isolation: isolate; align-items: flex-start; min-block-size: 5.45rem; gap: .3rem; }
 .room-heading { position: relative; z-index: 1; padding-block: .33rem .85rem; }
@@ -400,9 +405,9 @@
   .workspace-room .pending-expense-list { overflow: visible; }
 }
 
-/* Allow for wrapped room names and the extra participant actions on compact live screens. */
-@media (max-width: 22rem) and (max-height: 39rem), (max-width: 27rem) and (max-height: 34rem) {
-  #root:has(.workspace-live-room) { block-size: auto; }
+/* On short live screens scroll the room as a whole, including the expense list. */
+@media (max-height: 30rem), (max-width: 22rem) and (max-height: 39rem), (max-width: 27rem) and (max-height: 34rem) {
+  .workspace-live-room :is(.expense-section, .expense-group) { flex-shrink: 0; }
   .workspace-live-room .pending-expense-list { overflow: visible; }
 }
 
