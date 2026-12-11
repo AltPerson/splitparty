@@ -41,6 +41,7 @@ const paths = {
   calendar: 'M4 6h16v15H4z M4 10h16 M8 3v5 M16 3v5',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3',
   shield: 'M12 22s7-3.4 7-10V5l-7-3-7 3v7c0 6.6 7 10 7 10Z M9 12l2 2 4-4',
+  document: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z M14 3v5h5 M8 12h8 M8 16h8',
   more: 'M5 12h.01 M12 12h.01 M19 12h.01',
   coins: 'M16 6a6 3 0 1 1-12 0 6 3 0 0 1 12 0 M4 6v4a6 3 0 0 0 12 0V6 M4 10v4a6 3 0 0 0 12 0v-4 M4 14v4a6 3 0 0 0 12 0v-4 M19 9c1.3.5 2 1.2 2 2v7c0 1.2-.9 2-2 2.5',
   addPerson: 'M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M19 8v6 M16 11h6',
@@ -90,13 +91,14 @@ export function useBackdropDismiss(dismiss: () => void) {
   }
 }
 
-export function Sheet({ title, children, onClose, onDismiss, variant, context, scrollLabel, closingDisabled = false, emblem, blurBackdrop }: {
+export function Sheet({ title, children, onClose, onDismiss, variant, context, scrollLabel, closingDisabled = false, emblem, blurBackdrop, footer }: {
   title: string; children: (close: () => void, closeAfter: (notify: () => void) => void) => ReactNode; onClose: () => void
   onDismiss?: () => void
   variant?: 'expense' | 'compact' | 'room-menu' | 'picker' | 'room-detail' | 'route-loading'; context?: ReactNode; closingDisabled?: boolean
   emblem?: IconName
   blurBackdrop?: boolean
   scrollLabel?: string
+  footer?: (close: () => void) => ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const notificationSlot = useRef<HTMLDivElement>(null)
@@ -192,6 +194,7 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
     <div className="notification-slot" ref={notificationSlot} />
     {variant === 'room-detail' ? <div className="room-detail-content" role={scrollLabel ? 'region' : undefined}
       aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}>{children(close, closeAfter)}</div> : children(close, closeAfter)}
+    {footer?.(close)}
   </dialog>
 }
 

@@ -1,0 +1,121 @@
+.sheet.sheet-room-detail:has(.guide-slide) {
+  min-block-size: 0;
+  max-inline-size: 28rem;
+}
+.sheet.sheet-room-detail:has(.guide-slide) .room-detail-content { overflow-x: hidden; }
+.guide-slide {
+  display: grid;
+  gap: .65rem;
+  overflow-wrap: anywhere;
+  touch-action: pan-y pinch-zoom;
+  translate: var(--guide-drag-offset, 0) 0;
+}
+.guide-slide h3 { font-size: 1.16rem; letter-spacing: -.02em; }
+.guide-slide p { color: var(--sg-text-muted); font-size: .925rem; }
+.guide-diagram {
+  display: grid;
+  align-content: center;
+  min-block-size: 8.25rem;
+  padding: .65rem;
+  border: 1px solid var(--sg-border);
+  border-radius: .9rem;
+  background: var(--sg-bg);
+}
+.guide-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+}
+.guide-flow > span {
+  display: grid;
+  justify-items: center;
+  gap: .3rem;
+  flex: 1 1 4.25rem;
+  min-inline-size: 0;
+  padding: .55rem .2rem;
+  border-radius: .65rem;
+  text-align: center;
+  font-size: .75rem;
+  font-weight: 700;
+}
+.guide-flow > svg { flex: none; color: var(--sg-text-muted); }
+.guide-example { display: grid; gap: .35rem; }
+.guide-example-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+  min-inline-size: 0;
+  min-block-size: 2.1rem;
+  padding: .35rem .65rem;
+  border-radius: .6rem;
+  background: var(--sg-surface);
+  font-size: .825rem;
+}
+.guide-example-row.tone-peach { background: var(--sg-surface-peach); }
+.guide-example-row.tone-sage { background: var(--sg-sage); }
+.guide-example-row.tone-lavender { background: var(--sg-lavender); }
+.guide-example-row > svg { flex: none; }
+.guide-example-row > b { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.guide-transfer-person { display: inline-flex; align-items: center; gap: .25rem; }
+.guide-transfer-person > svg { flex: none; }
+.guide-navigation {
+  display: grid;
+  gap: .5rem;
+  flex: none;
+  padding-block-start: .55rem;
+}
+.guide-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  color: var(--sg-text-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.guide-dots { display: flex; gap: .28rem; }
+.guide-dots span { inline-size: .38rem; block-size: .38rem; border-radius: 1rem; background: var(--sg-border); }
+.guide-dots span[data-current] { inline-size: .925rem; background: var(--sg-focus); }
+.guide-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.guide-actions .button { padding-inline: .5rem; }
+.guide-actions .button:disabled { opacity: .6; }
+
+@media (max-width: 39.99rem) and (prefers-reduced-motion: no-preference) {
+  .guide-slide:not([data-dragging]) { transition: translate 150ms ease-out; }
+  .guide-slide[data-direction="next"] { --guide-enter-offset: 2.75rem; }
+  .guide-slide[data-direction="back"] { --guide-enter-offset: -2.75rem; }
+  .guide-slide[data-direction] { animation: guide-slide-in 210ms ease-out; }
+}
+@keyframes guide-slide-in {
+  from { opacity: .45; transform: translateX(var(--guide-enter-offset)); }
+}
+
+@media (max-width: 30rem) {
+  .guide-flow { gap: .25rem; }
+  .guide-flow > span { flex-basis: 3.75rem; }
+}
+
+@media (max-height: 27rem) {
+  .sheet.sheet-room-detail:has(.guide-slide) {
+    padding-block: .5rem max(.5rem, env(safe-area-inset-bottom));
+    padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right));
+  }
+  .sheet-room-detail:has(.guide-slide) .sheet-grip { min-block-size: max(.8rem, 16px); }
+  .sheet-room-detail:has(.guide-slide) .sheet-header { margin-block-end: .3rem; }
+  .sheet-room-detail:has(.guide-slide) .sheet-header .icon-button {
+    inline-size: max(44px, 2rem);
+    min-block-size: max(44px, 2rem);
+  }
+  .sheet.sheet-room-detail:has(.guide-slide) .room-detail-content { flex: 1 1 auto; overflow: auto; }
+  .guide-navigation { gap: .3rem; padding-block-start: .3rem; }
+  .guide-actions .button { min-block-size: max(44px, 2rem); padding: .25rem; }
+}
+@media (max-width: 24rem) and (max-height: 27rem) {
+  .sheet-room-detail:has(.guide-slide) .sheet-header h2 { font-size: 1.05rem; }
+  .guide-actions .button svg { display: none; }
+}
