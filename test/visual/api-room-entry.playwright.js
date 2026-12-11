@@ -10,7 +10,7 @@ async (page) => {
   const post = (tab, path, data) => tab.request.post(base + path, { headers: { Origin: base }, data })
   const get = (tab, path) => tab.request.get(base + path)
   const makeTab = async (viewport = { width: 1440, height: 940 }) => {
-    const context = await browser.newContext({ viewport })
+    const context = await browser.newContext({ locale: 'uk-UA', viewport })
     contexts.push(context)
     context.setDefaultTimeout(12_000)
     return context.newPage()
@@ -66,9 +66,13 @@ async (page) => {
     const groupedCode = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/
     check(groupedCode.test(code) && code === issued.joinCode, 'Displayed code exactly matches the grouped API code')
     const link = await dialog.locator('.invite-preview code').innerText()
+    const issuedInvitation = new globalThis.URL(issued.invitationUrl)
     const invitation = new globalThis.URL(link)
-    check(invitation.origin === base && invitation.pathname === '/join' && !invitation.search
-      && invitation.hash.length === 44, 'Organizer receives a same-origin fragment invitation')
+    check(issuedInvitation.origin === base && issuedInvitation.pathname === '/join' && !issuedInvitation.search
+      && issuedInvitation.hash.length === 44, 'API issues a same-origin invitation with a fragment-only credential')
+    check(invitation.origin === issuedInvitation.origin && invitation.pathname === issuedInvitation.pathname
+      && invitation.search === '?lang=uk' && invitation.hash === issuedInvitation.hash,
+      'Displayed invitation adds the Ukrainian locale and preserves the exact issued fragment')
     await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
     await role(owner, 'button', 'Скопіювати код').click()
     await dialog.getByRole('status').filter({ hasText: 'Код скопійовано' }).waitFor()
@@ -76,7 +80,7 @@ async (page) => {
     check(groupedCode.test(copied) && copied === issued.joinCode, 'Clipboard exactly matches the grouped API code')
     await role(owner, 'button', 'Скопіювати посилання').click()
     await dialog.getByRole('status').filter({ hasText: 'Посилання скопійовано' }).waitFor()
-    check(await owner.evaluate(() => globalThis.navigator.clipboard.readText()) === link, 'Copy link writes the issued URL')
+    check(await owner.evaluate(() => globalThis.navigator.clipboard.readText()) === link, 'Copy link writes the displayed localized URL')
     await owner.evaluate(() => globalThis.navigator.clipboard.writeText(''))
 
     await guest.goto(base)
