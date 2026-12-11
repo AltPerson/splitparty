@@ -4,30 +4,42 @@ async (page) => {
   const browser = page.context().browser()
   const english = await browser.newContext({ locale: 'en-GB', viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true })
   const fallback = await browser.newContext({ locale: 'fr-FR' })
+  const languageTrigger = tab => tab.locator('footer').getByRole('button', { name: /^(Language|Мова)$/, includeHidden: true })
+  const languageNames = { uk: 'Українська', en: 'English' }
+
+  async function chooseLanguage(tab, current, next) {
+    const options = tab.locator('.language-options')
+    await languageTrigger(tab).click()
+    await options.waitFor()
+    await options.getByRole('button', { name: languageNames[current], exact: true, pressed: true }).waitFor()
+    await options.getByRole('button', { name: languageNames[next], exact: true, pressed: false }).click()
+    await options.waitFor({ state: 'hidden' })
+    if (await tab.locator('html').getAttribute('lang') !== next) throw new Error('The selected language was not applied')
+  }
+
   try {
     const tab = await english.newPage()
     await tab.goto(origin)
-    const switchToUkrainian = tab.getByRole('button', { name: 'Українська', exact: true })
-    const switchToEnglish = tab.getByRole('button', { name: 'English', exact: true })
     if (globalThis.process.env.VITE_LANGUAGE_PREVIEW !== '1') {
       await tab.getByRole('heading', { name: 'Спільні витрати з друзями' }).waitFor()
-      if (await switchToEnglish.isVisible()) throw new Error('The unfinished language preview is visible in the default build')
+      if (await languageTrigger(tab).count() || await tab.locator('.language-options').count()) {
+        throw new Error('The unfinished language preview is present in the default build')
+      }
       return
     }
 
     await tab.getByRole('heading', { name: 'Shared expenses with friends' }).waitFor()
-    if (await switchToEnglish.getAttribute('aria-pressed') !== 'true') throw new Error('English was not selected from browser preferences')
-    await switchToUkrainian.click()
+    await chooseLanguage(tab, 'en', 'uk')
     await tab.reload()
     await tab.getByRole('heading', { name: 'Спільні витрати з друзями' }).waitFor()
     if (await tab.locator('html').getAttribute('lang') !== 'uk') throw new Error('Stored Ukrainian selection was lost')
-    await switchToEnglish.click()
+    await chooseLanguage(tab, 'uk', 'en')
     await tab.getByRole('textbox', { name: 'Have a room code?' }).fill('K7M4-P9TX')
     await tab.getByRole('button', { name: 'Join a room' }).click()
     await tab.getByRole('alert').filter({ hasText: 'Room unavailable.' }).waitFor()
-    await switchToUkrainian.click()
+    await chooseLanguage(tab, 'en', 'uk')
     await tab.getByRole('alert').filter({ hasText: 'Кімната недоступна.' }).waitFor()
-    await switchToEnglish.click()
+    await chooseLanguage(tab, 'uk', 'en')
     await tab.getByRole('link', { name: 'Create a room' }).click()
     const creation = tab.getByRole('dialog', { name: 'Create a room' })
     await creation.getByLabel('Room name', { exact: true }).fill('Друзі QA')
@@ -61,13 +73,13 @@ async (page) => {
     await roomList.goto(origin + '/#my-rooms')
     await roomList.getByRole('img', { name: '1 person: Оля QA', exact: true }).waitFor()
     await roomList.close()
-    await switchToUkrainian.click()
+    await chooseLanguage(tab, 'en', 'uk')
     await tab.getByRole('button', { name: 'Додати витрату', exact: true }).waitFor()
     await tab.getByRole('heading', { name: 'Друзі QA', exact: true }).waitFor()
 
     const demo = await english.newPage()
     await demo.goto(origin + '/#expenses')
-    await demo.getByRole('button', { name: 'English', exact: true }).click()
+    await chooseLanguage(demo, 'uk', 'en')
     await demo.getByRole('heading', { name: 'Weekend in the Carpathians', exact: true }).waitFor()
     await demo.getByRole('heading', { name: 'Groceries from the market', exact: true }).waitFor()
     await demo.getByText('4 people · including the payer', { exact: true }).waitFor()
@@ -95,14 +107,14 @@ async (page) => {
     await demo.getByRole('button', { name: 'My balances', exact: true }).click()
     await demo.getByRole('dialog', { name: 'My balances' }).getByText('Owed to me', { exact: true }).waitFor()
     await demo.getByRole('button', { name: 'Close dialog', exact: true }).click()
-    await demo.getByRole('button', { name: 'Українська', exact: true }).click()
+    await chooseLanguage(demo, 'en', 'uk')
     await demo.getByRole('heading', { name: 'Вихідні в Карпатах', exact: true }).waitFor()
     await demo.getByRole('button', { name: 'Вже пораховані · 5' }).waitFor()
 
     const unsupported = await fallback.newPage()
     await unsupported.goto(origin)
     await unsupported.getByRole('heading', { name: 'Спільні витрати з друзями' }).waitFor()
-    if (await unsupported.getByRole('button', { name: 'Українська', exact: true }).getAttribute('aria-pressed') !== 'true') {
+    if (await unsupported.locator('html').getAttribute('lang') !== 'uk') {
       throw new Error('An unsupported locale did not fall back to Ukrainian')
     }
     await unsupported.route('**/api/session', route => route.fulfill({
@@ -111,7 +123,7 @@ async (page) => {
     }))
     await unsupported.reload()
     await unsupported.getByText('Сервіс поки недоступний. Спробуй ще раз.', { exact: true }).waitFor()
-    await unsupported.getByRole('button', { name: 'English', exact: true }).click()
+    await chooseLanguage(unsupported, 'uk', 'en')
     await unsupported.getByText('The service is temporarily unavailable. Try again.', { exact: true }).waitFor()
   } finally {
     await english.close()

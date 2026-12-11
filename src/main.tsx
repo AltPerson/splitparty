@@ -9,7 +9,7 @@ import { RecoveryPrompt } from './recovery'
 import { NotificationProvider, useNotifications } from './notifications'
 import { notificationMessage } from './notification-events'
 import type { NotificationEvent } from './notification-events'
-import { LanguageFooter, LanguageProvider, useCopy, useLanguage } from './language'
+import { FooterLanguage, LanguageProvider, useCopy, useLanguage } from './language'
 import { Icon } from './ui'
 import './styles.css'
 import './expenses-visual.css'
@@ -184,21 +184,24 @@ function Routes() {
     ['privacy', 'shield', copy('Конфіденційність', 'Privacy')],
     ['terms', 'document', copy('Умови використання', 'Terms of Use')],
   ] as const
-  const footer = <LanguageFooter>
-    {footerItems.map(([id, icon, label]) => {
-      const control = {
-        className: 'footer-link',
-        'aria-label': label,
-        'aria-haspopup': 'dialog' as const,
-        title: label,
-        ref: (element: HTMLElement | null) => { noticeOpeners.current[id] = element },
-        children: <Icon name={icon} size={19} />,
-      }
-      return id === 'guide'
-        ? <a key={id} {...control} href="/#guide" onClick={event => followLink(event, () => openNotice(id))} />
-        : <button key={id} {...control} type="button" onClick={() => openNotice(id)} />
-    })}
-  </LanguageFooter>
+  const footer = <footer className="language-footer">
+    <div className="footer-utilities" role="group" aria-label={copy('Інструменти футера', 'Footer controls')}>
+      {footerItems.map(([id, icon, label]) => {
+        const control = {
+          className: 'footer-link',
+          'aria-label': label,
+          'aria-haspopup': 'dialog' as const,
+          title: label,
+          ref: (element: HTMLElement | null) => { noticeOpeners.current[id] = element },
+          children: <Icon name={icon} size={19} />,
+        }
+        return id === 'guide'
+          ? <a key={id} {...control} href="/#guide" onClick={event => followLink(event, () => openNotice(id))} />
+          : <button key={id} {...control} type="button" onClick={() => openNotice(id)} />
+      })}
+      <FooterLanguage><Icon name="globe" size={19} /></FooterLanguage>
+    </div>
+  </footer>
   if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp
       onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>

@@ -73,26 +73,19 @@ async (page) => {
   async function checkFooter(tab, textZoom = false) {
     const footer = tab.locator('.language-footer')
     check(await footer.locator('.footer-utilities').innerText() === '', 'Footer added a visible caption')
-    const icons = footer.locator('.footer-utilities :is(a, button)')
+    const icons = footer.locator('.footer-utilities > :is(a, button)')
     const targets = await icons.evaluateAll(elements => elements.map(element => ({
       width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height,
       x: element.getBoundingClientRect().x, y: element.getBoundingClientRect().y, href: element.getAttribute('href'),
       tag: element.tagName, label: element.getAttribute('aria-label'), title: element.getAttribute('title'),
     })))
-    check(targets.map(({ tag, href }) => tag + (href ?? '')).join(',') === 'A/#guide,BUTTON,BUTTON',
-      'Guide must be a shareable link and Privacy and Terms must be buttons')
+    check(targets.map(({ tag, href }) => tag + (href ?? '')).join(',') === `A/#guide,BUTTON,BUTTON${bilingual ? ',BUTTON' : ''}`,
+      'Footer must contain the Guide link, Privacy, Terms, and optional language button')
+    if (bilingual) check(['Мова', 'Language'].includes(targets.at(-1).label), 'Language must be the fourth footer control')
     check(targets.every(({ width, height, label, title }) => width >= 44 && height >= 44 && label && label === title),
       'Footer icon affordances fail size, accessible name or tooltip')
     check(await footer.evaluate(element => element.scrollWidth <= element.clientWidth), 'Footer overflows')
-    if (!textZoom) {
-      check(targets.every(({ y }) => y === targets[0].y), 'Normal-width footer icon buttons should be aligned')
-      const options = footer.locator('.language-options')
-      if (await options.count()) {
-        const bounds = await options.boundingBox()
-        check(bounds.x + bounds.width <= targets[0].x && bounds.y <= targets[0].y &&
-          bounds.y + bounds.height >= targets[0].y + targets[0].height, 'Footer groups wrapped or misaligned at normal text size')
-      }
-    }
+    if (!textZoom) check(targets.every(({ y }) => y === targets[0].y), 'Normal-width footer icon buttons should be aligned')
   }
   try {
     const first = await fresh('uk-UA')
@@ -274,6 +267,26 @@ async (page) => {
       await tab.keyboard.press('Escape')
       await tab.waitForURL(origin + '/')
       await checkFooter(tab)
+      const languageButton = tab.getByRole('button', { name: 'Language', exact: true })
+      const options = tab.locator('.language-options')
+      const background = control => control.evaluate(node => globalThis.getComputedStyle(node).backgroundColor)
+      const idleBackground = await background(languageButton)
+      check(idleBackground === await background(footerControl(tab, 'Terms of Use', 'terms')),
+        'The language button should share the other footer controls’ idle background')
+      await languageButton.hover()
+      check(await background(languageButton) !== idleBackground, 'The language button does not show hover feedback')
+      await tab.mouse.move(0, 0)
+      await languageButton.press('Enter')
+      await options.waitFor()
+      check(await background(languageButton) !== idleBackground, 'The language button should remain highlighted while open')
+      check(await options.getByRole('button', { name: 'English', pressed: true }).count() === 1, 'The menu must show the current language')
+      await tab.keyboard.press('Tab')
+      check(await options.getByRole('button', { name: 'Українська' }).evaluate(node => node === node.ownerDocument.activeElement),
+        'Keyboard focus cannot reach language options')
+      await tab.keyboard.press('Escape')
+      await options.waitFor({ state: 'hidden' })
+      check(await background(languageButton) === idleBackground, 'The language button is still highlighted after closing the menu')
+      check(await languageButton.evaluate(node => node === node.ownerDocument.activeElement), 'Language button must regain focus after Escape')
       await openFromFooter(tab, 'How to use', 'guide')
       const englishGuide = dialog(tab, 'How to use')
       for (let step = 0; step < englishSteps.length; step++) {
@@ -288,6 +301,18 @@ async (page) => {
       await dialog(tab, guideName).waitFor({ state: 'detached' })
       const zoomedPhone = await first.newPage()
       await zoomedPhone.goto(origin)
+      await zoomedPhone.getByRole('button', { name: 'Мова', exact: true }).tap()
+      const mobileOptions = zoomedPhone.locator('.language-options')
+      await mobileOptions.waitFor()
+      check(await mobileOptions.evaluate(node => {
+        const { left, right, top, bottom } = node.getBoundingClientRect()
+        return left >= 0 && right <= globalThis.innerWidth && top >= 0 && bottom <= globalThis.innerHeight
+      }), 'Language menu overflows the phone viewport')
+      await mobileOptions.getByRole('button', { name: 'English' }).tap()
+      await mobileOptions.waitFor({ state: 'hidden' })
+      check(await zoomedPhone.locator('html').getAttribute('lang') === 'en', 'Touch selection did not change the language')
+      await zoomedPhone.getByRole('button', { name: 'Language', exact: true }).tap()
+      await mobileOptions.getByRole('button', { name: 'Українська' }).tap()
       await zoomedPhone.evaluate(() => { globalThis.document.documentElement.style.fontSize = '200%' })
       await checkFooter(zoomedPhone, true)
       await openFromFooter(zoomedPhone, guideName, 'guide')
@@ -306,7 +331,8 @@ async (page) => {
       await done.click()
       await zoomed.waitFor({ state: 'detached' })
       await zoomedPhone.close()
-      await tab.getByRole('button', { name: 'Українська' }).click()
+      await tab.getByRole('button', { name: 'Мова', exact: true }).click()
+      await options.getByRole('button', { name: 'Українська' }).click()
       await tab.goto(origin + '/#terms')
       await dialog(tab, termsName).waitFor()
       await tab.reload()
