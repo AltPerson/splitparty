@@ -17,6 +17,8 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
         <h3>{copy('Які дані використовуємо', 'What data we use')}</h3>
         <p>{copy('Для роботи кімнат і підрахунків ми використовуємо назви кімнат, імена учасників, описи витрат, суми й валюти, інформацію про те, хто платив і хто ділить витрату, результати підрахунків та історію змін. Для доступу зберігаємо запрошення, ідентифікатори гостьових профілів і записи про сесії та відновлення доступу.',
           'To run rooms and calculate balances, we use room and participant names, expense descriptions, amounts and currencies, who paid and who shares each expense, settlement results, and change history. To manage access, we store invitations, guest profile identifiers, and session and recovery records.')}</p>
+        <p>{copy('Імена учасників допомагають розрізняти людей у кімнаті й правильно розподіляти витрати. Справжні імена вказувати не потрібно — можна використовувати нікнейми.',
+          'Participant names help distinguish people in a room and assign expenses correctly. Real names are optional — nicknames are fine.')}</p>
         <p>{copy('Перекази відбуваються поза SplitParty. Застосунок показує, хто кому має переказати.',
           'Money transfers take place outside SplitParty. The app shows who owes whom.')}</p>
         <p>{copy('Якщо тобі некомфортно ділитися цими даними, можеш не вводити їх або не користуватися застосунком.',
@@ -56,7 +58,7 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
         <h3>{copy('Запитання про дані', 'Privacy questions')}</h3>
         <p>{copy('Із запитаннями про конфіденційність або запитами щодо своїх даних пиши на',
           'For privacy questions or requests about your personal data, email')}{' '}
-          <a href="mailto:vladjumper14@gmail.com">vladjumper14@gmail.com</a>.</p>
+          <a href="mailto:splitpartyhelp@duck.com">splitpartyhelp@duck.com</a>.</p>
       </section>
     </article>}</Sheet>
 }
