@@ -132,7 +132,7 @@ async (page) => {
     const finalized = dialog('Вже пораховані')
     check(await finalized.getByRole('checkbox').count() === 0 && await finalized.getByRole('textbox').count() === 0, 'Finalized items are read-only')
     check(await finalized.locator('.expense-flow-senders > li').count() === 1
-      && await finalized.locator('.rounding-payer-cost').count() === 0, 'Finalized cards show the sender and leave payer cost to the details')
+      && await finalized.locator('.rounding-payer-cost').count() === 0, 'Finalized cards show the sender without a redundant payer-cost row')
     await shot('10-finalized-shares')
     await page.keyboard.press('Escape')
     await finalized.waitFor({ state: 'hidden' })

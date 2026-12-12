@@ -333,11 +333,10 @@
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   font-size: 1.0625rem; line-height: 1;
 }
-.rounding-payer-cost { display: block; color: var(--sg-text-muted); font-size: .68rem; }
 .rounding-copy { color: var(--sg-outgoing-ink); font-style: italic; overflow-wrap: anywhere; text-wrap: pretty; }
 .split-preview .rounding-copy { color: var(--sg-success-text); }
 .split-preview .expense-rounding-note, .expense-transfer-flow:not(.expense-transfer-zero) > .expense-rounding-note {
-  margin-block-start: .32rem; border-block-start: 1px solid var(--sg-border);
+  margin-block-start: .32rem;
 }
 .expense-transfer-flow > .expense-rounding-note { grid-column: 1 / -1; justify-self: stretch; }
 .expense-transfer-zero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
