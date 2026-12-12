@@ -213,8 +213,9 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       low ? copy('Ліміти закінчуються', 'Limits running low') : copy('Ліміти кімнати', 'Room limits')
     return <button type="button" className={'button room-limits' + tone}
       aria-haspopup="dialog" onClick={() => setShowExpenseLimits(true)}>
-      <Icon name={low ? 'warning' : 'info'} size={16} />
-      <span>{label} · {percent}%</span>
+      <span className="room-limits-label"><Icon name={low ? 'warning' : 'info'} size={16} />{label}</span>
+      <span className="sr-only"> · </span>
+      <strong className="room-limits-percent">{percent}%</strong>
       <span className="sr-only">{copy('Найменший залишок серед лімітів кімнати. Переглянути деталі.',
         'Lowest remaining room quota. View details.')}</span>
     </button>

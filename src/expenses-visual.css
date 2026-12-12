@@ -179,29 +179,52 @@
   .room-join-actions .button, .settlement-refresh { padding-inline: .4rem; font-size: .82rem; }
 }
 .live-expense-destinations > :where(p) { font-size: .8rem; }
-.expense-heading-count { display: flex; align-items: center; gap: .4rem; min-inline-size: 0; }
+.expense-heading-count { display: flex; align-items: center; gap: min(.4rem, 7px); min-inline-size: 0; }
 .room-limits {
-  --action-bg: var(--sg-neutral);
-  --action-hover: var(--sg-lavender);
+  --action-bg: var(--sg-secondary);
+  --action-hover: var(--sg-secondary-hover);
+  --action-pressed: var(--sg-navigation-pressed);
+  color: var(--sg-focus);
+  border-color: var(--sg-participant-selected);
   margin-inline-start: auto;
   padding: .4rem .6rem;
   min-block-size: 2.75rem;
-  gap: .3rem;
+  flex-wrap: wrap;
+  gap: .25rem;
   font-size: .8rem;
   font-variant-numeric: tabular-nums;
 }
-.room-limits.tone-peach { --action-bg: var(--sg-surface-peach); color: var(--coral-ink); }
+.room-limits-label { display: inline-flex; align-items: center; gap: inherit; text-wrap: balance; }
+.room-limits-percent {
+  padding: .25rem .34rem;
+  border-radius: var(--sg-radius-button);
+  background: var(--sg-focus);
+  color: var(--sg-on-dark);
+  font-weight: 800;
+  white-space: nowrap;
+}
+.room-limits.tone-peach {
+  --action-bg: var(--sg-surface-peach);
+  --action-hover: var(--sg-danger-hover);
+  --action-pressed: var(--sg-danger-pressed);
+  color: var(--coral-ink);
+  border-color: transparent;
+}
+.tone-peach .room-limits-percent { background: var(--sg-selection-border); }
+.tone-exhausted .room-limits-percent { background: var(--sg-surface); color: var(--sg-danger-text); }
 .room-limits.tone-exhausted {
   --action-bg: var(--sg-danger-text);
   --action-hover: color-mix(in srgb, var(--sg-danger-text) 90%, black);
   --action-pressed: color-mix(in srgb, var(--sg-danger-text) 80%, black);
   color: var(--sg-surface);
+  border-color: transparent;
 }
 .live-expense-destinations:empty { display: none; }
 .workspace-live-room .expense-group-action .button { min-block-size: 2.75rem; padding-block: .35rem; }
 /* When the controls wrap, keep the expense heading adjacent to its list. */
 .workspace-live-room .expense-group-heading { flex-wrap: wrap-reverse; gap: .4rem; }
 .workspace-live-room .expense-heading-count { flex-grow: 999; }
+.expense-heading-count .expense-count { padding-inline: min(.47rem, 8px); }
 .expense-group-heading .room-limits { flex-grow: 1; padding-inline: .35rem; }
 .workspace-live-room .expense-group-heading h2 { font-size: 1rem; }
 @media (min-height: 30.01rem) and (min-width: 18rem) {
