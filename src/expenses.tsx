@@ -280,10 +280,11 @@ export function ExpenseBreakdown({ expense, roster, viewer }: { expense: Expense
   </div>
 }
 
-function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAddPerson, onClose, allowAddPayer, readOnly,
+function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, onAddPerson, onClose, allowAddPayer, readOnly,
   reviewingAddition, profileLimitReached, rosterNotice }: {
   roster: DemoPerson[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
   onSelect: (selection: string[]) => void
+  onAdded: (id: string) => void
   onAddPerson: AddPerson
   onClose: () => void
   allowAddPayer?: boolean
@@ -309,10 +310,11 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAddPers
   useLayoutEffect(() => {
     const id = addedId.current
     if (adding || !id) return
-    addedId.current = null
     const input = grid.current?.querySelector<HTMLInputElement>(`input[value="${CSS.escape(id)}"]`)
-    input?.labels?.[0]?.scrollIntoView({ block: 'nearest' })
-  }, [adding])
+    if (!input) return
+    addedId.current = null
+    input.labels?.[0]?.scrollIntoView({ block: 'nearest' })
+  }, [adding, roster])
 
   return <>
     <Sheet variant="picker" title={title} onClose={onClose}>{(close) => <>
@@ -354,7 +356,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAddPers
       setSearch('')
       addedId.current = member.id
       setPersonAdded(true)
-      onSelect(multiple ? [...new Set([...selected, member.id])] : [member.id])
+      onAdded(member.id)
     }} onClose={() => setAdding(false)} />}
   </>
 }
@@ -456,7 +458,7 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
   const [selected, setSelected] = useState(expense ? [...expense.consumerIds] : roster.filter(({ departed }) => !departed).map(({ id }) => id))
   const [removedConsumers, setRemovedConsumers] = useState<{ id: string; name?: string }[]>([])
   const [removedPayer, setRemovedPayer] = useState<{ name?: string }>()
-  const previousRoster = useRef(roster)
+  const previousRoster = useRef<DemoPerson[]>(undefined)
   const [errors, setErrors] = useState<{ description?: string; amount?: string }>({})
   const [picker, setPicker] = useState<'payer' | 'consumers' | null>(null)
   const amountInput = useRef<HTMLInputElement>(null)
@@ -481,15 +483,21 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
   useLayoutEffect(() => {
     if (!verifiedRoster) return
     const previous = previousRoster.current
+    if (previous === roster) return
     previousRoster.current = roster
+    if (!previous) return
+
+    // A picker addition can select its confirmed ID before the new roster renders.
+    // Only IDs present in the previous verified roster can have disappeared.
     const ids = new Set(roster.map(person => person.id))
-    const missing = selected.filter(id => !ids.has(id))
+    const removed = new Map(previous.filter(person => !ids.has(person.id)).map(person => [person.id, person.name]))
+    const missing = selected.filter(id => removed.has(id))
     if (missing.length) {
-      setRemovedConsumers(current => [...current, ...missing.map(id => ({ id, name: previous.find(person => person.id === id)?.name }))])
-      setSelected(current => current.filter(id => ids.has(id)))
+      setRemovedConsumers(current => [...current, ...missing.map(id => ({ id, name: removed.get(id) }))])
+      setSelected(current => current.filter(id => !removed.has(id)))
     }
-    if (payer && !ids.has(payer)) {
-      setRemovedPayer({ name: previous.find(person => person.id === payer)?.name })
+    if (payer && removed.has(payer)) {
+      setRemovedPayer({ name: removed.get(payer) })
       setPayer(undefined)
     }
   }, [verifiedRoster, roster, payer, selected])
@@ -616,6 +624,12 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
           setPayer(ids[0])
           setRemovedPayer(undefined)
         } else setSelected(ids)
+      }}
+      onAdded={(id) => {
+        if (picker === 'payer') {
+          setPayer(id)
+          setRemovedPayer(undefined)
+        } else setSelected(current => current.includes(id) ? current : [...current, id])
       }}
       onAddPerson={onAddPerson} allowAddPayer={real} profileLimitReached={profileLimitReached} readOnly={readOnly}
       reviewingAddition={reviewingAddition} onClose={() => setPicker(null)} />}

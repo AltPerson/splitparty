@@ -6,6 +6,7 @@ import console from 'node:console'
 import { resolve } from 'node:path'
 import { URL } from 'node:url'
 import { startRuntime, require } from './runtime.mjs'
+import { verifyPickerCommitOrder } from './expense-picker-component.mjs'
 
 const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const baseline = process.argv[2]
@@ -28,6 +29,7 @@ async function waitFor(check, label) {
 }
 
 try {
+  if (!baseline) await verifyPickerCommitOrder(browser, runtime.origin)
   const owner = await browser.newContext({locale:'uk-UA'})
   const member = await browser.newContext({locale:'uk-UA',viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
   await Promise.all([owner,member].map(actor => call(actor,'/api/session','POST')))
@@ -211,6 +213,47 @@ try {
     await edit.waitFor({state:'hidden'})
     assert.equal(patches(),1)
     console.log('PASS consumer review, clear/reopen picker, join and departure, removed payer, failed read and consecutive deletions, create and edit')
+
+    for (const mode of ['consumers', 'payer']) {
+      const asPayer = mode === 'payer'
+      const description = asPayer ? 'Add payer in picker' : 'Add consumer in picker'
+      const personName = asPayer ? 'Created payer' : 'Created consumer'
+      const {participants} = await call(owner,path)
+      const selectedBefore = participants.filter(person => person.membershipState === 'active').map(person => person.id)
+      const writesBefore = expensePosts()
+      const profilesBefore = runtime.requests.filter(row => row.path === path+'/participants' && row.method === 'POST').length
+      await open(description,'48')
+      await (asPayer ? changePayer : chooseConsumers).click()
+      const activePicker = asPayer ? payers : picker
+      await activePicker.getByRole('button',{name:'Додати нову людину'}).click()
+      const add = page.getByRole('dialog',{name:'Як звати цю людину?'})
+      await add.getByRole('textbox').fill(personName)
+      await add.getByRole('button',{name:'Додати',exact:true}).click()
+      await add.waitFor({state:'hidden'})
+      const option = activePicker.getByRole(asPayer ? 'radio' : 'checkbox',{name:personName,exact:true})
+      await option.waitFor()
+      assert.equal(await option.isChecked(),true)
+      await activePicker.getByRole('button',{name:'Готово'}).click()
+      assert.equal(await review.count(),0)
+      assert.equal(await editor.getByText(/Список людей неповний|Обери, хто оплатив/).count(),0)
+      assert.equal(await title.inputValue(),description)
+      assert.equal(await amount.inputValue(),'48')
+      await editor.locator('.split-preview').getByText('12 ₴',{exact:true}).waitFor()
+      assert.equal(expensePosts(),writesBefore)
+      await save.click()
+      await editor.waitFor({state:'hidden'})
+      assert.equal(expensePosts(),writesBefore+1)
+      assert.equal(runtime.requests.filter(row => row.path === path+'/participants' && row.method === 'POST').length,profilesBefore+1)
+      const {participants: afterAdd} = await call(owner,path)
+      const person = afterAdd.find(profile => profile.displayName === personName)
+      const {expenses: savedExpenses} = await call(owner,path+'/expenses?include=active')
+      const saved = savedExpenses.find(expense => expense.description === description)
+      assert.equal(saved.amount,4800)
+      assert.equal(saved.payerId,asPayer ? person.id : joined.participantId)
+      assert.deepEqual(new Set(saved.consumerIds),new Set(asPayer ? selectedBefore : [...selectedBefore, person.id]))
+    }
+    console.log('PASS adding inside the consumer and payer pickers preserves selection, amount and reviewed split')
+
   }
 } finally {
   await browser.close()
