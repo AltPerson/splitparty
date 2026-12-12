@@ -638,6 +638,35 @@ function parseCalculation(value: unknown, room: string, viewer?: string, cached?
   }
 }
 
+// Free-profile snapshots do not identify who changed the profile.
+export type FreeProfileChange = ['add', name: string] | ['rename', id: string, name: string] | ['remove', id: string]
+const localProfileChanges = new Map<string, Map<symbol, number>>()
+const profileChangeKey = (guest: string, room: string, change: FreeProfileChange) => JSON.stringify([guest, room, ...change])
+
+export function recentlyChangedFreeProfile(guest: string, room: string, change: FreeProfileChange) {
+  const attempts = localProfileChanges.get(profileChangeKey(guest, room, change))
+  return attempts !== undefined && Array.from(attempts.values()).some(expiry => expiry > Date.now())
+}
+
+async function trackFreeProfileChange<T>(guest: string, room: string, change: FreeProfileChange, write: () => Promise<T>) {
+  const now = Date.now()
+  for (const [key, attempts] of localProfileChanges) {
+    for (const [id, expiry] of attempts) if (expiry <= now) attempts.delete(id)
+    if (!attempts.size) localProfileChanges.delete(key)
+  }
+  const key = profileChangeKey(guest, room, change)
+  const attempts = localProfileChanges.get(key) ?? new Map<symbol, number>()
+  const attempt = Symbol()
+  attempts.set(attempt, now + 30_000)
+  localProfileChanges.set(key, attempts)
+  try { return await write() }
+  catch (error) {
+    // A definite refusal cannot explain a later snapshot. A lost response may.
+    if (!isAmbiguousWrite(error)) attempts.delete(attempt)
+    throw error
+  }
+}
+
 export const api = {
   session: (signal?: AbortSignal, activity = false, guest?: string) => request('/api/session', session, { signal, activity, guest }),
   sessionStatus: (guest: string, signal: AbortSignal) => request('/api/session/status',
@@ -693,14 +722,17 @@ export const api = {
     request(`/api/rooms/${encodeURIComponent(id)}/membership`, (value): value is { participantId: string } =>
       record(value) && isId(value.participantId), { guest, method: 'POST', body }),
   addParticipant: (guest: string, id: string, displayName: string, membershipVersion?: number) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/participants`, unclaimed, { guest, method: 'POST', body: { displayName, membershipVersion } }),
+    trackFreeProfileChange(guest, id, ['add', displayName], () =>
+      request(`/api/rooms/${encodeURIComponent(id)}/participants`, unclaimed, { guest, method: 'POST', body: { displayName, membershipVersion } })),
   removeProfile: (guest: string, id: string, participantId: string, actorVersion: number, rosterVersion: number) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/remove-profile`, (value): value is { participantId: string } =>
-      record(value) && value.participantId === participantId, { guest, method: 'POST', body: { participantId, actorVersion, rosterVersion } }),
+    trackFreeProfileChange(guest, id, ['remove', participantId], () =>
+      request(`/api/rooms/${encodeURIComponent(id)}/remove-profile`, (value): value is { participantId: string } =>
+        record(value) && value.participantId === participantId, { guest, method: 'POST', body: { participantId, actorVersion, rosterVersion } })),
   renameProfile: (guest: string, id: string, participantId: string, actorVersion: number, rosterVersion: number, displayName: string) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/rename-profile`, (value): value is { participantId: string; displayName: string } =>
-      record(value) && value.participantId === participantId && value.displayName === displayName,
-    { guest, method: 'POST', body: { participantId, actorVersion, rosterVersion, displayName } }),
+    trackFreeProfileChange(guest, id, ['rename', participantId, displayName], () =>
+      request(`/api/rooms/${encodeURIComponent(id)}/rename-profile`, (value): value is { participantId: string; displayName: string } =>
+        record(value) && value.participantId === participantId && value.displayName === displayName,
+      { guest, method: 'POST', body: { participantId, actorVersion, rosterVersion, displayName } })),
   renameRoom: (guest: string, id: string, name: string, actorVersion: number, nameRevision: number) =>
     request(`/api/rooms/${encodeURIComponent(id)}/rename`, (value): value is { name: string } =>
       record(value) && value.name === name, { guest, method: 'POST', body: { name, actorVersion, nameRevision } }),

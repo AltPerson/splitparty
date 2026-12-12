@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, appendInvitationPage, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
+import { api, ApiError, appendInvitationPage, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
@@ -554,4 +554,25 @@ describe('guest session', () => {
     await pending
     await expect(session.scoped(second, async (guest) => guest)).resolves.toBe(second)
   })
+})
+
+it('keeps scoped free-profile hints for successful and ambiguous overlapping mutations only', async () => {
+  const body = { participantId: first, displayName: 'Олена' }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(Response.json({ error: { code: 'no_access' } }, { status: 403 }))
+    .mockRejectedValueOnce(new TypeError('connection lost'))
+    .mockResolvedValueOnce(Response.json({ error: { code: 'no_access' } }, { status: 403 }))
+  vi.stubGlobal('fetch', fetch)
+  const accepted = api.renameProfile(first, second, first, 1, 1, body.displayName)
+  const denied = api.renameProfile(first, second, first, 1, 1, body.displayName)
+  await expect(accepted).resolves.toEqual(body)
+  await expect(denied).rejects.toMatchObject({ status: 403 })
+  expect(recentlyChangedFreeProfile(first, second, ['rename', first, body.displayName])).toBe(true)
+  expect(recentlyChangedFreeProfile(second, second, ['rename', first, body.displayName])).toBe(false)
+  expect(recentlyChangedFreeProfile(first, second, ['rename', first, 'Інше ім’я'])).toBe(false)
+  await expect(api.removeProfile(first, second, first, 1, 1)).rejects.toMatchObject({ status: 0 })
+  await expect(api.removeProfile(first, second, second, 1, 1)).rejects.toMatchObject({ status: 403 })
+  expect(recentlyChangedFreeProfile(first, second, ['remove', first])).toBe(true)
+  expect(recentlyChangedFreeProfile(first, second, ['remove', second])).toBe(false)
 })

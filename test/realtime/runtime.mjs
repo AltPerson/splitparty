@@ -9,7 +9,7 @@ import { Buffer } from 'node:buffer'
 export const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 export const require = createRequire(join(source, 'package.json'))
 
-export async function startRuntime() {
+export async function startRuntime(assets = join(source, 'dist/client')) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { unstable_splitSqlQuery } = require('wrangler')
   const { build } = require('esbuild')
@@ -26,7 +26,6 @@ export async function startRuntime() {
     await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
   }
   const requests = []
-  const assets = join(source, 'dist/client')
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
     '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
   let origin

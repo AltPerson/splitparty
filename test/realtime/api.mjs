@@ -1,4 +1,5 @@
 // node test/realtime/api.mjs [sanitized-report.json]
+// SPLITPARTY_FIVE_ROOMS=1 runs the five-room capacity workload instead.
 // Production HTTP routes and real local workerd/D1/SQLite DO WebSockets.
 import assert from 'node:assert/strict'
 import console from 'node:console'
@@ -193,7 +194,24 @@ async function runCost(room, connections, expense) {
   console.log('PASS cost scenario:', JSON.stringify(cost))
 }
 
-try {
+async function fiveRoomCost() {
+  const fixtures = []
+  for (let index = 0; index < 5; index++) {
+    const current = await room('Five-room capacity ' + index)
+    while (current.actors.length < 15) await join(current)
+    const view = await snapshot(current)
+    const { body } = await call(current.path + '/expenses', { actor: current.owner, method: 'POST', status: 201,
+      headers: intent(view), data: { description: 'Capacity expense', amount: 30000,
+        payerId: current.owner.id, consumerIds: current.actors.map(actor => actor.id) } })
+    const connections = await Promise.all(current.actors.map(actor => opened(current, actor)))
+    fixtures.push({ current, connections, expense: body.expense })
+  }
+  for (const { current } of fixtures) assert.equal((await runtime.control(current.id,'stats')).sockets,15)
+  for (const { current, connections, expense } of fixtures) await runCost(current, connections, expense)
+  checks.push({ name: 'Five rooms with 15 simultaneous subscriptions each', result: 'PASS' })
+}
+
+async function fullAcceptance() {
   const main = await room('Realtime acceptance')
   const member = await join(main)
   const pair = [await opened(main, main.owner), await opened(main, member)]
@@ -372,6 +390,11 @@ try {
   checks.push({ name: 'Room expiry terminates subscriptions and alarms', result: 'PASS',
     observation: 'Disposable fixture deadline advanced; not a natural 24-hour test' })
 
+}
+
+try {
+  if (process.env.SPLITPARTY_FIVE_ROOMS === '1') await fiveRoomCost()
+  else await fullAcceptance()
   assert.deepEqual((await runtime.db.prepare('PRAGMA foreign_key_check').all()).results, [])
   report.http = httpTotals(0)
   report.result = 'PASS'

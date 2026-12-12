@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { roomSyncGuestProtocolPrefix, roomSyncProtocol } from '../domain/room-sync'
 import type { RoomOverview } from './api'
-import { ApiError, roomReadRetryAt } from './api'
+import { ApiError, recentlyChangedFreeProfile, roomReadRetryAt, sameRoomViewer } from './api'
 import { guestSession, personalFinanceKey, queryClient, roomKey } from './guest-session'
+import { useNotifications } from './notifications'
+import { roomActivity } from './room-activity'
 import { createRoomSync } from './room-sync'
 import type { RoomSyncStatus } from './room-sync'
 
@@ -32,6 +34,7 @@ export async function refreshRoomViews(cache: QueryClient, guest: string, room: 
 }
 
 export function useRoomSync(guest: string | null, room: string, enabled: boolean, directCalculations = false) {
+  const { begin } = useNotifications()
   const scope = JSON.stringify([guest, room])
   const [view, setView] = useState<{ scope: string; status: RoomSyncStatus }>()
   const retry = useRef<() => void>(() => {})
@@ -39,6 +42,9 @@ export function useRoomSync(guest: string | null, room: string, enabled: boolean
   useEffect(() => {
     if (!enabled || !guest) return
     let disposed = false
+    let live = false
+    let liveEpoch = 0
+    const overview = roomKey(guest, room)
     const currentGuest = () => queryClient.getQueryData(guestSession.options.queryKey) === guest
     const active = () => !disposed && document.visibilityState === 'visible' && currentGuest()
     let controller: ReturnType<typeof createRoomSync> | undefined
@@ -54,10 +60,30 @@ export function useRoomSync(guest: string | null, room: string, enabled: boolean
       },
       read: async changedRevision => {
         if (!currentGuest()) throw new ApiError(409, 'identity_changed')
+        const before = !directCalculations && live && changedRevision !== undefined
+          ? queryClient.getQueryState<RoomOverview>(overview) : undefined
+        const epoch = liveEpoch
         await refreshRoomViews(queryClient, guest, room, active, changedRevision, directCalculations)
         if (!currentGuest()) throw new ApiError(409, 'identity_changed')
+        if (!active() || epoch !== liveEpoch || changedRevision === undefined ||
+            before?.status !== 'success' || before.fetchStatus !== 'idle' || !before.data) return
+        const after = queryClient.getQueryState<RoomOverview>(overview)
+        // Only attribute a single successful query update to this revision read.
+        if (after?.status !== 'success' || after.fetchStatus !== 'idle' || !after.data ||
+            after.dataUpdateCount !== before.dataUpdateCount + 1) return
+        const viewer = after.data.room
+        const activity = roomActivity(before.data, after.data, changedRevision, change => recentlyChangedFreeProfile(guest, room, change))
+        if (activity) begin(guest, () => {
+          const current = queryClient.getQueryState<RoomOverview>(overview)
+          return active() && liveEpoch === epoch && current?.status === 'success' && Boolean(current.data &&
+            current.data.room.closedAt === null && sameRoomViewer(viewer, current.data.room))
+        })(activity.event, { person: activity.person, previousPerson: activity.previousPerson })
       },
-      status: status => setView({ scope, status }),
+      status: status => {
+        live = status === 'live'
+        if (!live) liveEpoch++
+        setView({ scope, status })
+      },
     }) }, 0)
     const wake = () => controller?.wake()
     retry.current = () => controller?.retry()
@@ -72,7 +98,7 @@ export function useRoomSync(guest: string | null, room: string, enabled: boolean
       for (const event of events) window.removeEventListener(event, wake)
       document.removeEventListener('visibilitychange', wake)
     }
-  }, [guest, room, enabled, scope, directCalculations])
+  }, [guest, room, enabled, scope, directCalculations, begin])
 
   return { status: enabled && view?.scope === scope ? view.status : 'idle' as RoomSyncStatus,
     retry: () => retry.current() }
