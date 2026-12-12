@@ -122,10 +122,9 @@
 .expense-section, .expense-group { display: flex; flex-direction: column; min-block-size: 0; }
 .expense-section { gap: .7rem; container-type: inline-size; }
 .workspace-live-room .room-heading { max-inline-size: 68%; overflow-wrap: anywhere; }
-.workspace-live-room .gathering-art { inline-size: min(38%, 16rem); }
 .workspace-room .live-room-heading { min-block-size: 0; margin-block-end: .55rem; }
 .live-room-heading .room-heading { max-inline-size: 100%; flex: 1; min-inline-size: 0; padding-block: 0 .2rem; }
-.live-room-heading .gathering-art { flex: 0 0 clamp(5rem, 15vw, 9.6rem); block-size: clamp(3.4rem, 9vw, 5.7rem); }
+.live-room-heading .gathering-art { position: static; align-self: stretch; flex: 0 0 clamp(5rem, 15vw, 9.6rem); }
 .live-room-title, .live-room-top-actions { display: flex; align-items: center; gap: .4rem .5rem; }
 .live-room-title { flex-wrap: wrap; min-inline-size: 0; }
 .live-room-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; }

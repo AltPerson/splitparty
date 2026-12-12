@@ -36,7 +36,7 @@ try {
     })
   }
 
-  const sizes = [[320,568],[360,640],[390,844],[430,932],[844,390],[1280,800],[1920,1080]]
+  const sizes = [[320,568],[360,640],[390,844],[430,932],[844,390],[433,800],[600,900],[768,1024],[1024,768],[1280,800],[1920,1080]]
   const baseline = Boolean(process.env.BASELINE_ASSETS)
   const page = await owner.newPage()
   page.setDefaultTimeout(8000)
@@ -82,6 +82,21 @@ try {
     if (process.env.SHOTS) await page.screenshot({path: process.env.SHOTS+'/'+width+'.png'})
     if (!baseline) {
       assert.ok(metrics.overflow <= 0)
+      const art = await page.locator('.live-room-heading .gathering-art').boundingBox()
+      const invite = page.locator('.room-invite-action')
+      const button = await invite.boundingBox()
+      assert.ok(button, 'Invite must be visible at ' + width)
+      if (art) {
+        // The illustration ignores pointer events, so a successful click alone misses overlap.
+        assert.ok(art.y + art.height <= button.y, 'Artwork overlaps Invite at ' + width)
+      }
+      const accessible = await invite.evaluate(el => {
+        const { left, right, top, bottom } = el.getBoundingClientRect()
+        return [left + 10, (left + right) / 2, right - 10].every(x =>
+          [top + 10, (top + bottom) / 2, bottom - 10].every(y =>
+            el.contains(el.ownerDocument.elementFromPoint(x, y))))
+      })
+      assert.ok(accessible, 'Invite hit area obstructed at ' + width)
       const pill = await page.locator('.room-limits').boundingBox()
       const heading = await page.locator('.expense-heading-count').boundingBox()
       if (width <= 360) {
