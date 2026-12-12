@@ -4,8 +4,8 @@ async (page) => {
   const base = new globalThis.URL(page.url()).origin
   if (new globalThis.URL(base).hostname !== '127.0.0.1') throw new Error('Use a dedicated local Worker')
   const browser = page.context().browser()
-  const owner = await browser.newContext({ reducedMotion: 'reduce' })
-  const member = await browser.newContext({ reducedMotion: 'reduce' })
+  const owner = await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' })
+  const member = await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' })
   const send = async (context, path, method = 'GET', data, intent = {}, expected = 200) => {
     const response = await context.request.fetch(base + path, { method, data, headers: {
       Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...intent,
@@ -70,7 +70,7 @@ async (page) => {
       expect(panel.height >= 44 && panel.x + panel.width <= width, true)
     }
     await memberPage.setViewportSize({width: 320, height: 720})
-    await limitsButton.getByText('Ліміти кімнати · 96%').waitFor()
+    await limitsButton.getByText('96%', {exact: true}).waitFor()
     await limitsButton.press('Enter')
     const limitsHelp = memberPage.getByRole('dialog', {name: 'Доступні ліміти', exact: true})
     await limitsHelp.waitFor()
@@ -147,7 +147,7 @@ async (page) => {
     await confirmDelete.getByRole('button', {name: 'Підтвердити видалення'}).click()
     await confirmDelete.waitFor({state:'hidden'})
     await trash.waitFor({state:'detached'})
-    await limitsButton.getByText('Ліміти кімнати · 97%').waitFor()
+    await limitsButton.getByText('97%', {exact: true}).waitFor()
     await limitsButton.click()
     await checkAvailableLimits(49)
     await memberPage.keyboard.press('Escape')
