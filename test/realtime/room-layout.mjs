@@ -9,6 +9,12 @@ const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playw
 const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
   ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {})
 const runtime = await startRuntime(process.env.BASELINE_ASSETS)
+async function checkLimitColor(page, expected) {
+  const button = page.locator('.room-limits')
+  const background = await button.evaluate(el => globalThis.getComputedStyle(el).backgroundColor)
+  assert.equal(background, expected)
+}
+
 async function call(context, path, method = 'GET', data, intent = {}) {
   const response = await context.request.fetch(runtime.origin + path, { method,
     headers: { Origin: runtime.origin, 'X-SplitParty-Finance': 'expense-allocation-v4', ...intent },
@@ -44,6 +50,7 @@ try {
   await page.goto(url)
   await page.locator('.live-room-people').waitFor()
   if (!baseline) {
+    await checkLimitColor(page, 'rgb(241, 243, 248)')
     await page.getByText('Ліміти кімнати · 100%').click()
     const limits = page.getByRole('dialog', { name: 'Доступні ліміти' })
     await limits.getByText('Вільно 50 із 50').waitFor()
@@ -150,13 +157,17 @@ try {
     const low = await peer.newPage()
     await low.goto(url)
     await low.getByText('Limits running low · 20%').waitFor()
+    await checkLimitColor(low, 'rgb(255, 231, 222)')
     await low.close()
     for (let i = 41; i <= 50; i++) await add(owner,'Dinner '+i,15000)
     const full = await peer.newPage()
     full.setDefaultTimeout(8000)
     await full.setViewportSize({width:320,height:568})
     await full.goto(url)
-    await full.getByText('A limit exhausted · 0%').click()
+    const exhausted = full.getByText('A limit exhausted · 0%')
+    await exhausted.waitFor()
+    await checkLimitColor(full, 'rgb(156, 66, 55)')
+    await exhausted.click()
     await full.getByText('0 of 50 available', {exact:true}).waitFor()
     await full.keyboard.press('Escape')
     assert.ok(await full.getByRole('button',{name:'Add an expense'}).isDisabled())

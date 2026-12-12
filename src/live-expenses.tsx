@@ -207,9 +207,11 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     if (closed || finalCalculated || remainingRatio === undefined) return null
     const percent = Math.round(100 * remainingRatio)
     const low = remainingRatio <= 0.2
-    const label = remainingRatio === 0 ? copy('Ліміт вичерпано', 'A limit exhausted') :
+    const exhausted = remainingRatio === 0
+    const tone = exhausted ? ' tone-exhausted' : low ? ' tone-peach' : ''
+    const label = exhausted ? copy('Ліміт вичерпано', 'A limit exhausted') :
       low ? copy('Ліміти закінчуються', 'Limits running low') : copy('Ліміти кімнати', 'Room limits')
-    return <button type="button" className={low ? 'button room-limits tone-peach' : 'button room-limits'}
+    return <button type="button" className={'button room-limits' + tone}
       aria-haspopup="dialog" onClick={() => setShowExpenseLimits(true)}>
       <Icon name={low ? 'warning' : 'info'} size={16} />
       <span>{label} · {percent}%</span>

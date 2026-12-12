@@ -191,6 +191,12 @@
   font-variant-numeric: tabular-nums;
 }
 .room-limits.tone-peach { --action-bg: var(--sg-surface-peach); color: var(--coral-ink); }
+.room-limits.tone-exhausted {
+  --action-bg: var(--sg-danger-text);
+  --action-hover: color-mix(in srgb, var(--sg-danger-text) 90%, black);
+  --action-pressed: color-mix(in srgb, var(--sg-danger-text) 80%, black);
+  color: var(--sg-surface);
+}
 .live-expense-destinations:empty { display: none; }
 .workspace-live-room .expense-group-action .button { min-block-size: 2.75rem; padding-block: .35rem; }
 /* When the controls wrap, keep the expense heading adjacent to its list. */
