@@ -638,6 +638,17 @@ function parseCalculation(value: unknown, room: string, viewer?: string, cached?
   }
 }
 
+// A free profile has no creator in the room snapshot. Suppress notices while
+// a profile addition from this document could be the source of the change.
+const localProfileAdds = new Map<string, number>()
+
+const localProfileAddKey = (guest: string, room: string, name: string) =>
+  JSON.stringify([guest, room, participantName(name)?.normalized])
+
+export function recentlyAddedProfile(guest: string, room: string, name: string) {
+  return (localProfileAdds.get(localProfileAddKey(guest, room, name)) ?? 0) > Date.now()
+}
+
 export const api = {
   session: (signal?: AbortSignal, activity = false, guest?: string) => request('/api/session', session, { signal, activity, guest }),
   sessionStatus: (guest: string, signal: AbortSignal) => request('/api/session/status',
@@ -692,8 +703,12 @@ export const api = {
   membershipAction: (guest: string, id: string, body: MembershipCommand) =>
     request(`/api/rooms/${encodeURIComponent(id)}/membership`, (value): value is { participantId: string } =>
       record(value) && isId(value.participantId), { guest, method: 'POST', body }),
-  addParticipant: (guest: string, id: string, displayName: string, membershipVersion?: number) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/participants`, unclaimed, { guest, method: 'POST', body: { displayName, membershipVersion } }),
+  addParticipant: (guest: string, id: string, displayName: string, membershipVersion?: number) => {
+    const now = Date.now()
+    for (const [scope, expiry] of localProfileAdds) if (expiry <= now) localProfileAdds.delete(scope)
+    localProfileAdds.set(localProfileAddKey(guest, id, displayName), now + 30_000)
+    return request(`/api/rooms/${encodeURIComponent(id)}/participants`, unclaimed, { guest, method: 'POST', body: { displayName, membershipVersion } })
+  },
   removeProfile: (guest: string, id: string, participantId: string, actorVersion: number, rosterVersion: number) =>
     request(`/api/rooms/${encodeURIComponent(id)}/remove-profile`, (value): value is { participantId: string } =>
       record(value) && value.participantId === participantId, { guest, method: 'POST', body: { participantId, actorVersion, rosterVersion } }),

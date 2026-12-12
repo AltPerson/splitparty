@@ -158,7 +158,7 @@ function NotificationDelivery({ item, host, dismiss }: {
         const region = notificationCopy[item.event][0] === 'error' ? urgent.current : polite.current
         if (region) {
           announced.current = item
-          region.textContent = item.details?.message ?? notificationMessage(item.event, language)
+          region.textContent = item.details?.message ?? notificationMessage(item.event, language, item.details?.person)
         }
       })
     })
@@ -354,7 +354,7 @@ function NotificationDelivery({ item, host, dismiss }: {
       dismissFromControl()
     }}>
       <span className="notification-icon"><Icon name={tone === 'success' ? 'check' : tone === 'warning' ? 'warning' : tone === 'error' ? 'error' : 'info'} size={18} /></span>
-      <div className="notification-content"><p>{item.details?.message ?? notificationMessage(item.event, language)}</p></div>
+      <div className="notification-content"><p>{item.details?.message ?? notificationMessage(item.event, language, item.details?.person)}</p></div>
       <button ref={closeButton} className="icon-button" type="button" aria-label={copy("Закрити сповіщення", "Dismiss notification")}
         onClick={dismissFromControl}><Icon name="close" size={16} /></button>
     </div>}
