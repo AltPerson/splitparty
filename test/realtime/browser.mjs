@@ -56,7 +56,7 @@ try {
       if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready[i]++
     }))
   }
-  b.on('request', request => { if (request.method() !== 'GET') writes.push({ url: request.url(), method: request.method() }) })
+  b.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname !== path + '/settlements/preview') writes.push({ url: request.url(), method: request.method() }) })
   await Promise.all([a, b].map(page => page.goto(runtime.origin + '/rooms/' + room)))
   await until(() => ready.every(count => count > 0), 'two authenticated browser subscriptions')
   for (const page of [a, b]) {
@@ -262,6 +262,25 @@ try {
   assert.equal(await runtime.db.prepare('SELECT count(*) AS n FROM expenses WHERE room_id=? AND description=?')
     .bind(room, 'My kept draft').first('n'), 1)
   checks.push('50→49 slots preserve draft fields and commit exactly one explicit save')
+
+  const memberPreview = b.getByRole('dialog', { name: 'Попередній підрахунок' })
+  const memberList = memberPreview.getByRole('list', { name: 'Усі витрати' })
+  await b.getByRole('button', { name: 'Переглянути підрахунок' }).click()
+  await memberList.getByText('Latest supper', { exact: true }).waitFor()
+  const memberDialog = await memberPreview.elementHandle()
+  const latest = (await call(owner, path + '/expenses?include=active')).expenses.find(expense => expense.id === edited.id)
+  await call(owner, path + '/expenses/' + edited.id, 'PATCH',
+    { ...fields, description: 'Supper updated for everyone', amount: 19200, expectedRevision: latest.revision }, await intent())
+  const memberRefresh = memberPreview.getByRole('button', { name: 'Оновити підрахунок' })
+  await memberRefresh.click()
+  const refreshedExpense = memberList.getByRole('listitem').filter({ hasText: 'Supper updated for everyone' })
+  await refreshedExpense.getByText('192 ₴', { exact: true }).waitFor()
+  assert.equal(await memberDialog.evaluate(dialog => dialog.open && dialog.isConnected), true)
+  assert.equal(await memberPreview.getByRole('button', { name: 'Підтвердити розрахунок' }).count(), 0)
+  assert.equal(finalPosts(), postsBeforeAdd)
+  await b.keyboard.press('Escape')
+  await memberPreview.waitFor({ state: 'hidden' })
+  checks.push('a room member refreshes updated amounts in the same read-only preview')
 
   await b.getByRole('button', { name: 'Додати витрату', exact: true }).click()
   await description.fill('Final draft'); await amount.fill('17,50')

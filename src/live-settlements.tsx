@@ -139,7 +139,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
   }
 
   function refreshSelection() {
-    if (!room.isOrganizer || blocked || !needsRefresh) return
+    if (blocked || !needsRefresh) return
     void run('refresh', async () => {
       setInvalidated(true)
       try {
@@ -281,13 +281,11 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         {!blocked && needsRefresh && <div className="form-stack">
           <p role="alert">{error || (roomUnavailable
             ? copy("Не вдалося оновити дані кімнати.", "Could not refresh the room.")
-            : room.isOrganizer
-            ? copy("Вибрані витрати змінилися. Онови підрахунок і перевір нові суми.", "The selected expenses have changed. Refresh the settlement and review the new amounts.")
-            : copy("Вибрані витрати змінилися. Відкрий підрахунок ще раз.", "The selected expenses have changed. Reopen the settlement."))}</p>
-          {room.isOrganizer && <button className="button soft" type="button" aria-disabled={busy || undefined}
+            : copy("Вибрані витрати змінилися. Онови підрахунок і перевір нові суми.", "The selected expenses have changed. Refresh the settlement and review the new amounts."))}</p>
+          <button className="button soft" type="button" aria-disabled={busy || undefined}
             aria-busy={pendingAction === 'refresh' || undefined} onClick={refreshSelection}>
             {copy("Оновити підрахунок", "Refresh settlement")}
-          </button>}
+          </button>
         </div>}
         {!blocked && !needsRefresh && (preview.isError || pendingAction === 'preview') && <div className="form-stack">
           {!busy && <p role="alert">{copy("Не вдалося перевірити вибрані витрати.", "Could not verify the selected expenses.")} {apiMessage(preview.error)}</p>}
