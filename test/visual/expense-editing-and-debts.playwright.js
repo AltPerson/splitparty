@@ -25,8 +25,8 @@ async (page) => {
     await picker.waitFor({ state: 'hidden' })
     await editor.getByRole('button', { name: 'Зберегти зміни' }).click()
     await editor.waitFor({ state: 'hidden' })
-    check(await market.getByText('3 людини · включно зі мною', { exact: true }).isVisible(),
-      'Editing out the payer keeps the viewer included')
+    check(await market.getByText('3 людини · без платника', { exact: true }).isVisible(),
+      'Editing the split updates whether it includes the payer')
     check(await select.isChecked() && await page.getByRole('button', { name: 'Вже пораховані · 2' }).isVisible(), 'Selecting and editing do not finalize anything')
     check(await market.locator('.expense-flow-own-share').count() === 0 && await market.getByText('Оплатила Мая', { exact: true }).isVisible(), 'A payer excluded from the split has no own share')
     check(await market.locator('.expense-flow-senders > li').filter({ hasText: '283,68' }).count() === 2

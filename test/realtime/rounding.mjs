@@ -80,7 +80,7 @@ try {
       assert.equal(await item.locator('.expense-edit').count(),page === author ? 2 : 0)
       assert.equal(await money(item.locator('.expense-card-heading .expense-amount')),even ? '99₴' : '100₴')
       assert.equal(await item.locator('.expense-split-overview .expense-split').innerText(),
-        page === a ? '3 людини · включно зі мною' : '3 people · including me')
+        page === a ? '3 людини · включно зі мною' : '3 people · including the payer')
       assert.equal(await money(item.locator('.expense-split-portion')),even ? (page === a ? 'По33₴' : 'Each33₴') : '≈33,33₴')
       await item.locator('.expense-flow-direction').waitFor()
       const list = item.getByRole('list',{ name:page === a ? 'Хто переказує за витрату' : 'People sending money' })
@@ -132,6 +132,23 @@ try {
   await a.keyboard.press('Escape')
   await draft.waitFor({state:'hidden'})
 
+  // Each payer is excluded while the other viewer shares the full amount.
+  for (const [title,payerId,consumerId,uk,en] of [
+    ['Owner excluded',created.room.participantId,b.participantId,'1 людина · без мене','1 person · excluding the payer'],
+    ['Peer excluded',b.participantId,created.room.participantId,'1 людина · без платника','1 person · excluding me'],
+  ]) {
+    const {room} = await call(owner,path)
+    await call(owner,path+'/expenses','POST',{description:title,amount:1200,payerId,consumerIds:[consumerId]},{
+      'X-Membership-Version':String(room.membershipVersion),'X-Roster-Version':String(room.rosterVersion),
+    })
+    for (const [page,expected] of [[a,uk],[p,en]]) {
+      const item = card(page,title)
+      await item.locator('.expense-split-overview').getByText(expected,{exact:true}).waitFor()
+      await item.locator('.expense-flow-direction').waitFor()
+      assert.equal(await money(item.locator('.expense-flow-recipient .money')),'12₴')
+    }
+  }
+
   await a.getByRole('button',{name:/^Порахувати всі/}).click()
   await p.getByRole('button',{name:'Review settlement',exact:true}).click()
   const organizer = a.getByRole('dialog',{name:'Порахувати всі витрати?'})
@@ -162,7 +179,7 @@ try {
   await a.locator('.expense-card').first().waitFor()
   await noPayerCost(a)
   const market = card(a,'Продукти з ринку')
-  assert.match(await market.locator('.expense-split').innerText(),/включно зі мною/)
+  assert.match(await market.locator('.expense-split').innerText(),/разом із платником/)
   assert.equal(await money(market.locator('.expense-flow-recipient .money')),'637,50₴')
   assert.equal(await market.locator('.expense-flow-senders li').count(),3)
 
@@ -198,7 +215,7 @@ try {
   }
   for (const [title,wording,received] of [
     ['Outside','excluding the payer','12€'],['Pair','including the payer','6€'],
-    ['Two cents','excluding me','99,99€'],['Many','including me','60€'],
+    ['Two cents','excluding me','99,99€'],['Many','excluding the payer','60€'],
   ]) {
     const item = card(p,title)
     assert.ok((await item.locator('.expense-split').innerText()).includes(wording))

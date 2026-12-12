@@ -61,9 +61,9 @@ async (page) => {
     const splitOverview = market.locator('.expense-split-overview')
     check(await fill(own) !== await fill(splitOverview), 'The viewer chip remains distinct from the split summary background')
     check(await splitOverview.getByText('По 212,50 ₴', { exact: true }).isVisible()
-      && await splitOverview.getByText('4 людини · включно зі мною', { exact: true }).isVisible(),
+      && await splitOverview.getByText('4 людини · разом із платником', { exact: true }).isVisible(),
       'The people count and split method appear together above the diagram')
-    check(await pending.getByText('4 людини · включно зі мною', { exact: true }).count() === 2,
+    check(await pending.getByText('4 людини · включно зі мною', { exact: true }).isVisible(),
       'The viewer is explicitly included when sharing their own expense')
     check(await splitOverview.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
       `The split summary fits at ${width}px`)
@@ -136,8 +136,8 @@ async (page) => {
       check(await preview.locator('.confirm-items > li').count() === 2, 'Two selections contribute to the confirmation total')
       check((await purchaseIcons(preview)).join('|') === [basket, basket].join('|'), 'Confirmation uses the same purchase icon')
       const previewCards = preview.locator('.confirm-items > .expense-card')
-      check(await previewCards.getByText('4 людини · включно зі мною', { exact: true }).count() === 2,
-        'Confirmation includes the viewer for both payers')
+      check(await previewCards.getByText('4 людини · включно зі мною', { exact: true }).isVisible(),
+        'Confirmation makes the payer’s participation explicit')
       check(await previewCards.first().locator('.expense-flow-people').getByText('Переказують (3) по 212,50 ₴', { exact: true }).isVisible()
         && await previewCards.first().locator('.expense-flow-recipient').getByText('Отримує 637,50 ₴', { exact: true }).isVisible(),
         'Confirmation shows the reviewed transfer direction and exact total')

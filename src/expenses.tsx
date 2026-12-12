@@ -121,10 +121,11 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
   const { share, approximate } = splitShare(expense, allocation)
   const shareLabel = `${approximate ? '≈' : copy("По", "Each")} ${money(share)}`
   const payer = roster.find(({ id }) => id === expense.payerId)
-  const inclusion = expense.consumerIds.includes(viewer) ? copy("включно зі мною", "including me")
-    : expense.payerId === viewer ? copy("без мене", "excluding me")
-    : expense.consumerIds.includes(expense.payerId) ? copy("разом із платником", "including the payer")
-    : copy("без платника", "excluding the payer")
+  const payerIncluded = expense.consumerIds.includes(expense.payerId)
+  const viewerPaid = expense.payerId === viewer
+  const payerInclusion = payerIncluded
+    ? (viewerPaid ? copy("включно зі мною", "including me") : copy("разом із платником", "including the payer"))
+    : (viewerPaid ? copy("без мене", "excluding me") : copy("без платника", "excluding the payer"))
   const openButton = onOpen && <button className={`button expense-edit${editable ? '' : ' inline-action'}`} type="button" aria-haspopup="dialog"
     aria-label={`${editable ? copy("Редагувати витрату", "Edit expense") : copy("Переглянути", "View")}: ${expense.description}`} onClick={onOpen}>
     <Icon name={editable ? 'edit' : 'chevron'} size={editable ? 18 : 17} />{!editable && <span>{copy("Деталі", "Details")}</span>}
@@ -150,7 +151,7 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
     </div>
     <div className="expense-card-meta expense-split-overview">
       <p className="expense-split">
-        <Icon name="people" size={16} /><span>{participantCount(shares.length, language)} · {inclusion}</span>
+        <Icon name="people" size={16} /><span>{participantCount(shares.length, language)} · {payerInclusion}</span>
       </p>
       <p className="expense-split-portion"><strong>{shareLabel}</strong></p>
     </div>
