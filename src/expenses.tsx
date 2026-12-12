@@ -198,7 +198,7 @@ function ExpenseShares({ payerId, roster, viewer, allocation, expandAll = false,
   const copy = useCopy()
   const language = useLanguage()
   const transferAnchor = `--expense-flow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-  const { shares, covered, payerNetCost } = allocation
+  const { shares, covered } = allocation
   const otherShares = shares.filter(({ participantId }) => participantId !== payerId)
   const payable = otherShares.filter(({ amount }) => amount > 0)
   const hasTransfers = showTransfers && payable.length > 0
@@ -214,11 +214,8 @@ function ExpenseShares({ payerId, roster, viewer, allocation, expandAll = false,
   const payerShare = shares.find(({ participantId }) => participantId === payerId)
   const name = (id: string) => participantLabel(id, viewer, roster.find((profile) => profile.id === id), language)
   const rounding = covered > 0 && <RoundingNote text={allocation.base === 0 ? copy(...noTransfers) :
-    <>{copy(`${covered} ${currency.fraction} округлення`, `Rounding: ${covered} ${currency.fractionEn}`)} {payerId === viewer ? copy("покриваю я", "covered by me") : <>{copy("покриває", "covered by")} <bdi>{name(payerId)}</bdi></>}.</>}
+    <>{copy(`${covered} ${currency.fraction} округлення`, `Rounding: ${covered} ${currency.fractionEn}`)} {payerId === viewer ? copy("покриваю Я", "covered by me") : <>{copy("покриває", "covered by")} <bdi>{name(payerId)}</bdi></>}.</>}
     viewerPaid={payerId === viewer} />
-  const payerCost = covered > 0 && allocation.base > 0 && <small className="rounding-payer-cost">
-    {payerId === viewer ? copy("Моя витрата", "My cost") : copy("Витрата платника", "Payer’s cost")} <span className="money">{money(payerNetCost)}</span>
-  </small>
   const shareRows = (entries: typeof shares, showAmounts = true) => entries.map(({ participantId, amount }) =>
     <li key={participantId} className={participantId === viewer && payerId !== viewer ? 'share-self' : undefined}>
       <span dir="auto">{name(participantId)}</span>
@@ -268,7 +265,6 @@ function ExpenseShares({ payerId, roster, viewer, allocation, expandAll = false,
     {showTransfers && <p className="expense-flow-zero">{copy("Переказ не потрібен", "No transfer needed")}</p>}
     <ul className="list share-list" aria-label={copy("Частки витрати", "Expense shares")}>{shareRows(shown)}</ul>
     {hasPreview && <ExpenseParticipants label={copy("Показати всіх", "Show everyone")} count={candidates.length}>{shareRows(candidates)}</ExpenseParticipants>}
-    {payerCost}
     {rounding}
   </div>
 }
@@ -549,7 +545,7 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
           <div className="split-preview" role="status">{split && allocation && <>
             <p><strong>{money(amount)}</strong> · {participantCount(selected.length, language)} · {split.approximate ? '≈' : copy("по", "each")} <strong>{money(split.share)}</strong></p>
             {allocation.covered > 0 && <RoundingNote viewerPaid={payer === viewer} text={allocation.base === 0 ? copy(...noTransfers) :
-              copy(`Залишок у ${allocation.covered} ${currency.fraction} ${payer === viewer ? 'покриваю я' : 'покриває платник'}.`,
+              copy(`Залишок у ${allocation.covered} ${currency.fraction} ${payer === viewer ? 'покриваю Я' : 'покриває платник'}.`,
                 `The remaining ${allocation.covered} ${currency.fractionEn} ${payer === viewer ? 'is covered by me' : 'is covered by the payer'}.`)} />}
           </>}</div>
           {selected.length === 0 && <p className="field-error" id="consumers-error" role="alert">{copy("Вибери хоча б одну людину.", "Select at least one person.")}</p>}

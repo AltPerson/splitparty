@@ -115,7 +115,7 @@ async (page) => {
       if (title === 'Додати витрату') {
         await sheet.getByRole('textbox', { name: 'Сума', exact: true }).fill('1000000')
         await sheet.locator('.split-preview').filter({ hasText: /333\s*333,33\s*₴/ }).waitFor()
-        await sheet.getByText(/Залишок у 1 коп. покриваю я/).waitFor()
+        await sheet.getByText(/Залишок у 1 коп. покриваю Я/).waitFor()
       }
       await checkFit(tab, title)
       await close(sheet)
@@ -156,7 +156,7 @@ async (page) => {
     await tab.getByRole('button',{name:/^Переглянути підрахунок|^Порахувати всі/}).press('Enter')
     const calculation = dialog('Порахувати всі витрати?')
     await button(calculation, 'Підтвердити розрахунок').waitFor()
-    await calculation.getByText(/1 коп. округлення покриваю я/).waitFor()
+    await calculation.getByText(/1 коп. округлення покриваю Я/).waitFor()
     await checkFit(tab, 'settlement confirmation')
     await button(calculation, 'Підтвердити розрахунок').click()
     await calculation.waitFor({state:'hidden'})
