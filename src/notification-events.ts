@@ -13,6 +13,8 @@ export const notificationCopy = {
   routeProblem: ['error', 'Не вдалося відкрити сторінку.', "Could not open the page."],
   roomActivityUpdated: ['info', 'Кімнату оновлено.', 'Room updated.'],
   roomActivityFreeProfile: ['info', 'Додано вільний профіль «{person}».', 'Free profile “{person}” added.'],
+  roomActivityFreeProfileRemoved: ['info', 'Вільний профіль «{person}» видалено.', 'Free profile “{person}” was removed.'],
+  roomActivityFreeProfileRenamed: ['info', 'Вільний профіль «{previousPerson}» перейменовано на «{person}».', 'Free profile “{previousPerson}” was renamed to “{person}”.'],
   roomActivityJoined: ['info', '«{person}» тепер у кімнаті.', '“{person}” joined the room.'],
   roomActivityClaimed: ['info', 'До кімнати приєдналися як «{person}».', '“{person}” joined using a free profile.'],
   roomActivityReturned: ['info', '«{person}» знову в кімнаті.', '“{person}” returned to the room.'],
@@ -29,11 +31,15 @@ export type NotificationEvent = keyof typeof notificationCopy
 
 export type RoomActivityEvent = Extract<NotificationEvent, `roomActivity${string}`>
 
-export function notificationMessage(event: NotificationEvent, language: 'uk' | 'en', person?: string) {
+export function notificationMessage(event: NotificationEvent, language: 'uk' | 'en', person?: string, previousPerson?: string) {
   const template = notificationCopy[event][language === 'en' ? 2 : 1]
-  return person === undefined ? template : template.replace('{person}', () => '\u2068' + person + '\u2069')
+  if (person === undefined) return template
+  return template.replace(/\{(person|previousPerson)\}/g, (slot, key) => {
+    const name = key === 'person' ? person : previousPerson
+    return name === undefined ? slot : '\u2068' + name + '\u2069'
+  })
 }
-type NoticeDetails = { message?: string; person?: string }
+type NoticeDetails = { message?: string; person?: string; previousPerson?: string }
 export type Notice = { event: NotificationEvent; valid: () => boolean; queuedAt: number; details?: NoticeDetails }
 
 export const duration = (event: NotificationEvent) =>

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { roomSyncGuestProtocolPrefix, roomSyncProtocol } from '../domain/room-sync'
 import type { RoomOverview } from './api'
-import { ApiError, recentlyAddedProfile, roomReadRetryAt, sameRoomViewer } from './api'
+import { ApiError, recentlyChangedFreeProfile, roomReadRetryAt, sameRoomViewer } from './api'
 import { guestSession, personalFinanceKey, queryClient, roomKey } from './guest-session'
 import { useNotifications } from './notifications'
 import { roomActivity } from './room-activity'
@@ -72,12 +72,12 @@ export function useRoomSync(guest: string | null, room: string, enabled: boolean
         if (after?.status !== 'success' || after.fetchStatus !== 'idle' || !after.data ||
             after.dataUpdateCount !== before.dataUpdateCount + 1) return
         const viewer = after.data.room
-        const activity = roomActivity(before.data, after.data, changedRevision, name => recentlyAddedProfile(guest, room, name))
+        const activity = roomActivity(before.data, after.data, changedRevision, change => recentlyChangedFreeProfile(guest, room, change))
         if (activity) begin(guest, () => {
           const current = queryClient.getQueryState<RoomOverview>(overview)
           return active() && liveEpoch === epoch && current?.status === 'success' && Boolean(current.data &&
             current.data.room.closedAt === null && sameRoomViewer(viewer, current.data.room))
-        })(activity.event, { person: activity.person })
+        })(activity.event, { person: activity.person, previousPerson: activity.previousPerson })
       },
       status: status => {
         live = status === 'live'

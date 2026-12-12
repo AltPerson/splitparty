@@ -8,7 +8,9 @@ import console from 'node:console'
 import { require, startRuntime } from './runtime.mjs'
 
 const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const baseline = process.argv[2]
+const baselineAssets = process.argv[2]
+const baseline = Boolean(baselineAssets) && process.argv[3] !== 'previous-profile'
+const hasProfileEditNotices = !baselineAssets
 const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
   ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {})
 let runtime
@@ -36,7 +38,7 @@ async function actor() {
 }
 
 try {
-  runtime = await startRuntime(baseline ? resolve(baseline) : undefined)
+  runtime = await startRuntime(baselineAssets ? resolve(baselineAssets) : undefined)
   const owner = await actor(), peer = await actor(), newcomer = await actor()
   const created = await call(owner, '/api/rooms', 'POST', { name: 'Live activity fixture', displayName: 'Owner' })
   const path = '/api/rooms/' + created.room.id
@@ -46,6 +48,15 @@ try {
   async function open(actor) {
     const page = await actor.context.newPage()
     const client = { page, ready: 0 }
+    await page.addInitScript(() => {
+      let previous = ''
+      globalThis.roomNotices = []
+      new globalThis.MutationObserver(() => {
+        const notice = globalThis.document.querySelector('[data-notification-polite]')?.textContent ?? ''
+        if (notice && notice !== previous) globalThis.roomNotices.push(notice.replace(/[\u2068\u2069]/gu,''))
+        previous = notice
+      }).observe(globalThis.document, { childList: true, subtree: true, characterData: true })
+    })
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') client.ready++
     }))
@@ -82,13 +93,17 @@ try {
       doStorage:Object.entries(after.storageCalls).reduce((total,[key,value]) => total + value-(before.storageCalls[key] ?? 0),0) }
   }
 
-  async function expectNotice(message, targets = watched) {
+  async function expectNotice(message, targets = watched, enabled = !baseline) {
     for (const client of targets) {
-      if (baseline) assert.equal(await notices(client).count(), 0)
+      if (!enabled) assert.equal(await notices(client).count(), 0)
       else {
-        await client.page.waitForFunction(expected => [...globalThis.document.querySelectorAll('[data-notification-polite]')]
-          .some(region => region.textContent.replace(/[\u2068\u2069]/gu, '') === expected), message, {timeout: 8000})
-        assert.equal(await notices(client).count(), 1)
+        try {
+          await client.page.waitForFunction(expected => globalThis.roomNotices.includes(expected), message, {timeout: 8000})
+        } catch (error) {
+          throw new Error('Missing announcement: ' + message + '; observed: ' +
+            (await client.page.evaluate(() => globalThis.roomNotices)).join(' | '), {cause:error})
+        }
+        assert.equal(await client.page.evaluate(expected => globalThis.roomNotices.filter(value => value === expected).length, message),1)
         await client.page.evaluate(() => globalThis.document.querySelector('.notification button')?.click())
       }
     }
@@ -172,6 +187,52 @@ try {
     await call(newcomer,'/api/invitations/join','POST',{token,displayName:'New guest'})
     for (const client of clients) await client.page.getByText('4/15',{exact:true}).waitFor()
     await expectNotice('«New guest» тепер у кімнаті.',clients)
+  })
+  await measure('rename and remove free profile', async () => {
+    await call(owner, path+'/participants','POST',{displayName:'Profile A'})
+    for (const client of clients) await client.page.getByText('5/15',{exact:true}).waitFor()
+    await expectNotice('Додано вільний профіль «Profile A».',clients)
+    const view = await overviewState()
+    const free = view.details.participants.find(person => person.displayName === 'Profile A')
+    const denied = await owner.context.request.post(runtime.origin + path + '/remove-profile', {
+      headers: { Origin:runtime.origin, 'X-Expected-Guest-Id':owner.guest },
+      data:{ participantId:free.id, actorVersion:view.details.room.membershipVersion, rosterVersion:view.details.room.rosterVersion+1 },
+    })
+    assert.equal(denied.status(),409)
+    const readsAfterDenial = reads()
+    await pause(400)
+    assert.equal(reads(),readsAfterDenial)
+    for (const client of clients) assert.equal(await notices(client).count(),0)
+
+    await b.page.getByRole('button',{name:'Додати витрату'}).click()
+    await draft.getByLabel('Назва витрати').fill('Draft through profile changes')
+    await a.page.getByRole('button',{name:/^Люди,/}).click()
+    const people = a.page.getByRole('dialog',{name:'Люди',exact:true})
+    await people.getByRole('listitem').filter({hasText:'Profile A'}).waitFor()
+    // Include the existing People-open and post-write reconciliation reads in both runs.
+    await pause(450)
+    await people.getByRole('listitem').filter({hasText:'Profile A'}).getByRole('button',{name:'Перейменувати вільний профіль'}).click()
+    const rename = a.page.getByRole('dialog',{name:'Перейменувати вільний профіль'})
+    await rename.getByRole('textbox').fill('Profile B')
+    await rename.getByRole('button',{name:'Зберегти'}).click()
+    await rename.waitFor({state:'hidden'})
+    await expectNotice('Вільний профіль «Profile A» перейменовано на «Profile B».',watched,hasProfileEditNotices)
+    assert.equal(await notices(a).count(),0)
+    await pause(450)
+
+    await people.getByRole('listitem').filter({hasText:'Profile B'}).getByRole('button',{name:'Видалити вільний профіль'}).click()
+    const confirm = a.page.getByRole('dialog',{name:'Видалити вільний профіль?'})
+    await confirm.getByRole('button',{name:'Видалити вільний профіль'}).click()
+    await confirm.waitFor({state:'hidden'})
+    await expectNotice('Вільний профіль «Profile B» видалено.',watched,hasProfileEditNotices)
+    const own = await a.page.evaluate(() => globalThis.roomNotices)
+    assert.ok(own.every(message => !message.includes('перейменовано на «Profile B»') && !message.includes('«Profile B» видалено')))
+    await pause(450)
+    assert.equal(await draft.getByLabel('Назва витрати').inputValue(),'Draft through profile changes')
+    await a.page.keyboard.press('Escape')
+    await b.page.keyboard.press('Escape')
+    await draft.waitFor({state:'hidden'})
+    for (const client of clients) await client.page.getByText('4/15',{exact:true}).waitFor()
   })
   await measure('claim, leave, restore, kick and final settlement', async () => {
     const view = await overviewState()
