@@ -3,7 +3,7 @@ import { useApiCopy, useCopy, useLanguage } from './language'
 import { useQuery } from '@tanstack/react-query'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
-import { api, ApiError, isAmbiguousWrite } from './api'
+import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
 import type { ExpenseTombstone, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview, RoomExpense } from './api'
 import { art, participantCount, participantLabel } from './demo'
 import { useRoomMoney } from './room-currency'
@@ -96,13 +96,11 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const viewOnly = pendingEditor && pendingEditor.createdByParticipantId !== room.participantId
   const missing = pendingEditor && !expenses.some(item => item.id === pendingEditor.id)
   const sealedHistory = data.history && data.history.finalizedCount === data.finalizedCount ? data.history.finalized : undefined
-  const needsFullList = Boolean(!sealedHistory && !calculationSaved.current && calculation && 'snapshot' in calculation && calculation.snapshot.some(saved => !expenses.some(item => item.id === saved.id)))
   const fullList = useQuery({
-    queryKey: expensesKey(guest,room.id), enabled: needsFullList,
+    queryKey: expensesKey(guest,room.id), enabled: false,
     refetchOnWindowFocus: refreshOnWake, refetchOnReconnect: refreshOnWake,
     queryFn: ({signal}) => guestSession.scoped(guest, actor => api.expenses(actor,room.id,signal),signal),
   })
-  const calculationHistory = sealedHistory ?? (needsFullList ? fullList.data?.expenses.filter(item => item.settlementRoundId !== null) : undefined)
   // Absence from the pending snapshot can also mean the expense was finalized.
   const missingDetail = useQuery({
     queryKey: [...expenseKey(guest,room.id,pendingEditor?.id ?? ''), 'lifecycle', room.membershipVersion],
@@ -284,7 +282,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
         loading={fetching || refreshing} unavailable={Boolean(historyError || error || !data.history || data.history.finalizedCount !== data.finalizedCount)}
         retry={() => void refresh()} />}
     </Sheet>}
-    {calculation && <LiveSettlementDialog {...calculation} guest={guest} room={room} roster={roster} expenses={[...expenses, ...(calculationHistory ?? [])]}
+    {calculation && <LiveSettlementDialog {...calculation} guest={guest} room={room} roster={roster} expenses={[...expenses, ...(sealedHistory ?? [])]}
+      finalized={finalCalculated} roomUnavailable={Boolean(error)}
       onClose={closeCalculation} onAttempt={markSettlementAttempt} onSaved={savedSettlement}
       refreshRoom={refreshRoom} refreshHistory={refreshHistory} />}
     {viewOnly ? <Sheet title={copy("Деталі витрати", "Expense details")} onClose={dismiss}>
@@ -333,6 +332,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   const { room } = data
   const mounted = useMounted()
   const lock = useRef(false)
+  const openedRoom = useRef(room).current
   const intentAtReview = useRef(room)
   const [pendingAction, setPendingAction] = useState<'save' | 'delete' | 'roster' | 'review'>()
   const busy = Boolean(pendingAction)
@@ -351,7 +351,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   const reviewExpense = review?.expense && 'consumerIds' in review.expense ? review.expense : undefined
   const reviewRosterIncomplete = Boolean(reviewExpense && !hasExpenseParticipants(roster, reviewExpense.payerId, reviewExpense.consumerIds))
   const lifecycleCode = lifecycle(latest) ?? lifecycle(review?.expense) ?? (removedFromList ? 'expense_deleted' : undefined)
-  const unavailable = stopped || (room.closedAt !== null ? apiMessage(new ApiError(409, 'room_closed')) :
+  const sameViewer = sameRoomViewer(openedRoom, room)
+  const unavailable = stopped || (!sameViewer ? apiMessage(new ApiError(409, 'membership_changed')) : room.closedAt !== null ? apiMessage(new ApiError(409, 'room_closed')) :
     lifecycleCode ? apiMessage(new ApiError(409, lifecycleCode)) : '')
   const createBlocked = !initial && Boolean(createLimit || overviewError)
 
@@ -376,7 +377,11 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   function retryRoster() {
     void run('roster', async () => {
       setError('')
-      try { intentAtReview.current = (await refreshRoom()).room }
+      try {
+        const current = (await refreshRoom()).room
+        if (!sameRoomViewer(openedRoom, current)) throw new ApiError(409, 'membership_changed')
+        intentAtReview.current = current
+      }
       catch (failure) { setError(copy("Не вдалося оновити список людей. ", "Could not refresh the participant list. ") + apiMessage(failure)) }
     })
   }
@@ -392,9 +397,10 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         })
         setReview({ notice, expense })
         const [updated] = await Promise.allSettled([refreshRoom()])
-        if (updated.status === 'fulfilled') intentAtReview.current = updated.value.room
+        if (updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
       } else {
         const current = await refreshRoom()
+        if (!sameRoomViewer(openedRoom, current.room)) throw new ApiError(409, 'membership_changed')
         intentAtReview.current = current.room
         setReview({ notice, expenses: current.finalizedCount ? await refreshExpenses() : current.pending })
       }
@@ -406,7 +412,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   }
 
   function mutate(draft: DraftValues | undefined, closeAfter: (notify: () => void) => void, confirmation?: NonNullable<ApiError['impact']>) {
-    if (pendingMissing || unavailable || review || createBlocked || (draft && editsExhausted) || (!draft && !reviewedExpense)) return
+    if (pendingMissing || unavailable || data.finalizedCount > 0 || review || createBlocked || (draft && editsExhausted) || (!draft && !reviewedExpense)) return
     void run(draft ? 'save' : 'delete', async () => {
       const finish = begin(guest)
       setError('')
@@ -415,13 +421,15 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       let snapshot: RoomOverview | null | undefined
       try {
         const receipt = await guestSession.scoped(guest, async (actor) => {
+          // The form owns its selections. Only the acknowledged roster version changes.
+          const intent = confirmation ? { ...openedRoom, rosterVersion: confirmation.rosterVersion }
+            : draft ? { ...openedRoom, rosterVersion: room.rosterVersion } : intentAtReview.current
           if (reviewedExpense) {
             const { id, revision } = reviewedExpense
-            const intent = confirmation ? { ...intentAtReview.current, rosterVersion: confirmation.rosterVersion } : intentAtReview.current
             return draft ? api.editExpense(actor, room.id, id, draft, revision, intent, confirmation?.digest, true)
               : api.deleteExpense(actor, room.id, id, revision, intent, confirmation?.digest, true)
           }
-          if (draft) return api.createExpense(actor, room.id, draft, intentAtReview.current, true)
+          if (draft) return api.createExpense(actor, room.id, draft, intent, true)
           throw new Error('Expense draft is missing')
         })
         snapshot = receipt.overview
@@ -474,7 +482,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     const profile = newParticipantName(name)
     if (!profile || pendingMissing || unavailable) throw new Error(unavailable || copy("Перевір ім’я.", "Check the name."))
     const verifyScope = (details: RoomDetails) => {
-      if (!mounted.current || details.room.membershipVersion !== room.membershipVersion || details.room.closedAt !== null) {
+      if (!mounted.current || !sameRoomViewer(openedRoom, details.room) || details.room.closedAt !== null) {
         throw new Error(apiMessage(new ApiError(409, 'membership_changed')))
       }
     }

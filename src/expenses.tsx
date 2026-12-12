@@ -2,7 +2,7 @@ import { roomCurrencies } from '../domain/room-currency'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import { ParticipantNameField } from './participant-name-field'
-import type { FormEvent, ReactNode } from 'react'
+import type { FormEvent, ReactNode, Ref } from 'react'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { newParticipantName, participantName } from '../domain/room-names'
 import { expenseAllocation, legacyAllocationPolicy, newAllocationPolicy } from '../domain/settlement'
@@ -87,11 +87,13 @@ export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, r
   </section>
 }
 
-export function CalculationPreview({ expenses, roster, viewer, all }: { expenses: readonly ExpenseCardData[]; roster: DemoPerson[]; viewer: string; all?: boolean }) {
+export function CalculationPreview({ expenses, roster, viewer, all, summaryRef }: {
+  expenses: readonly ExpenseCardData[]; roster: DemoPerson[]; viewer: string; all?: boolean; summaryRef?: Ref<HTMLParagraphElement>
+}) {
   const money = useRoomMoney()
   const copy = useCopy()
   return <>
-    <p className="confirm-total">{all ? copy("Усі витрати", "All expenses") : copy("Вибрані витрати", "Selected expenses")} · {expenses.length}<strong className="money">{copy("Разом", "Total")} {money(expenses.reduce((sum, expense) => sum + expense.amount, 0))}</strong></p>
+    <p className="confirm-total" ref={summaryRef} tabIndex={summaryRef ? -1 : undefined}>{all ? copy("Усі витрати", "All expenses") : copy("Вибрані витрати", "Selected expenses")} · {expenses.length}<strong className="money">{copy("Разом", "Total")} {money(expenses.reduce((sum, expense) => sum + expense.amount, 0))}</strong></p>
     <ul className="list expense-list confirm-items" tabIndex={0} aria-label={all ? copy("Усі витрати", "All expenses") : copy("Вибрані витрати", "Selected expenses")}>{expenses.map((expense) =>
       <ExpenseCard key={expense.id} expense={expense} roster={roster} viewer={viewer} preview />)}</ul>
   </>

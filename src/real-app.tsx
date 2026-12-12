@@ -7,7 +7,7 @@ import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
 import type { Calculation, Invitation, InvitationPreview, ProfileInvitationPreview, ReturnTarget, JoinIdentity, ListedMembership, Membership, OfferedProfile, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
-import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from './guest-session'
+import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
@@ -1112,11 +1112,13 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   const personalActivity = useRef<() => boolean>(undefined)
   const historyRequests = useRef(0)
   const nextReceipt = useRef<Parameters<RefreshOverview>[0]>(undefined)
+  const singleAttemptRead = useRef(false)
   const historyScope = (actor: string, value: RoomOverview) =>
     JSON.stringify([actor, value.room.id, value.room.participantId, value.room.membershipVersion, value.room.isOrganizer])
   const query = useQuery({
     queryKey: roomKey(guest ?? '', id),
     enabled: guest !== null && !sessionPending,
+    retry: (attempt, error) => !singleAttemptRead.current && retryGuestRead(attempt, error),
     refetchOnWindowFocus: canRefreshOnWake,
     refetchOnReconnect: canRefreshOnWake,
     queryFn: async ({ signal }) => {
@@ -1270,9 +1272,11 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
     }}
     roomReadVersion={() => successfulRoomReads.current}
     setTransfer={(open) => setTransferGuest(open ? guest : undefined)}
-    onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible} refresh={async provided => {
+    onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible} refresh={async (provided, options) => {
     nextReceipt.current = provided
+    if (options) singleAttemptRead.current = true
     const result = await query.refetch({ throwOnError: true }).finally(() => {
+      if (options) singleAttemptRead.current = false
       if (nextReceipt.current === provided) nextReceipt.current = undefined
     })
     if (!result.data) throw new ApiError(200, 'invalid_response')
