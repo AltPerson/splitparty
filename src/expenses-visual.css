@@ -382,7 +382,12 @@
   .expense-group-action .button > svg { inline-size: 1rem; block-size: 1rem; }
   .expense-action-preview { inline-size: min-content; overflow-wrap: break-word; }
 }
-.expense-group-action .add-expense, .button.settlement-refresh { --action-bg: var(--sg-surface); --action-hover: var(--sg-surface-peach); border-color: var(--sg-control-border); }
+.expense-group-action .add-expense, .button.settlement-refresh { --action-bg: var(--sg-surface); border-color: var(--sg-control-border); }
+.expense-group-action .add-expense { --action-hover: var(--sg-surface-peach); }
+.button.settlement-refresh {
+  --action-hover: color-mix(in srgb, var(--sg-lavender) 60%, var(--sg-surface));
+  --action-pressed: var(--sg-lavender);
+}
 .expense-group-action .add-expense > svg { color: var(--sg-outgoing-ink); }
 .pending-empty { padding: .55rem 0; font-size: .9rem; }
 
