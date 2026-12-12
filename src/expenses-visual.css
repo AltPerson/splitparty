@@ -415,6 +415,12 @@
 
 .calculation-warning { display: flex; align-items: flex-start; gap: .45rem; border-radius: .7rem; background: var(--sg-surface-peach); color: var(--coral-ink); padding: .63rem; font-weight: 650; }
 .calculation-warning svg { flex: none; margin-block-start: .12rem; }
+.settlement-refresh {
+  --action-bg: var(--sg-sage);
+  --action-hover: var(--sg-picker-selected);
+  --action-pressed: color-mix(in srgb, var(--sg-sage) 84%, var(--sg-success-text));
+  color: var(--sg-success-text);
+}
 .confirm-actions .button { padding-inline: .45rem; }
 .close-room-done { justify-self: end; min-inline-size: 6.5rem; }
 

@@ -282,7 +282,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
           <p role="alert">{error || (roomUnavailable
             ? copy("Не вдалося оновити дані кімнати.", "Could not refresh the room.")
             : copy("Вибрані витрати змінилися. Онови підрахунок і перевір нові суми.", "The selected expenses have changed. Refresh the settlement and review the new amounts."))}</p>
-          <button className="button soft" type="button" aria-disabled={busy || undefined}
+          <button className="button settlement-refresh" type="button" aria-disabled={busy || undefined}
             aria-busy={pendingAction === 'refresh' || undefined} onClick={refreshSelection}>
             {copy("Оновити підрахунок", "Refresh settlement")}
           </button>
