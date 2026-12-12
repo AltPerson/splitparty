@@ -39,18 +39,18 @@ async (page) => {
     const { room } = await json(source, '/api/rooms', 201, 'POST', { name: 'Спільний профіль', displayName: 'Мая' }, owner)
     const roomUrl = base + '/rooms/' + room.id
     await source.goto(roomUrl)
-    const group = role(source, 'group', 'Додати учасників')
+    const group = role(source, 'group', 'Учасники кімнати')
     await source.getByText('Поки немає витрат', { exact: true }).waitFor()
     const empty = source.locator('.expense-section .empty')
     check(await empty.locator('img').isVisible(), 'The empty room keeps its illustration')
     const people = button(source, 'Люди, 1 людина. Зайнято профілів: 1 з 15')
-    check((await people.innerText()).trim() === '1/15', 'Roster button shows the occupied profile slots beside its icons')
+    check((await people.innerText()).trim().endsWith('1/15'), 'Roster button shows the occupied profile slots beside its icons')
     for (const width of [320, 390, 1440]) {
       await source.setViewportSize({ width, height: 850 })
-      const [inviteBox, addBox, emptyBox] = await Promise.all([
-        button(group, 'Запросити друзів').boundingBox(), button(group, 'Додати людину').boundingBox(), empty.boundingBox(),
+      const [inviteBox, peopleBox, emptyBox] = await Promise.all([
+        button(group, 'Запросити друзів').boundingBox(), people.boundingBox(), empty.boundingBox(),
       ])
-      check(inviteBox && addBox && emptyBox && inviteBox.y === addBox.y && inviteBox.x < addBox.x && addBox.y + addBox.height < emptyBox.y,
+      check(inviteBox && peopleBox && emptyBox && inviteBox.y === peopleBox.y && inviteBox.x > peopleBox.x && peopleBox.y + peopleBox.height < emptyBox.y,
         `Room actions share a row above the empty state at ${width}px`)
       check(await source.locator('html').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `Room fits ${width}px`)
       if (width === 390) await source.screenshot({ path: 'room-membership-actions-390.png', clip: { x: 0, y: 0, width: 390, height: 435 } })

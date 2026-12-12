@@ -203,8 +203,9 @@ async (page) => {
         await close(tab, invite)
       }
 
+      await tab.getByRole('button',{name:/^Люди,/}).click()
       await button(tab, 'Додати людину').press('Enter')
-      const add = dialog(tab, 'Додати людину')
+      const add = dialog(tab, 'Люди')
       let additions = 0
       tab.on('request', (request) => {
         if (request.method() === 'POST' && new globalThis.URL(request.url()).pathname.endsWith('/participants')) additions++

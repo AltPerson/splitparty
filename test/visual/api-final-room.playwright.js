@@ -105,8 +105,9 @@ async (page) => {
     // Keep the form on its pre-final snapshot to exercise the server refusal.
     await stale.routeWebSocket('**'+soloPath+'/live', () => {})
     await stale.goto(origin+'/rooms/'+blockedRoom.room.id)
+    await stale.getByRole('button',{name:/^Люди,/}).click()
     await stale.getByRole('button',{name:'Додати людину'}).click()
-    const addDialog=stale.getByRole('dialog',{name:'Додати людину'})
+    const addDialog=stale.getByRole('dialog',{name:'Люди'}).locator('form')
     await addDialog.getByRole('textbox').fill('Після фіналу')
     let writes=0
     stale.on('request',req=>{
@@ -119,6 +120,7 @@ async (page) => {
     ])
     assert((await refusal.json()).error.code==='profile_creation_finalized','Stale form should receive the domain refusal')
     await addDialog.waitFor({state:'hidden',timeout:5000})
+    await stale.keyboard.press('Escape')
     await stale.getByText('Пораховано',{exact:true}).waitFor()
     assert(writes===1 && await stale.getByRole('button',{name:'Додати людину'}).count()===0,'Refused form should refresh without a second write')
     const visitor=await (await guest()).newPage()

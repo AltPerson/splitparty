@@ -35,7 +35,7 @@ function RoundingNote({ text, viewerPaid }: { text: ReactNode; viewerPaid: boole
 
 const noTransfers = ['Переказів немає — усю суму покриває платник.', 'No transfers needed. The payer covers the entire amount.'] as const
 
-export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, roster, viewer, onInvite, onAdd, onCalculate, onOpen, onDelete, canEdit, addDisabled, calculateBlocked, allForCalculation, calculateLabel, showCalculationCount = true, emptyState }: {
+export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, roster, viewer, onInvite, onAdd, onCalculate, onOpen, onDelete, canEdit, addDisabled, calculateBlocked, allForCalculation, calculateLabel, headingAction, emptyState }: {
   empty: boolean; closed: boolean; expenses: T[]; roster: DemoPerson[]; viewer: string
   onInvite?: () => void; onAdd: () => void; onCalculate?: (expenses: T[]) => void; onOpen: (id: string) => void
   canEdit?: (expense: T) => boolean
@@ -44,7 +44,7 @@ export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, r
   calculateBlocked?: boolean
   allForCalculation?: boolean
   calculateLabel?: string
-  showCalculationCount?: boolean
+  headingAction?: ReactNode
   emptyState?: ReactNode
 }) {
   const copy = useCopy()
@@ -54,9 +54,11 @@ export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, r
   const allSelected = selection.length === pending.length
 
   return <section className="expense-section" aria-label={copy('Список витрат', 'Expense list')}>
+    {!pending.length && headingAction}
     {pending.length > 0 ? <section className="expense-group" aria-labelledby="pending-expenses-title">
       <div className="expense-group-heading">
-        <h2 id="pending-expenses-title">{copy('Ще не пораховані', 'Unsettled expenses')}</h2><span className="expense-count">{pending.length}</span>
+        <div className="expense-heading-count"><h2 id="pending-expenses-title">{copy('Ще не пораховані', 'Unsettled expenses')}</h2><span className="expense-count">{pending.length}</span></div>
+        {headingAction}
         {!closed && onCalculate && !allForCalculation && pending.length > 1 && <button className="button quiet expense-select-all" type="button"
           onClick={() => setSelected(allSelected ? [] : pending.map(({ id }) => id))}>
           {allSelected ? copy("Зняти всі", "Clear all") : copy("Вибрати всі", "Select all")}
@@ -79,8 +81,8 @@ export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, r
       <button className="button soft add-expense" type="button" aria-haspopup="dialog" onClick={onAdd} disabled={addDisabled}><Icon name="plus" /> {copy('Додати витрату', 'Add an expense')}</button>
       <button className="button primary" type="button" aria-haspopup={onCalculate ? 'dialog' : undefined} disabled={!onCalculate || calculateBlocked || selection.length === 0}
         onClick={() => onCalculate?.(selection)}><Icon name={selection.length ? 'calculator' : 'lock'} />
-        <span className={showCalculationCount ? 'expense-action-label' : 'expense-action-label expense-action-preview'}>
-          {calculateLabel ?? copy('Порахувати', 'Settle expenses')}{showCalculationCount && selection.length > 0 && <> <span className="expense-action-count" aria-hidden="true">({selection.length})</span></>}
+        <span className={!allForCalculation ? 'expense-action-label' : 'expense-action-label expense-action-preview'}>
+          {calculateLabel ?? copy('Порахувати', 'Settle expenses')}{!allForCalculation && selection.length > 0 && <> <span className="expense-action-count" aria-hidden="true">({selection.length})</span></>}
         </span>
       </button>
     </div>}

@@ -29,8 +29,11 @@ async (page) => {
     const tab=await owner.newPage()
     await tab.goto(base+'/rooms/'+created.room.id)
     await tab.getByRole('button',{name:/^Люди,/}).getByText('15/15',{exact:true}).waitFor()
+    await tab.getByRole('button',{name:/^Люди,/}).click()
+    await tab.getByRole('dialog',{name:'Люди'}).waitFor()
     expect(await tab.getByRole('button',{name:'Додати людину',exact:true}).count()===0,'Room add control visible at cap')
 
+    await tab.keyboard.press('Escape')
     const guestTab=await guest.newPage()
     await guestTab.goto(invite.href)
     const offered=guestTab.getByRole('radio',{name:/Профіль 0/})
@@ -97,6 +100,7 @@ async (page) => {
       actorVersion:detail.room.membershipVersion,rosterVersion:detail.room.rosterVersion})
     await tab.reload()
     await tab.getByRole('button',{name:/^Люди,/}).getByText('14/15',{exact:true}).waitFor()
+    await tab.getByRole('button',{name:/^Люди,/}).click()
     await tab.getByRole('button',{name:'Додати людину',exact:true}).waitFor()
     return {removedBeforeBrowser:59,retainedCounterAndControls:true,claimAtCap:true,droppedCommittedResponses:writes,
       activeListAfterDelete:0,restoredAddAfterRefresh:true}

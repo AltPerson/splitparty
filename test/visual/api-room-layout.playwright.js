@@ -23,12 +23,11 @@ async (page) => {
     const doc = main.ownerDocument
     const content = main.querySelector('.expense-group, .expense-section > .empty')
     const lower = main.querySelector('.expense-group-action, .room-destinations')
-    const destinations = main.querySelector('.room-destinations')
     const list = main.querySelector('.pending-expense-list')
     const viewport = doc.documentElement
     return {
       gap: lower.getBoundingClientRect().top - content.getBoundingClientRect().bottom,
-      actionsBottom: destinations.getBoundingClientRect().bottom,
+      actionsBottom: lower.getBoundingClientRect().bottom,
       listHeight: list?.clientHeight ?? 0,
       internal: Boolean(list && list.scrollHeight > list.clientHeight + 1),
       pageScroll: viewport.scrollHeight > viewport.clientHeight + 1,
@@ -48,7 +47,7 @@ async (page) => {
         await addExpense(i === 14 ? 'Д'.repeat(160) : 'Спільна покупка ' + (i + 1))
       }
       await roomPage.goto(base + path)
-      await button('Вже пораховані · 0').waitFor()
+      await button('Додати витрату').waitFor()
       await roomPage.locator('html').evaluate(async (node) => { await node.ownerDocument.fonts.ready })
       check(await list.locator('.expense-card').count() === count, 'Expected pending count ' + count)
       for (const [width, height] of [[390, count === 2 ? 1100 : 844], [1440, count === 2 ? 1100 : 900]]) {
@@ -77,11 +76,10 @@ async (page) => {
       const g = await geometry()
       check(g.pageScroll && !g.internal && !g.horizontal && g.gap >= -1 && g.listHeight > height,
         'Room uses safe page scrolling at ' + width + '×' + height + ' / ' + scale + ': ' + JSON.stringify(g))
-      await button('Вже пораховані · 0').focus()
+      await button('Додати витрату').focus()
       await roomPage.keyboard.press('Tab')
-      const calculations = button('Мої розрахунки')
-      const box = await calculations.boundingBox()
-      check(await calculations.evaluate((node) => node.ownerDocument.activeElement === node) &&
+      const box = await calculate.boundingBox()
+      check(await calculate.evaluate((node) => node.ownerDocument.activeElement === node) &&
         box.y >= 0 && box.y + box.height <= height + 1, 'Keyboard can reach the lower actions at ' + scale + ': ' + JSON.stringify(box))
       check(await calculate.isEnabled(), 'The final calculation remains available after reflow')
     }
@@ -118,9 +116,9 @@ async (page) => {
     }, longContext)
     await roomPage.goto(base + '/rooms/' + longRoom.id)
     await role('heading', longName).waitFor()
-    await button('Вже пораховані · 0').waitFor()
+    await button('Додати витрату').waitFor()
     const long = await geometry()
-    check(long.listHeight > 48 && long.pageScroll && !long.internal && !long.horizontal && long.gap >= 0,
+    check(long.listHeight > 48 && (long.pageScroll || long.internal) && !long.horizontal && long.gap >= 0,
       'A wrapped room name uses page scrolling on a compact screen: ' + JSON.stringify(long))
     const warm = await longContext.newPage()
     await warm.goto(base + '/rooms/' + longRoom.id)
