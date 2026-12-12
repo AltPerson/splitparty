@@ -561,6 +561,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     {(cancel, closeAfter) => <>
       {directDelete ? deleteConfirmation(cancel, closeAfter) : <>
       <ExpenseForm real expense={initial} roster={roster} viewer={room.participantId}
+        verifiedRoster={!unavailable && !overviewError && !data.expenseLoadError && data.syncRevision !== undefined &&
+          room.membershipVersion !== undefined && room.rosterVersion !== undefined}
         profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || data.finalizedCount > 0 || Boolean(unavailable)}
         saving={pendingAction === 'save'} refreshingRoster={pendingAction === 'roster'}
         saveBlocked={Boolean(review) || editsExhausted || createBlocked} onRefreshRoster={unavailable || reviewRosterIncomplete ? undefined : retryRoster}
