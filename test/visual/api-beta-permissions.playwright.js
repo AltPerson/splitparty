@@ -54,7 +54,7 @@ async (page) => {
     const memberPage = await member.newPage()
     await memberPage.setViewportSize({width: 320, height: 720})
     await memberPage.goto(pageUrl)
-    const limitsButton = memberPage.getByRole('button', {name: /Доступні ліміти/})
+    const limitsButton = memberPage.getByRole('button', {name: /Ліміти кімнати/})
     const previewButton = memberPage.getByRole('button', {name: 'Переглянути підрахунок', exact: true})
     await previewButton.waitFor()
     for (const width of [320, 390, 1440]) {
@@ -66,16 +66,11 @@ async (page) => {
       const preview = await previewButton.boundingBox()
       const gap = label.x - (icon.x + icon.width)
       expect(gap >= 0 && gap < 10 && label.x + label.width <= preview.x + preview.width, true)
-      const title = await limitsButton.getByText('Доступні ліміти', {exact: true}).boundingBox()
       const panel = await limitsButton.boundingBox()
-      const chips = await limitsButton.locator('.expense-limit-summary').boundingBox()
-      expect(Math.abs(title.x + title.width / 2 - (panel.x + panel.width / 2)) < 2, true)
-      expect(chips.y > title.y + title.height, true)
+      expect(panel.height >= 44 && panel.x + panel.width <= width, true)
     }
     await memberPage.setViewportSize({width: 320, height: 720})
-    await limitsButton.getByText('48/50 місць для витрат', {exact: true}).waitFor()
-    await limitsButton.getByText('58/60 додавань', {exact: true}).waitFor()
-    await limitsButton.getByText('99/100 редагувань', {exact: true}).waitFor()
+    await limitsButton.getByText('Ліміти кімнати · 96%').waitFor()
     await limitsButton.press('Enter')
     const limitsHelp = memberPage.getByRole('dialog', {name: 'Доступні ліміти', exact: true})
     await limitsHelp.waitFor()
@@ -111,8 +106,9 @@ async (page) => {
         await touch('touchStart', 0)
         return {dialog, touch, top: box.y}
       }
+      await memberPage.getByRole('button', {name: /^Люди,/}).click()
       await memberPage.getByRole('button', {name: 'Додати людину', exact: true}).click()
-      const person = await beginSwipe('Додати людину')
+      const person = await beginSwipe('Люди')
       await person.touch('touchMove', 40)
       expect((await person.dialog.boundingBox()).y > person.top + 20, true)
       await person.touch('touchMove', 12)
@@ -151,12 +147,10 @@ async (page) => {
     await confirmDelete.getByRole('button', {name: 'Підтвердити видалення'}).click()
     await confirmDelete.waitFor({state:'hidden'})
     await trash.waitFor({state:'detached'})
-    await limitsButton.getByText('49/50 місць для витрат', {exact: true}).waitFor()
+    await limitsButton.getByText('Ліміти кімнати · 97%').waitFor()
     await limitsButton.click()
     await checkAvailableLimits(49)
     await memberPage.keyboard.press('Escape')
-    await limitsButton.getByText('58/60 додавань', {exact: true}).waitFor()
-    await limitsButton.getByText('99/100 редагувань', {exact: true}).waitFor()
     if ((await send(member, expenses + '/' + extra.id)).expense.deletedAt === null) throw new Error('Author deletion did not commit')
 
     const selection = [{ expenseId: edited.id, expectedRevision: edited.revision }]

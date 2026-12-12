@@ -122,10 +122,9 @@
 .expense-section, .expense-group { display: flex; flex-direction: column; min-block-size: 0; }
 .expense-section { gap: .7rem; container-type: inline-size; }
 .workspace-live-room .room-heading { max-inline-size: 68%; overflow-wrap: anywhere; }
-.workspace-live-room .gathering-art { inline-size: min(38%, 16rem); }
 .workspace-room .live-room-heading { min-block-size: 0; margin-block-end: .55rem; }
 .live-room-heading .room-heading { max-inline-size: 100%; flex: 1; min-inline-size: 0; padding-block: 0 .2rem; }
-.live-room-heading .gathering-art { flex: 0 0 clamp(5rem, 15vw, 9.6rem); block-size: clamp(3.4rem, 9vw, 5.7rem); }
+.live-room-heading .gathering-art { position: static; align-self: stretch; flex: 0 0 clamp(5rem, 15vw, 9.6rem); }
 .live-room-title, .live-room-top-actions { display: flex; align-items: center; gap: .4rem .5rem; }
 .live-room-title { flex-wrap: wrap; min-inline-size: 0; }
 .live-room-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; }
@@ -148,11 +147,19 @@
 .live-room-title h1:has(.room-name-input), .room-name-input { inline-size: 100%; min-inline-size: 0; }
 .room-name-input:focus { outline: none; }
 .live-room-top-actions { flex-wrap: wrap; margin-inline-start: auto; }
-.live-room-people { margin-block-start: .3rem; padding-inline: .25rem .45rem; color: var(--sg-text); }
+@media (max-width: 23rem) {
+  .workspace-live-room.workspace-room { padding-block-start: .25rem; }
+  .workspace-live-room .live-room-heading { margin-block-end: .2rem; }
+  .room-topbar .topbar-inner { gap: .25rem; }
+  .room-topbar .brand { font-size: 1.15rem; }
+  .room-topbar .brand img { inline-size: 1.45rem; }
+  .room-topbar .live-room-top-actions { gap: .18rem; }
+}
+.live-room-people { --action-bg: var(--sg-surface); --action-hover: var(--sg-neutral); border-color: var(--sg-border); }
 .live-room-people svg { color: var(--sg-text-muted); }
-.room-join-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin-block-end: .85rem; }
-.room-join-actions > :only-child { grid-column: 1 / -1; }
-.room-join-actions .button, .settlement-refresh { padding-inline: .6rem; min-block-size: 3rem; border-radius: .85rem; }
+.room-join-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-block-end: .4rem; }
+.room-join-actions .button { flex: 1 1 auto; gap: .32rem; min-block-size: 2.75rem; padding: .4rem .6rem; border-radius: .85rem; }
+.settlement-refresh { padding-inline: .6rem; min-block-size: 3rem; border-radius: .85rem; }
 .room-invite-action { --action-bg: var(--sg-sage); --action-hover: var(--sg-picker-selected); color: var(--sg-success-text); }
 .room-add-person-action, .settlement-refresh { --action-bg: var(--sg-surface); --action-hover: var(--sg-neutral); border-color: var(--sg-border); }
 .live-room-close { --action-bg: var(--sg-surface-peach); }
@@ -172,16 +179,39 @@
   .room-join-actions .button, .settlement-refresh { padding-inline: .4rem; font-size: .82rem; }
 }
 .live-expense-destinations > :where(p) { font-size: .8rem; }
-.room-destination.expense-remaining {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: .35rem;
-  text-align: center;
-  font-weight: 400;
+.expense-heading-count { display: flex; align-items: center; gap: .4rem; min-inline-size: 0; }
+.room-limits {
+  --action-bg: var(--sg-neutral);
+  --action-hover: var(--sg-lavender);
+  margin-inline-start: auto;
+  padding: .4rem .6rem;
+  min-block-size: 2.75rem;
+  gap: .3rem;
+  font-size: .8rem;
   font-variant-numeric: tabular-nums;
 }
-.expense-remaining strong { font-weight: 700; }
-.expense-remaining .expense-limit-summary { justify-content: center; }
+.room-limits.tone-peach { --action-bg: var(--sg-surface-peach); color: var(--coral-ink); }
+.room-limits.tone-exhausted {
+  --action-bg: var(--sg-danger-text);
+  --action-hover: color-mix(in srgb, var(--sg-danger-text) 90%, black);
+  --action-pressed: color-mix(in srgb, var(--sg-danger-text) 80%, black);
+  color: var(--sg-surface);
+}
+.live-expense-destinations:empty { display: none; }
+.workspace-live-room .expense-group-action .button { min-block-size: 2.75rem; padding-block: .35rem; }
+/* When the controls wrap, keep the expense heading adjacent to its list. */
+.workspace-live-room .expense-group-heading { flex-wrap: wrap-reverse; gap: .4rem; }
+.workspace-live-room .expense-heading-count { flex-grow: 999; }
+.expense-group-heading .room-limits { flex-grow: 1; padding-inline: .35rem; }
+.workspace-live-room .expense-group-heading h2 { font-size: 1rem; }
+@media (min-height: 30.01rem) and (min-width: 18rem) {
+  .workspace-live-room:has(.pending-expense-list),
+  .workspace-live-room .expense-section:has(.expense-group),
+  .workspace-live-room .expense-group,
+  .workspace-live-room .pending-expense-list { flex: 1 1 auto; }
+  .workspace-live-room .pending-expense-list { block-size: 0; min-block-size: 8rem; overscroll-behavior: auto; }
+  .workspace-live-room .expense-section:has(.expense-group), .workspace-live-room .expense-group { flex-shrink: 0; }
+}
 .expense-limit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; }
 .expense-limit-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .28rem .45rem; border-radius: .5rem; }
 .expense-limit-chip > span { color: var(--sg-text); }
@@ -406,10 +436,12 @@
   .workspace-room .pending-expense-list { overflow: visible; }
 }
 
-/* On short live screens scroll the room as a whole, including the expense list. */
-@media (max-height: 30rem), (max-width: 22rem) and (max-height: 39rem), (max-width: 27rem) and (max-height: 34rem) {
+/* Keep short, zoomed and content-only rooms in document flow. */
+#root:has(> .workspace-live-room):not(:has(.pending-expense-list)) { block-size: auto; }
+@media (max-height: 30rem), (max-width: 17.99rem) {
+  #root:has(> .workspace-live-room):has(> .language-footer) { block-size: auto; }
+  .workspace-live-room, .workspace-live-room .pending-expense-list { overflow: visible; }
   .workspace-live-room :is(.expense-section, .expense-group) { flex-shrink: 0; }
-  .workspace-live-room .pending-expense-list { overflow: visible; }
 }
 
 .calculation-warning { display: flex; align-items: flex-start; gap: .45rem; border-radius: .7rem; background: var(--sg-surface-peach); color: var(--coral-ink); padding: .63rem; font-weight: 650; }
@@ -530,10 +562,14 @@
   .explanation-share-row, .pair-remainder { flex-wrap: wrap; }
   .transfer-heading-title { overflow-wrap: anywhere; }
 }
+@container viewport (max-width: 18rem) {
+  #root:has(> .workspace-live-room):has(> .language-footer) { block-size: auto; }
+  .workspace-live-room .pending-expense-list { block-size: auto; overflow: visible; }
+}
 @container viewport (max-width: 13rem) {
   #root:has(.workspace-room) { block-size: auto; }
   .workspace-room, .workspace-room .expense-section, .workspace-room .expense-group { flex-basis: auto; flex-shrink: 0; }
-  .workspace-room .pending-expense-list { overflow: visible; }
+  .workspace-room .pending-expense-list { block-size: auto; overflow: visible; }
   .sheet.sheet-room-detail { overflow-y: auto; }
   .sheet-room-detail .room-detail-content { flex: none; overflow: visible; scrollbar-gutter: auto; }
 }

@@ -76,16 +76,17 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const finalCalculated = data.finalizedCount > 0
   const usage = data.expenseUsage
   const limits = usage && [
-    { title: copy("Місця для витрат", "Expense slots"), unit: copy("місць для витрат", "expense slots"), icon: 'receipt', tone: 'tone-sage',
+    { title: copy("Місця для витрат", "Expense slots"), icon: 'receipt', tone: 'tone-sage',
       remaining: Math.max(0, occupiedExpenseLimit - occupied), total: occupiedExpenseLimit,
       rule: copy("Нова витрата займає одне місце. Видалення звільняє його.", "Each expense fills one slot. Deleting it frees the slot.") },
-    { title: copy("Додавання", "Additions"), unit: copy("додавань", "additions"), icon: 'plus', tone: 'tone-peach',
+    { title: copy("Додавання", "Additions"), icon: 'plus', tone: 'tone-peach',
       remaining: Math.max(0, expenseAdditionLimit - usage.additions), total: expenseAdditionLimit,
       rule: copy("Кожна нова збережена витрата використовує одне додавання. Видалення його не повертає.", "Each new expense uses one addition. Deleting it does not restore the addition.") },
-    { title: copy("Редагування", "Edits"), unit: copy("редагувань", "edits"), icon: 'edit', tone: 'tone-lavender',
+    { title: copy("Редагування", "Edits"), icon: 'edit', tone: 'tone-lavender',
       remaining: Math.max(0, expenseEditLimit - usage.edits), total: expenseEditLimit,
       rule: copy("Кожне збереження змін у наявній витраті використовує одне редагування.", "Each time you save changes to an expense, you use one edit.") },
   ] as const
+  const remainingRatio = limits && Math.min(1, ...limits.map(limit => limit.remaining / limit.total))
   const additionsExhausted = usage !== undefined && usage.additions >= expenseAdditionLimit
   const createLimit = finalCalculated ? 'beta_finalized' : additionsExhausted ? 'beta_add_limit' :
     occupied >= occupiedExpenseLimit ? 'expense_limit_reached' : undefined
@@ -202,6 +203,23 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     } catch { /* Keep the marker in memory if tab storage is unavailable. */ }
   }
 
+  function limitsButton() {
+    if (closed || finalCalculated || remainingRatio === undefined) return null
+    const percent = Math.round(100 * remainingRatio)
+    const low = remainingRatio <= 0.2
+    const exhausted = remainingRatio === 0
+    const tone = exhausted ? ' tone-exhausted' : low ? ' tone-peach' : ''
+    const label = exhausted ? copy('Ліміт вичерпано', 'A limit exhausted') :
+      low ? copy('Ліміти закінчуються', 'Limits running low') : copy('Ліміти кімнати', 'Room limits')
+    return <button type="button" className={'button room-limits' + tone}
+      aria-haspopup="dialog" onClick={() => setShowExpenseLimits(true)}>
+      <Icon name={low ? 'warning' : 'info'} size={16} />
+      <span>{label} · {percent}%</span>
+      <span className="sr-only">{copy('Найменший залишок серед лімітів кімнати. Переглянути деталі.',
+        'Lowest remaining room quota. View details.')}</span>
+    </button>
+  }
+
   function open(value: 'new' | RoomExpense, forDelete = false) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setOpenForDelete(forDelete)
@@ -230,7 +248,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
           </Empty>}
           allForCalculation calculateBlocked={Boolean(settlementAttempt)}
           calculateLabel={room.isOrganizer ? copy('Порахувати всі', 'Settle all') : copy('Переглянути підрахунок', 'Review settlement')}
-          showCalculationCount={room.isOrganizer}
+          headingAction={limitsButton()}
           canEdit={(expense) => expense.createdByParticipantId === room.participantId}
           onDelete={(expense) => open(expense, true)}
           onCalculate={(selected) => openCalculation({ snapshot: selected })}
@@ -239,31 +257,22 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
             if (expense && expense.deletedAt === null) open(expense)
           }} />}
     <div className="room-destinations live-expense-destinations">
-      {!closed && !createLimit && usage && expenseAdditionLimit - usage.additions <= 5 &&
-        <p role="status">{copy('Залишок додавань:', 'Additions remaining:')} {expenseAdditionLimit - usage.additions}</p>}
       {savedRefreshWarning && <div className="form-stack">
         {!refreshing && <p className="muted">{notificationMessage(savedRefreshWarning, language)}</p>}
         <button className="button soft" type="button" aria-busy={refreshing || undefined} disabled={refreshing || fetching}
           onClick={() => void refresh()}>{copy("Оновити дані кімнати", "Refresh room")}</button>
       </div>}
-      {!closed && !finalCalculated && limits && <button className="button navigation-action room-destination expense-remaining" type="button"
-        aria-haspopup="dialog" onClick={() => setShowExpenseLimits(true)}>
-        <strong>{copy('Доступні ліміти', 'Available limits')}</strong>
-        <span className="expense-limit-summary">
-          {limits.map(limit => <span key={limit.icon} className={`expense-limit-chip ${limit.tone}`}><Icon name={limit.icon} size={15} />
-            <span><b>{limit.remaining}</b><small>/{limit.total}</small><span className="sr-only"> {limit.unit}</span></span>
-          </span>)}
-        </span>
-      </button>}
       {!closed && !finalCalculated && createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>}
       {settlementAttempt && <button className="button soft" type="button" aria-haspopup="dialog"
         onClick={() => openCalculation({ recovery: settlementAttempt })}>{copy("Перевірити стан підрахунку", "Check settlement status")}</button>}
-      <button ref={historyButton} className="button navigation-action room-destination history-entry" type="button" aria-haspopup="dialog"
-        onClick={() => { setHistory(true); showHistory(true) }}>
-        <span className="item-icon tone-sage"><Icon name="receipt" /></span>
-        <span>{closed ? copy('Історія витрат', 'Expense history') : copy('Вже пораховані', 'Settled expenses')}{!closed && !data.expenseLoadError && ` · ${data.finalizedCount}`}</span>
-      </button>
-      <LiveCalculations key={guest + ':' + room.id} guest={guest} room={room} live={personal} />
+      {(closed || finalCalculated) && <>
+        <button ref={historyButton} className="button navigation-action room-destination history-entry" type="button" aria-haspopup="dialog"
+          onClick={() => { setHistory(true); showHistory(true) }}>
+          <span className="item-icon tone-sage"><Icon name="receipt" /></span>
+          <span>{closed ? copy('Історія витрат', 'Expense history') : copy('Вже пораховані', 'Settled expenses')}{!closed && !data.expenseLoadError && ` · ${data.finalizedCount}`}</span>
+        </button>
+        <LiveCalculations key={guest + ':' + room.id} guest={guest} room={room} live={personal} />
+      </>}
     </div>
     {showExpenseLimits && limits && <Sheet title={copy("Доступні ліміти", "Available limits")} variant="compact" blurBackdrop onClose={() => setShowExpenseLimits(false)}>
       {() => <dl className="expense-limit-rules">

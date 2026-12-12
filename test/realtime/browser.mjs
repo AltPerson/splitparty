@@ -35,7 +35,7 @@ async function call(actor, path, method = 'GET', data, extra = {}) {
   return text ? JSON.parse(text) : null
 }
 async function actor() {
-  const actor = { context: await browser.newContext({ reducedMotion: 'reduce' }) }
+  const actor = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
   actor.id = (await call(actor, '/api/session', 'POST')).guestId
   return actor
 }
@@ -79,50 +79,8 @@ try {
     consumerIds: (await call(owner, path)).participants.map(person => person.id) }
   const add = async description => (await call(owner, path + '/expenses', 'POST', { ...fields, description }, await intent())).expense
   const remove = async expense => call(owner, path + '/expenses/' + expense.id, 'DELETE', { expectedRevision: expense.revision }, await intent())
-  // A panel opened offline may join a passive overview that started before
-  // connectivity was lost. Its later projection read must also stay passive.
   const overview = url => url.pathname === path + '/expenses' && url.searchParams.get('include') === 'active'
-  const release = Promise.withResolvers()
-  let held = false
-  const personalActivity = []
-  const observePersonal = request => {
-    const url = new URL(request.url())
-    if (overview(url) && url.searchParams.get('personal') === '1') {
-      personalActivity.push(request.headers()['x-session-activity'] ?? null)
-    }
-  }
-  await b.route(overview, async route => {
-    if (new URL(route.request().url()).searchParams.get('personal') === '1') return route.continue()
-    const response = await route.fetch()
-    held = true
-    await release.promise
-    await route.fulfill({ response })
-  })
-  b.on('request', observePersonal)
-  let heldExpense
-  const panel = b.getByRole('dialog', { name: 'Мої розрахунки' })
-  try {
-    heldExpense = await add('Offline personal read')
-    await until(() => held, 'held passive overview')
-    await member.context.setOffline(true)
-    await b.getByRole('button', { name: 'Мої розрахунки', exact: true }).click()
-    await member.context.setOffline(false)
-    release.resolve()
-    await panel.getByText('Є витрати з твоєю участю, які ще не порахували.').waitFor()
-    assert.ok(personalActivity.length > 0, 'Reconnect obtains the current personal projection')
-    assert.ok(personalActivity.every(value => value === null), 'An offline open must not mark the reconnect as explicit')
-  } finally {
-    release.resolve()
-    b.off('request', observePersonal)
-    await member.context.setOffline(false)
-    await b.unroute(overview)
-  }
-  await b.keyboard.press('Escape')
-  await panel.waitFor({ state: 'hidden' })
-  await remove(heldExpense)
-  await until(async () => !await has(b, 'Offline personal read'), 'removed offline fixture')
-  checks.push('opening personal calculations offline during a passive read keeps the reconnect passive')
-
+  assert.equal(await b.locator('.history-entry, .calculations-entry').count(), 0)
   const draft = b.locator('dialog[open]')
   const save = draft.getByRole('button', { name: 'Зберегти витрату', exact: true })
   const description = draft.getByLabel('Назва витрати', { exact: true })
@@ -133,7 +91,7 @@ try {
   await until(async () => await has(a, 'Realtime supper') && await has(b, 'Realtime supper'), 'push add without focus/reload')
   assert.equal(await description.inputValue(), 'My kept draft')
   assert.equal(await amount.inputValue(), '17,50')
-  assert.ok(await has(b, '49/50'))
+  assert.ok(await has(b, 'Ліміти кімнати · 98%'))
   const edited = (await call(owner, path + '/expenses/' + saved.id, 'PATCH',
     { ...fields, description: 'Edited supper', amount: 15000, expectedRevision: saved.revision }, await intent())).expense
   await until(async () => await has(b, 'Edited supper') && !await has(b, 'Realtime supper'), 'push edit')
@@ -167,7 +125,7 @@ try {
   let lastFilled
   const occupied = (await call(owner, path + '/expenses?include=active')).expenses.length
   for (let i = occupied; i < 50; i++) lastFilled = await add('Capacity ' + i)
-  await until(async () => await save.isDisabled() && await has(b, '0/50'), '50 occupied slots block the open draft')
+  await until(async () => await save.isDisabled() && await has(b, 'Ліміт вичерпано · 0%'), '50 occupied slots block the open draft')
   assert.equal(await description.inputValue(), 'My kept draft')
   assert.equal(await amount.inputValue(), '17,50')
   assert.equal(writes.length, 0, 'The draft must never submit automatically')
@@ -333,6 +291,48 @@ try {
     await dialog.waitFor({ state: 'hidden' })
   }
   checks.push('history and personal calculations show skeletons during a delayed read, then finalized content')
+  // A panel opened offline may join a passive overview that started before
+  // connectivity was lost. Its later projection read must also stay passive.
+  const release = Promise.withResolvers()
+  let held = false
+  const personalActivity = []
+  const observePersonal = request => {
+    const url = new URL(request.url())
+    if (overview(url) && url.searchParams.get('personal') === '1') {
+      personalActivity.push(request.headers()['x-session-activity'] ?? null)
+    }
+  }
+  await a.route(overview, async route => {
+    if (new URL(route.request().url()).searchParams.get('personal') === '1') return route.continue()
+    const response = await route.fetch()
+    held = true
+    await release.promise
+    await route.fulfill({ response })
+  })
+  a.on('request', observePersonal)
+  const panel = a.getByRole('dialog', { name: 'Мої розрахунки' })
+  try {
+    const { room: currentRoom } = await call(owner, path)
+    await call(owner, path + '/rename', 'POST', { name: 'Browser live smoke updated',
+      actorVersion: currentRoom.membershipVersion, nameRevision: currentRoom.nameRevision })
+    await until(() => held, 'held passive overview')
+    await owner.context.setOffline(true)
+    await a.getByRole('button', { name: 'Мої розрахунки', exact: true }).click()
+    await owner.context.setOffline(false)
+    release.resolve()
+    await panel.getByText('Мені переказати').waitFor()
+    assert.ok(personalActivity.length > 0, 'Reconnect obtains the current personal projection')
+    assert.ok(personalActivity.every(value => value === null), 'An offline open must not mark the reconnect as explicit')
+  } finally {
+    release.resolve()
+    a.off('request', observePersonal)
+    await owner.context.setOffline(false)
+    await a.unroute(overview)
+  }
+  await a.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  checks.push('opening personal calculations offline during a passive read keeps the reconnect passive')
+
   await call(owner,path + '/delete','POST')
   await until(async () => !await has(b,'Final draft') && !await has(b,'Browser live smoke') &&
     (await b.locator('dialog[open]').count()) === 0,'deletion clears open draft and room')
@@ -351,15 +351,15 @@ try {
   }, returningIntent)
   const hostPage = await returningHost.context.newPage({ viewport: { width: 900, height: 800 } })
   await hostPage.goto(runtime.origin + '/rooms/' + returningRoom.room.id)
-  const actions = hostPage.getByRole('group', { name: 'Додати учасників' })
+  const actions = hostPage.getByRole('group', { name: 'Учасники кімнати' })
   const invite = actions.getByRole('button', { name: 'Запросити друзів' })
-  await actions.getByRole('button', { name: 'Додати людину' }).waitFor()
+  await actions.getByRole('button', { name: /^Люди,/ }).waitFor()
   assert.ok((await invite.boundingBox()).width < (await actions.boundingBox()).width)
   await call(returningHost, returningPath + '/settlements', 'POST',
     { confirmed: true, selection: [{ expenseId: returningExpense.id, expectedRevision: returningExpense.revision }] }, returningIntent)
-  await actions.getByRole('button', { name: 'Додати людину' }).waitFor({ state: 'hidden' })
   await invite.waitFor({ state: 'hidden' })
   await hostPage.getByRole('button', { name: /^Люди,/ }).click()
+  assert.equal(await hostPage.getByRole('button',{name:'Додати людину'}).count(),0)
   await hostPage.getByRole('button', { name: 'Запросити · Late guest' }).waitFor()
   const memberPage = await returningGuest.context.newPage({ viewport: { width: 320, height: 800 } })
   await memberPage.goto(runtime.origin + '/rooms/' + returningRoom.room.id)
@@ -522,7 +522,7 @@ try {
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result, null, 2))
   if (process.env.SPLITPARTY_MANUAL === '1') {
-    const landing = await (await browser.newContext()).newPage()
+    const landing = await (await browser.newContext({ locale: 'uk-UA' })).newPage()
     await landing.goto(runtime.origin)
     console.log('Local manual fixture: ' + runtime.origin + '. Keep the new landing window visible (4/5).')
     console.log('In the Member window, return home and create one room. Click back into the landing window: expect 3/5 without reload.')

@@ -101,7 +101,8 @@ async (page) => {
     await owner.goto(base + '/rooms/' + room.id)
     await role(owner, 'heading', room.name).waitFor()
     check((await api(other, path + '/participants', 'POST', { displayName: 'Сторонній' })).status() === 404, 'Outsider cannot add people')
-    const people = await openRoomDialog(owner, 'Додати людину')
+    const people = await openRoomDialog(owner, 'Люди')
+    await role(people, 'button', 'Додати людину').click()
     const additions = []
     await drop(owner, path + '/participants', additions)
     await role(people, 'textbox', 'Ім’я або нікнейм').fill('Мая')

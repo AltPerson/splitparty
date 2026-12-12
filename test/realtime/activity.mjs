@@ -174,8 +174,9 @@ try {
     for (const client of watched) assert.equal(await notices(client).count(),0)
   })
   await measure('free profile and join', async () => {
+    await a.page.getByRole('button',{name:/^Люди,/}).click()
     await a.page.getByRole('button',{name:'Додати людину',exact:true}).click()
-    const addPerson = a.page.getByRole('dialog',{name:'Додати людину'})
+    const addPerson = a.page.getByRole('dialog',{name:'Люди'})
     await addPerson.getByRole('textbox').fill('Free name')
     await addPerson.getByRole('button',{name:'Додати',exact:true}).click()
     await addPerson.getByRole('status').filter({hasText:'Людину додано.'}).waitFor({state:'attached'})

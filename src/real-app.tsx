@@ -822,7 +822,7 @@ function RoomInvitation({ guest, id }: { guest: string; id: string }) {
     <p role="status">{copy("Завантажуємо запрошення…", "Loading invitation…")}</p>
 }
 
-type RoomDialog = 'invite' | 'add-person' | 'people'
+type RoomDialog = 'invite' | 'people'
 type RoomNameDraft = { previous: string; value: string; actorVersion: number; nameRevision: number }
 
 function roomNameDraft(room: Membership): RoomNameDraft | undefined {
@@ -1004,31 +1004,28 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
             </div>
           </div>
           {renameError && <p className="field-error" role="alert">{renameError}</p>}
-          <button className="button quiet live-room-people" type="button"
-            aria-label={copy(
-              `Люди, ${participantCount(activeCount)}. Зайнято профілів: ${participants.length} з ${retainedRoomProfileLimit}`,
-              `People, ${participantCount(activeCount, 'en')}. Profiles used: ${participants.length} of ${retainedRoomProfileLimit}`,
-            )}
-            aria-haspopup="dialog" onClick={(event) => {
-              event.currentTarget.focus()
-              setDialog('people')
-              void refreshPeople()
-            }}>
-            <Icon name="people" size={19} /> <span>{participants.length}/{retainedRoomProfileLimit}</span>
-          </button>
         </div>
         <span className="illustration gathering-art" aria-hidden="true" />
       </div>
-      {canInvite && <div className="room-join-actions" role="group" aria-label={copy("Додати учасників", "Add participants")}>
-        <button className="button room-invite-action" type="button" aria-haspopup="dialog"
-          onClick={(event) => { event.currentTarget.focus(); setDialog('invite') }}>
-          <Icon name="link" size={18} /> {copy('Запросити друзів', 'Invite friends')}
+      <div className="room-join-actions" role="group" aria-label={copy("Учасники кімнати", "Room participants")}>
+        <button className="button live-room-people" type="button"
+          aria-label={copy(
+            `Люди, ${participantCount(activeCount)}. Зайнято профілів: ${participants.length} з ${retainedRoomProfileLimit}`,
+            `People, ${participantCount(activeCount, 'en')}. Profiles used: ${participants.length} of ${retainedRoomProfileLimit}`,
+          )}
+          aria-haspopup="dialog" onClick={(event) => {
+            event.currentTarget.focus()
+            setDialog('people')
+            void refreshPeople()
+          }}>
+          <Icon name="people" size={19} /> {copy('Люди', 'People')} · <span>{participants.length}/{retainedRoomProfileLimit}</span>
         </button>
-        {canAddProfile && <button className="button room-add-person-action" type="button" aria-haspopup="dialog"
-          onClick={(event) => { event.currentTarget.focus(); setDialog('add-person') }}>
-          <Icon name="addPerson" size={18} /> {copy('Додати людину', 'Add a person')}
+        {canInvite && <button className="button room-invite-action" type="button" aria-haspopup="dialog"
+          aria-label={copy('Запросити друзів', 'Invite friends')}
+          onClick={(event) => { event.currentTarget.focus(); setDialog('invite') }}>
+          <Icon name="link" size={18} /> {copy('Запросити', 'Invite')}
         </button>}
-      </div>}
+      </div>
       {canInvite && !canAddProfile && <p role="status" className="muted">{copy("Усі місця зайняті. Вільні профілі та профілі колишніх учасників теж враховуються.", "All slots are full, including free profiles and profiles of former participants.")}</p>}
       {renameRefreshPending && <QueryProblem error={readError} busy={fetching} retry={(event) => void retryRoomRead(event.currentTarget)}
         savedNotice={renameRefreshPending ? copy("Назву збережено. Не вдалося оновити кімнату.", "Room name saved. Could not refresh the room.") : undefined} />}
@@ -1036,6 +1033,8 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
       <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError} roomRetryShown={renameRefreshPending} historyError={historyError} fetching={fetching} refreshRoom={refresh} showHistory={showHistory} refreshHistory={refreshHistory} personal={personal} refreshOnWake={!(transfer && qrVisible)} />
       {dialog === 'people' && <Sheet title={copy("Люди", "People")} closingDisabled={dialogBusy} onClose={() => setDialog(null)}>
         {() => <div className="form-stack">
+          {active && !data.finalizedCount && <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite}
+            available={canAddProfile && peopleStatus === 'ready'} onBusy={setPendingRoomAction} />}
           <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite} finalized={data.finalizedCount > 0} />
           {peopleStatus === 'loading' && <p role="status">{copy("Оновлюємо список…", "Refreshing the list…")}</p>}
           {(peopleStatus === 'error' || peopleStatus === 'retrying') && <>
@@ -1047,9 +1046,6 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
       </Sheet>}
       {dialog === 'invite' && canInvite && <Sheet title={copy("Запросити друзів", "Invite friends")} onClose={() => setDialog(null)}>
         {() => <RoomInvitation guest={guest} id={room.id} />}
-      </Sheet>}
-      {dialog === 'add-person' && !data.finalizedCount && <Sheet title={copy("Додати людину", "Add a person")} variant="compact" closingDisabled={dialogBusy} onClose={() => setDialog(null)}>
-        {() => <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite} onBusy={setPendingRoomAction} />}
       </Sheet>}
       {transfer && <RecoveryDialog guest={guest} onClose={() => { setTransfer(false); profileAccessButton.current?.focus() }} onSessionLost={onSessionLost}
         qrVisible={qrVisible} onQrVisible={onQrVisible} />}

@@ -210,13 +210,15 @@ function RenameFreeProfile({ guest, room, subject, refresh }: {
   </>
 }
 
-export function AddRoomPerson({ guest, data, refresh, onBusy }: {
+export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
+  available: boolean
   guest: string; data: RoomDetails; refresh: Refresh; onBusy: (action?: RoomAction) => void
 }) {
   const language = useLanguage()
   const copy = useCopy()
   const { room } = data
   const [name, setName] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const [added, setAdded] = useState(false)
   const cooldown = useRef<number | undefined>(undefined)
   const operation = useRoomOperation(refresh, onBusy)
@@ -235,7 +237,7 @@ export function AddRoomPerson({ guest, data, refresh, onBusy }: {
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!open || !hasSpace || operation.blocked || cooldown.current !== undefined) return
+    if (!available || !open || !hasSpace || operation.blocked || cooldown.current !== undefined) return
     const profile = newParticipantName(name)
     if (!profile) { operation.setError(copy("Введи ім’я до 80 символів.", "Enter a name of up to 80 characters.")); return }
     operation.submit(async () => {
@@ -249,11 +251,16 @@ export function AddRoomPerson({ guest, data, refresh, onBusy }: {
     }, (latest) => uncertainParticipantAddition(latest, profile.normalized, language), confirmAddition)
   }
 
+  if (!expanded) return hasSpace ? <button type="button" className="button room-add-person-action"
+    disabled={!available} aria-expanded={false} onClick={() => setExpanded(true)}>
+    <Icon name="addPerson" size={18} /> {copy("Додати людину", "Add a person")}
+  </button> : null
+
   return <form className="form-stack" onSubmit={add}>
     {open && hasSpace ? <>
-      <ParticipantNameField value={name} onChange={(event) => setName(event.target.value)}
+      <ParticipantNameField autoFocus value={name} onChange={(event) => setName(event.target.value)}
         maxLength={80} readOnly={operation.busy} required />
-      <button className="button primary" type="submit" disabled={operation.blocked}
+      <button className="button primary" type="submit" disabled={!available || operation.blocked}
         aria-busy={operation.writing || undefined} aria-disabled={added || undefined} data-action-confirmed={added || undefined}>
         {added ? <><Icon name="check" size={16} /> {copy("Додано", "Added")}</> : copy("Додати", "Add")}
       </button>

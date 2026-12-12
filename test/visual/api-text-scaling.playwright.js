@@ -87,7 +87,7 @@ async (page) => {
     const sealed = await add('В'.repeat(160))
     await add('Витрата з округленням', [room.participantId, participantId, third])
     await show(tab, base + '/rooms/' + room.id)
-    await button(tab, 'Вже пораховані · 0').waitFor()
+    await button(tab, 'Додати витрату').waitFor()
     await checkFit(tab, 'room')
     await tab.screenshot({ path: 'room-text-200-320.png' })
 
@@ -98,14 +98,15 @@ async (page) => {
     for (const [action, title] of [
       ['Видалити кімнату', 'Видалити кімнату?'],
       ['Запросити друзів', 'Запросити друзів'],
-      ['Додати людину', 'Додати людину'],
+      ['Додати людину', 'Люди'],
       ['Додати витрату', 'Додати витрату'],
     ]) {
+      if (title === 'Люди') await tab.getByRole('button',{name:/^Люди,/}).click()
       await button(tab, action).press('Enter')
       const sheet = dialog(title)
       await sheet.waitFor()
       if (title === 'Запросити друзів') await sheet.locator('code').first().waitFor()
-      if (title === 'Додати людину') {
+      if (action === 'Додати людину') {
         const name = sheet.getByRole('textbox', { name: 'Ім’я або нікнейм' })
         await button(sheet, 'Закрити вікно').focus()
         await tab.keyboard.press('Tab')
