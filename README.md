@@ -21,29 +21,39 @@ The app supports English and Ukrainian, four room currencies (UAH, EUR, USD and 
 <h3 align="center">Home Page 🏡</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/home.svg" width="700" alt="Home page on desktop and mobile">
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-desktop.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-desktop.jpg" width="463" alt="Home page — desktop screenshot"></a>
+  &nbsp;
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-mobile.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/home-mobile.jpg" width="180" alt="Home page — mobile screenshot"></a>
 </p>
 
 <h3 align="center">Shared Room 👥</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/room.svg" width="700" alt="Shared room on desktop and mobile">
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-desktop.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-desktop.jpg" width="506" alt="Shared room — desktop screenshot"></a>
+  &nbsp;
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-mobile.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/room-mobile.jpg" width="180" alt="Shared room — mobile screenshot"></a>
 </p>
 
 <h3 align="center">Add an Expense 🧾</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/add-expense.svg" width="700" alt="Expense editor on desktop and mobile">
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-desktop.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-desktop.jpg" width="506" alt="Expense editor — desktop screenshot"></a>
+  &nbsp;
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-mobile.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/add-expense-mobile.jpg" width="180" alt="Expense editor — mobile screenshot"></a>
 </p>
 
 <h3 align="center">Settlement Preview 🧮</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/settlement.svg" width="700" alt="Settlement preview on desktop and mobile">
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-desktop.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-desktop.jpg" width="506" alt="Settlement preview — desktop screenshot"></a>
+  &nbsp;
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-mobile.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settlement-mobile.jpg" width="180" alt="Settlement preview — mobile screenshot"></a>
 </p>
 
 <h3 align="center">Final Settlement ✅</h3>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AltPerson/splitparty/95d7dd230ebd63d1f157a1c6e3a61578989915a7/gallery/settled-room.svg" width="700" alt="Final settlement on desktop and mobile">
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-desktop.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-desktop.jpg" width="506" alt="Final settlement — desktop screenshot"></a>
+  &nbsp;
+  <a href="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-mobile.jpg"><img src="https://raw.githubusercontent.com/AltPerson/splitparty/7ee64ca422013e0b9ebe7402b7f79823bf0ac50f/images/settled-room-mobile.jpg" width="180" alt="Final settlement — mobile screenshot"></a>
 </p>
