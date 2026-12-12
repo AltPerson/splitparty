@@ -43,7 +43,7 @@ export interface RoomDetails { finalizedCount?: number; room: Membership; partic
 })[] }
 type ExpenseUsage = { additions: number; edits: number }
 export type RoomOverview = RoomDetails & { syncRevision?: number; pending: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage; expenseLoadError?: ApiError; history?: HistorySnapshot; personal?: Calculation }
-export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: RoomOverview; readCount: number }) => Promise<RoomOverview>
+export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: RoomOverview; readCount: number }, options?: { retry: false }) => Promise<RoomOverview>
 type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
 export type HistorySnapshot = ActiveSnapshot & { guest: string; rounds: SettlementRound[]; finalized: RoomExpense[] }
 export interface Invitation { invitationUrl: string; joinCode: string }

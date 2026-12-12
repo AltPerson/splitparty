@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy } from './language'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError, isAmbiguousWrite, matchesExpenseBalances, sameSettlementSelection } from './api'
-import type { HistorySnapshot, Membership, RoomDetails, RoomExpense, SettlementRound } from './api'
+import { api, ApiError, isAmbiguousWrite, matchesExpenseBalances, sameRoomViewer, sameSettlementSelection } from './api'
+import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, SettlementRound } from './api'
 import { useRoomMoney } from './room-currency'
 import type { DemoPerson } from './demo'
 import { CalculationPreview, ExpenseHistory, hasExpenseParticipants } from './expenses'
@@ -12,7 +12,6 @@ import { useNotifications } from './notifications'
 import type { NotificationEvent } from './notification-events'
 import { useMounted } from './use-mounted'
 
-type RefreshRoom = () => Promise<RoomDetails>
 export type SettlementAttempt = { expenses?: readonly RoomExpense[] }
 type Reconciliation = { message: string; expenses: readonly RoomExpense[]; rounds: SettlementRound[] }
 
@@ -20,7 +19,9 @@ const selectionOf = (expenses: readonly RoomExpense[]) =>
   expenses.map(({ id, revision }) => ({ expenseId: id, expectedRevision: revision }))
 const pending = ({ deletedAt, settlementRoundId }: RoomExpense) => deletedAt === null && settlementRoundId === null
 const selectionConflict = (error: unknown) => error instanceof ApiError &&
-  ['settlement_selection_conflict', 'settlement_expense_not_found', 'room_closed', 'room_not_found'].includes(error.code)
+  ['settlement_selection_conflict', 'settlement_expense_not_found'].includes(error.code)
+const accessLost = (error: unknown) => error instanceof ApiError &&
+  ([401, 403].includes(error.status) || ['identity_changed', 'room_not_found', 'room_closed', 'beta_finalized'].includes(error.code))
 
 function groupHistory(expenses: readonly RoomExpense[], rounds: readonly SettlementRound[]) {
   const groups = new Map(rounds.map((round) => [round.id, { round, expenses: [] as RoomExpense[] }]))
@@ -63,20 +64,24 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
   </div>
 }
 
-export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, expenses, onClose, onAttempt, onSaved,
+export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, finalized, roomUnavailable, onClose, onAttempt, onSaved,
   refreshRoom, refreshHistory }: {
   guest: string; room: Membership; roster: DemoPerson[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
-  expenses: readonly RoomExpense[]; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
+  expenses: readonly RoomExpense[]; finalized: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
   onSaved: (expenses: readonly RoomExpense[], finish: (event: NotificationEvent) => (() => void) | undefined) => Promise<() => void>
-  refreshRoom: RefreshRoom; refreshHistory: () => Promise<HistorySnapshot>
+  refreshRoom: RefreshOverview; refreshHistory: () => Promise<HistorySnapshot>
 }) {
   const money = useRoomMoney()
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const { begin } = useNotifications()
+  const openedRoom = useRef(room).current
+  const [{ snapshot, refreshCount }, setSelection] = useState({ snapshot: initialSnapshot, refreshCount: 0 })
+  const summary = useRef<HTMLParagraphElement>(null)
+  const [accessFailure, setAccessFailure] = useState('')
   const [attempt, setAttempt] = useState(recovery)
   const [result, setResult] = useState<Reconciliation>()
-  const [pendingAction, setPendingAction] = useState<'finalize' | 'review' | 'roster' | 'preview'>()
+  const [pendingAction, setPendingAction] = useState<'finalize' | 'review' | 'roster' | 'preview' | 'refresh'>()
   const busy = Boolean(pendingAction)
   const closingAfterWrite = useRef(false)
   const [error, setError] = useState('')
@@ -85,6 +90,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
   const mounted = useMounted()
   const selection = selectionOf(snapshot ?? [])
   const rosterMissing = snapshot?.some(({ payerId, consumerIds }) => !hasExpenseParticipants(roster, payerId, consumerIds))
+  useLayoutEffect(() => {
+    if (refreshCount > 0) summary.current?.focus({ preventScroll: true })
+  }, [refreshCount])
   const byId = new Map(expenses.map((expense) => [expense.id, expense]))
   const changes = snapshot?.flatMap((saved) => {
     const current = byId.get(saved.id)
@@ -94,30 +102,27 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
   }) ?? []
   const changed = changes.length > 0 || (snapshot !== undefined && expenses.filter(pending).length !== snapshot.length)
   const closed = room.closedAt !== null
+  const viewerChanged = !sameRoomViewer(openedRoom, room)
   const preview = useQuery({
     queryKey: [...settlementRoundsKey(guest, room.id), 'preview', selection, snapshot?.map(({ allocationPolicy }) => allocationPolicy),
-      room.membershipVersion, room.rosterVersion],
-    enabled: Boolean(snapshot && !attempt && !closed && !changed && !invalidated),
+      room.membershipVersion, room.rosterVersion, refreshCount],
+    enabled: Boolean(snapshot?.length && !attempt && !closed && !finalized && !viewerChanged &&
+      !roomUnavailable && !accessFailure && !changed && !invalidated),
     refetchOnMount: 'always',
     retry: false,
     queryFn: async ({ signal }) => {
-      try {
-        const response = await guestSession.scoped(guest, (actor) => api.previewSettlement(actor, room.id, selection, signal, room), signal)
-        if (!snapshot || !matchesExpenseBalances(snapshot, response.balances)) {
-          throw new ApiError(200, 'invalid_response')
-        }
-        if (rosterMissing) await Promise.allSettled([refreshRoom()])
-        return response
-      } catch (failure) {
-        if (!signal.aborted && selectionConflict(failure)) await Promise.allSettled([refreshHistory()])
-        throw failure
-      }
+      const response = await guestSession.scoped(guest, (actor) => api.previewSettlement(actor, room.id, selection, signal, room), signal)
+      if (!snapshot || !matchesExpenseBalances(snapshot, response.balances)) throw new ApiError(200, 'invalid_response')
+      if (rosterMissing) await Promise.allSettled([refreshRoom()])
+      return response
     },
   })
+  const blocked = closed || finalized || viewerChanged || Boolean(accessFailure) || accessLost(preview.error)
   const obsolete = invalidated || changed || selectionConflict(preview.error)
-  const checkingPreview = !busy && !closed && !obsolete && !preview.isError && preview.isFetching
-  const canFinalize = room.isOrganizer && snapshot && !attempt && !busy && !closed && !obsolete && !rosterMissing &&
-    preview.isSuccess && preview.isFetchedAfterMount && !preview.isFetching
+  const needsRefresh = obsolete || roomUnavailable
+  const checkingPreview = !busy && !blocked && !obsolete && !preview.isError && preview.isFetching
+  const canFinalize = room.isOrganizer && Boolean(snapshot?.length) && !attempt && !busy && !blocked && !roomUnavailable &&
+    !obsolete && !rosterMissing && preview.isSuccess && preview.isFetchedAfterMount && !preview.isFetching
 
   async function run(kind: NonNullable<typeof pendingAction>, action: () => Promise<void>) {
     if (lock.current) return
@@ -131,6 +136,32 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
         setPendingAction(undefined)
       }
     }
+  }
+
+  function refreshSelection() {
+    if (blocked || !needsRefresh) return
+    void run('refresh', async () => {
+      setInvalidated(true)
+      try {
+        if (!navigator.onLine) {
+          setError(copy("Не вдалося оновити підрахунок. Спробуй ще раз.", "Could not refresh the settlement. Try again."))
+          return
+        }
+        const current = await refreshRoom(undefined, { retry: false })
+        if (!mounted.current) return
+        if (!sameRoomViewer(openedRoom, current.room)) throw new ApiError(409, 'identity_changed')
+        if (current.room.closedAt !== null) throw new ApiError(409, 'room_closed')
+        if (current.finalizedCount) throw new ApiError(409, 'beta_finalized')
+        if (current.expenseLoadError) throw current.expenseLoadError
+        // A fresh key requires a server preview even if a previous selection had identical revisions.
+        setSelection(previous => ({ snapshot: current.pending, refreshCount: previous.refreshCount + 1 }))
+        setInvalidated(false)
+      } catch (failure) {
+        if (!mounted.current) return
+        if (accessLost(failure)) setAccessFailure(apiMessage(failure))
+        else setError(copy("Не вдалося оновити підрахунок. Спробуй ще раз.", "Could not refresh the settlement. Try again."))
+      }
+    })
   }
 
   async function reconcile(uncertain: SettlementAttempt) {
@@ -193,7 +224,8 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
         } else {
           if (!(failure instanceof ApiError && failure.code === 'identity_changed')) onAttempt()
           setInvalidated(true)
-          setError(apiMessage(failure))
+          if (accessLost(failure)) setAccessFailure(apiMessage(failure))
+          else setError(apiMessage(failure))
           await Promise.allSettled([refreshHistory()])
         }
         return
@@ -236,7 +268,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
             try { await refreshRoom() }
             catch { setError(copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")) }
           })}>{copy("Оновити список людей", "Refresh participant list")}</button>
-        </div> : <CalculationPreview all expenses={snapshot} roster={roster} viewer={room.participantId} />}
+        </div> : <CalculationPreview all expenses={snapshot} roster={roster} viewer={room.participantId} summaryRef={summary} />}
         <p className="calculation-warning"><Icon name="lock" size={18} /> {room.isOrganizer
           ? copy("Це єдиний підрахунок у кімнаті. Після підтвердження додавати чи змінювати витрати буде неможливо.", "This is the room’s only settlement. Once confirmed, expenses can no longer be added or changed.")
           : copy("Підрахунок підтверджує організатор кімнати.", "The room organizer confirms the settlement.")}</p>
@@ -244,10 +276,18 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
           {copy("У вибраних витратах є люди, які вже вийшли з кімнати (", "Some people in the selected expenses have left the room (")}{preview.data.departedNames.map((name, index) =>
             <span key={name}>{index > 0 && ', '}<bdi>{name}</bdi></span>)}{copy("). Їхні частки залишаться в розрахунках.", "). Their shares will remain in the settlement.")}
         </p> : null}
-        {!busy && (closed ? <p role="alert">{copy("Кімнату закрито.", "The room is closed.")}</p> : obsolete ? <p role="alert">
-          {error || copy("Вибрані витрати змінилися. Перевір список і відкрий новий підрахунок.", "The selected expenses have changed. Check the list and start a new settlement.")}
-        </p> : null)}
-        {!closed && !obsolete && (preview.isError || pendingAction === 'preview') && <div className="form-stack">
+        {!busy && blocked && <p role="alert">{accessFailure || (accessLost(preview.error) ? apiMessage(preview.error) :
+          apiMessage(new ApiError(409, closed ? 'room_closed' : finalized ? 'beta_finalized' : 'membership_changed')))}</p>}
+        {!blocked && needsRefresh && <div className="form-stack">
+          <p role="alert">{error || (roomUnavailable
+            ? copy("Не вдалося оновити дані кімнати.", "Could not refresh the room.")
+            : copy("Вибрані витрати змінилися. Онови підрахунок і перевір нові суми.", "The selected expenses have changed. Refresh the settlement and review the new amounts."))}</p>
+          <button className="button settlement-refresh" type="button" aria-disabled={busy || undefined}
+            aria-busy={pendingAction === 'refresh' || undefined} onClick={refreshSelection}>
+            {copy("Оновити підрахунок", "Refresh settlement")}
+          </button>
+        </div>}
+        {!blocked && !needsRefresh && (preview.isError || pendingAction === 'preview') && <div className="form-stack">
           {!busy && <p role="alert">{copy("Не вдалося перевірити вибрані витрати.", "Could not verify the selected expenses.")} {apiMessage(preview.error)}</p>}
           <button className="button soft" type="button" disabled={busy || preview.isFetching} aria-busy={pendingAction === 'preview' || undefined}
             onClick={() => void run('preview', async () => { await preview.refetch() })}>{copy("Повторити перевірку", "Try again")}</button>
@@ -261,7 +301,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot, recovery, 
             onClick={() => finalize(closeAfter)}>{copy("Підтвердити розрахунок", "Confirm settlement")}</button>}
         </div>
       </>}
-      {!busy && error && (attempt || (!closed && !obsolete)) && <p className="field-error" role="alert">{error}</p>}
+      {!busy && error && (attempt || (!blocked && !needsRefresh)) && <p className="field-error" role="alert">{error}</p>}
     </div>}
   </Sheet>
 }

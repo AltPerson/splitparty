@@ -152,9 +152,9 @@
 .live-room-people svg { color: var(--sg-text-muted); }
 .room-join-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin-block-end: .85rem; }
 .room-join-actions > :only-child { grid-column: 1 / -1; }
-.room-join-actions .button { padding-inline: .6rem; min-block-size: 3rem; border-radius: .85rem; }
+.room-join-actions .button, .settlement-refresh { padding-inline: .6rem; min-block-size: 3rem; border-radius: .85rem; }
 .room-invite-action { --action-bg: var(--sg-sage); --action-hover: var(--sg-picker-selected); color: var(--sg-success-text); }
-.room-add-person-action { --action-bg: var(--sg-surface); --action-hover: var(--sg-neutral); border-color: var(--sg-border); }
+.room-add-person-action, .settlement-refresh { --action-bg: var(--sg-surface); --action-hover: var(--sg-neutral); border-color: var(--sg-border); }
 .live-room-close { --action-bg: var(--sg-surface-peach); }
 /* Keep the empty state and its actions in flow even when the header wraps. */
 .workspace-live-room > .expense-section:has(> .empty) { flex-shrink: 0; }
@@ -169,7 +169,7 @@
 .room-skeleton-actions span { block-size: 3rem; border-radius: .75rem; background: var(--sg-border); }
 @media (max-width: 27rem) {
   .live-room-heading .gathering-art { display: none; }
-  .room-join-actions .button { padding-inline: .4rem; font-size: .82rem; }
+  .room-join-actions .button, .settlement-refresh { padding-inline: .4rem; font-size: .82rem; }
 }
 .live-expense-destinations > :where(p) { font-size: .8rem; }
 .room-destination.expense-remaining {

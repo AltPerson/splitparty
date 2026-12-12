@@ -18,6 +18,7 @@ const browser = await chromium.launch({ headless: process.env.SPLITPARTY_HEADED 
   ...(process.env.SPLITPARTY_BROWSER_EXECUTABLE ? { executablePath: process.env.SPLITPARTY_BROWSER_EXECUTABLE } : {}) })
 let runtime
 const checks = [], errors = []
+const settlementRefreshCosts = []
 
 async function until(predicate, label, timeout = 10_000) {
   const deadline = Date.now() + timeout
@@ -55,7 +56,7 @@ try {
       if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready[i]++
     }))
   }
-  b.on('request', request => { if (request.method() !== 'GET') writes.push({ url: request.url(), method: request.method() }) })
+  b.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname !== path + '/settlements/preview') writes.push({ url: request.url(), method: request.method() }) })
   await Promise.all([a, b].map(page => page.goto(runtime.origin + '/rooms/' + room)))
   await until(() => ready.every(count => count > 0), 'two authenticated browser subscriptions')
   for (const page of [a, b]) {
@@ -172,37 +173,119 @@ try {
   assert.equal(writes.length, 0, 'The draft must never submit automatically')
   await remove(lastFilled)
   await until(async () => !await save.isDisabled(), '50→49 slots enable the same draft')
+  await draft.getByRole('button', { name: 'Змінити платника' }).click()
+  const payerPicker = b.getByRole('dialog', { name: 'Хто оплатив?' })
+  await payerPicker.getByRole('radio', { name: 'Owner' }).check()
+  await payerPicker.getByRole('button', { name: 'Готово' }).click()
+  await payerPicker.waitFor({state:'hidden'})
+  await draft.getByRole('button', { name: 'Додати до витрати' }).click()
+  const picker = b.getByRole('dialog', { name: 'Хто ділить витрату?' })
+  await picker.getByRole('checkbox', { name: 'Owner' }).uncheck()
+  await call(owner, path + '/participants', 'POST', { displayName: 'While editing' })
+  const newcomer = await actor()
+  await call(newcomer, '/api/invitations/join', 'POST', { token: created.invitationUrl.split('#')[1], displayName: 'New guest' })
+  for (const name of ['While editing', 'New guest', 'Owner']) {
+    assert.equal(await picker.getByRole('checkbox', { name, exact: true }).isChecked(), false)
+  }
+  assert.equal(await picker.getByRole('checkbox', { name: 'Я', exact: true }).isChecked(), true)
+  await picker.getByRole('button', { name: 'Готово' }).click()
+  await picker.waitFor({state:'hidden'})
+  assert.equal(await description.inputValue(), 'My kept draft')
+  assert.equal(await amount.inputValue(), '17,50')
+  checks.push('an open picker sees new free and joined profiles without changing the selected payer or consumers')
+
   const previewButton = a.getByRole('button', { name: /^Порахувати всі/ })
   const previewDialog = a.getByRole('dialog', { name: 'Порахувати всі витрати?' })
   const confirmFinal = previewDialog.getByRole('button', { name: 'Підтвердити розрахунок' })
+  const refreshPreview = previewDialog.getByRole('button', { name: 'Оновити підрахунок' })
+  const previewList = previewDialog.getByRole('list', {name:'Усі витрати'})
   await previewButton.click()
   await until(() => confirmFinal.isEnabled(), 'organizer reviews all 49 pending expenses')
+  const originalDialog = await previewDialog.elementHandle()
   const finalPosts = () => runtime.requests.filter(request => request.method === 'POST' && request.path === path + '/settlements').length
   const postsBeforeAdd = finalPosts()
   await save.click()
-  await draft.waitFor({ state: 'hidden' })
+  await draft.waitFor({ state: 'hidden', timeout: 8000 })
   await previewDialog.getByRole('alert').filter({hasText:'Вибрані витрати змінилися'}).waitFor()
   assert.equal(await confirmFinal.isDisabled(), true)
   assert.equal(finalPosts(), postsBeforeAdd)
-  await a.keyboard.press('Escape')
-  await previewDialog.waitFor({state:'hidden'})
-  await previewButton.click()
-  await previewDialog.getByRole('list', {name:'Усі витрати'}).getByText('My kept draft', {exact:true}).waitFor()
-  await until(() => confirmFinal.isEnabled(), 'all expenses including the new one can be confirmed')
+
+  let failedReadAttempts = 0
+  const failure = route => {
+    failedReadAttempts++
+    return route.fulfill({status:503, json:{error:{code:'expense_operation_failed'}}})
+  }
+  await a.route(overview, failure)
+  await refreshPreview.click()
+  await previewDialog.getByRole('alert').filter({hasText:'Не вдалося оновити підрахунок'}).waitFor()
+  assert.equal(failedReadAttempts, 1)
+  assert.equal(await confirmFinal.isDisabled(), true)
+  assert.equal(await previewList.getByText('My kept draft', {exact:true}).count(), 0)
   assert.equal(finalPosts(), postsBeforeAdd)
+  await a.unroute(overview, failure)
+
+  async function refreshSettlement(label) {
+    const before = runtime.requests.length
+    await refreshPreview.evaluate(button => { button.click(); button.click() })
+    await until(() => confirmFinal.isEnabled(), label)
+    const calls = runtime.requests.slice(before).filter(request =>
+      overview(new URL(request.path, runtime.origin)) || request.path === path + '/settlements/preview')
+    assert.deepEqual(calls.map(({method}) => method), ['GET','POST'])
+    settlementRefreshCosts.push({ label, calls: calls.map(({method,meter}) => ({method,meter})) })
+    assert.equal(await originalDialog.evaluate(dialog => dialog.open && dialog.isConnected), true)
+    assert.equal(await previewDialog.locator('.confirm-total').evaluate(el => el.ownerDocument.activeElement === el), true)
+    assert.equal(finalPosts(), postsBeforeAdd)
+  }
+  await refreshSettlement('refresh after concurrent addition')
+  await previewList.getByText('My kept draft', {exact:true}).waitFor()
+
+  await call(owner, path + '/expenses/' + edited.id, 'PATCH',
+    { ...fields, description: 'Latest supper', amount: 16800, expectedRevision: edited.revision }, await intent())
+  const deleted = (await call(owner, path + '/expenses?include=active')).expenses.find(expense => expense.description === 'Recovered signal')
+  await remove(deleted)
+  await refreshPreview.waitFor()
+  assert.equal(await confirmFinal.isDisabled(), true)
+  await until(async () => !await a.locator('.expense-section').getByText('Recovered signal', {exact:true}).count(), 'deletion arrives before refresh')
+  await refreshSettlement('refresh after concurrent edit and deletion')
+  await previewList.getByText('Latest supper', {exact:true}).waitFor()
+  assert.equal(await previewList.getByText('Recovered signal', {exact:true}).count(), 0)
   await a.keyboard.press('Escape')
   await previewDialog.waitFor({state:'hidden'})
-  checks.push('a new expense from another member disables a stale all-expenses confirmation; reopening includes it without a final POST')
+  checks.push('the same settlement dialog refreshes added, edited and deleted expenses, retries failed reads and never auto-finalizes')
   await until(() => has(b, 'My kept draft'), 'explicit save visible')
   assert.deepEqual(writes, [{ url: runtime.origin + path + '/expenses', method: 'POST' }])
+  const stored = (await call(owner, path + '/expenses?include=active')).expenses.find(expense => expense.description === 'My kept draft')
+  const storedRoster = await call(owner, path)
+  assert.equal(stored.amount,1750)
+  assert.equal(stored.payerId,created.room.participantId)
+  assert.deepEqual(stored.consumerIds,[storedRoster.participants.find(person => person.displayName === 'Member').id])
   assert.equal(await runtime.db.prepare('SELECT count(*) AS n FROM expenses WHERE room_id=? AND description=?')
     .bind(room, 'My kept draft').first('n'), 1)
   checks.push('50→49 slots preserve draft fields and commit exactly one explicit save')
 
-  await remove(edited)
-  await until(() => has(b, '1/50'), 'free slot before final draft')
+  const memberPreview = b.getByRole('dialog', { name: 'Попередній підрахунок' })
+  const memberList = memberPreview.getByRole('list', { name: 'Усі витрати' })
+  await b.getByRole('button', { name: 'Переглянути підрахунок' }).click()
+  await memberList.getByText('Latest supper', { exact: true }).waitFor()
+  const memberDialog = await memberPreview.elementHandle()
+  const latest = (await call(owner, path + '/expenses?include=active')).expenses.find(expense => expense.id === edited.id)
+  await call(owner, path + '/expenses/' + edited.id, 'PATCH',
+    { ...fields, description: 'Supper updated for everyone', amount: 19200, expectedRevision: latest.revision }, await intent())
+  const memberRefresh = memberPreview.getByRole('button', { name: 'Оновити підрахунок' })
+  await memberRefresh.click()
+  const refreshedExpense = memberList.getByRole('listitem').filter({ hasText: 'Supper updated for everyone' })
+  await refreshedExpense.getByText('192 ₴', { exact: true }).waitFor()
+  assert.equal(await memberDialog.evaluate(dialog => dialog.open && dialog.isConnected), true)
+  assert.equal(await memberPreview.getByRole('button', { name: 'Підтвердити розрахунок' }).count(), 0)
+  assert.equal(finalPosts(), postsBeforeAdd)
+  await b.keyboard.press('Escape')
+  await memberPreview.waitFor({ state: 'hidden' })
+  checks.push('a room member refreshes updated amounts in the same read-only preview')
+
   await b.getByRole('button', { name: 'Додати витрату', exact: true }).click()
   await description.fill('Final draft'); await amount.fill('17,50')
+  await previewButton.click()
+  await until(() => confirmFinal.isEnabled(), 'organizer can open the current settlement')
   const current = (await call(owner, path + '/expenses?include=active')).expenses
   await call(owner, path + '/settlements', 'POST', { confirmed: true,
     selection: current.map(expense => ({ expenseId: expense.id, expectedRevision: expense.revision })) }, await intent())
@@ -210,6 +293,10 @@ try {
   assert.equal(await description.inputValue(), 'Final draft')
   assert.equal(await amount.inputValue(), '17,50')
   assert.equal(writes.length, 1, 'Finalization must not cause a participant mutation')
+  await until(() => confirmFinal.isDisabled(), 'terminal settlement stays blocked')
+  assert.equal(await refreshPreview.count(), 0)
+  await a.keyboard.press('Escape')
+  await previewDialog.waitFor({state:'hidden'})
   checks.push('another participant finalizes: open draft remains intact with saving disabled')
   for (const [title, endpoint, loaded] of [
     ['Вже пораховані', '**/expenses?*pairedHistory=1', 'My kept draft'],
@@ -366,6 +453,58 @@ try {
   const activeMemberships = (await call(returningGuest, '/api/rooms')).rooms
   assert.deepEqual(new Set(activeMemberships.map(room => room.id)), new Set([another.room.id, returningRoom.room.id]))
   checks.push('a guest joins another room, sees their old balance and restores the same profile')
+  const safetyHost = await actor(), safetyMember = await actor()
+  const safetyRoom = await call(safetyHost, '/api/rooms', 'POST', { name: 'Draft safety', displayName: 'Safety host' })
+  const safetyPath = '/api/rooms/' + safetyRoom.room.id
+  const safetyGuest = await call(safetyMember, '/api/invitations/join', 'POST',
+    { token: safetyRoom.invitationUrl.split('#')[1], displayName: 'Safety member' })
+  const safetyPage = await safetyMember.context.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true, isMobile: true })
+  await safetyPage.goto(runtime.origin + '/rooms/' + safetyRoom.room.id)
+  const safetyDialog = safetyPage.getByRole('dialog', { name: 'Додати витрату' })
+  const safetySave = safetyDialog.getByRole('button', { name: 'Зберегти витрату' })
+  const safetyPosts = () => runtime.requests.filter(request => request.method === 'POST' && request.path === safetyPath + '/expenses').length
+  await safetyPage.getByRole('button', { name: 'Додати витрату' }).click()
+  await safetyDialog.getByLabel('Назва витрати', {exact:true}).fill('Response lost')
+  await safetyDialog.getByLabel('Сума', {exact:true}).fill('12')
+  const loseWriteResponse = async route => {
+    const response = await route.fetch()
+    assert.equal(response.status(),201)
+    await route.abort()
+  }
+  const createEndpoint = url => url.pathname === safetyPath + '/expenses' && !url.search
+  await safetyPage.route(createEndpoint, loseWriteResponse)
+  await safetySave.click()
+  await safetyDialog.getByRole('button', {name:'Переглянув список'}).waitFor()
+  assert.equal(await safetySave.isDisabled(),true)
+  assert.equal(safetyPosts(),1)
+  await safetyPage.unroute(createEndpoint, loseWriteResponse)
+  await safetyPage.keyboard.press('Escape')
+  await safetyDialog.waitFor({state:'hidden'})
+
+  await safetyPage.getByRole('button', { name: 'Редагувати витрату: Response lost' }).click()
+  const editDialog = safetyPage.getByRole('dialog', {name:'Редагувати витрату'})
+  await editDialog.getByLabel('Сума', {exact:true}).fill('18')
+  await call(safetyHost, safetyPath + '/participants', 'POST', { displayName: 'During edit' })
+  await editDialog.getByRole('button', {name:'Додати до витрати'}).click()
+  const editPicker = safetyPage.getByRole('dialog', {name:'Хто ділить витрату?'})
+  assert.equal(await editPicker.getByRole('checkbox', {name:'During edit'}).isChecked(),false)
+  await editPicker.getByRole('button', {name:'Готово'}).click()
+  assert.equal(await editDialog.getByLabel('Сума', {exact:true}).inputValue(),'18')
+  await editDialog.getByRole('button', {name:'Зберегти зміни'}).click()
+  await editDialog.waitFor({state:'hidden'})
+  assert.equal((await call(safetyHost, safetyPath + '/expenses?include=active')).expenses[0].amount,1800)
+  assert.equal(safetyPosts(),1)
+
+  await safetyPage.getByRole('button', { name: 'Додати витрату' }).click()
+  await safetyDialog.getByLabel('Назва витрати', {exact:true}).fill('Draft before removal')
+  const kickState = await call(safetyHost, safetyPath)
+  await call(safetyHost, safetyPath + '/membership', 'POST', { action:'kick',
+    actorVersion:kickState.room.membershipVersion, rosterVersion:kickState.room.rosterVersion,
+    subjectId:safetyGuest.participantId, subjectVersion:kickState.participants.find(person => person.id === safetyGuest.participantId).membershipVersion })
+  await safetyDialog.waitFor({state:'hidden'})
+  assert.equal(safetyPosts(),1)
+  checks.push('narrow viewport: a lost create response requires review, the next edit uses the live roster, and removal closes the next draft without a write')
+
   const expiryOwner = await actor()
   const expiring = await call(expiryOwner,'/api/rooms','POST',{name:'Expiry browser fixture',displayName:'Expiry owner'})
   const expiryId = expiring.room.id
@@ -378,7 +517,7 @@ try {
   await until(async () => !await has(expiryPage,'Expiry browser fixture'),'expired room disappears after repair')
   checks.push('accelerated expiry clears the visible room')
   assert.deepEqual(errors, [], 'Unhandled browser errors')
-  const result = { result: 'PASS', origin: runtime.origin, migrations: runtime.migrations, checks,
+  const result = { result: 'PASS', origin: runtime.origin, migrations: runtime.migrations, checks, settlementRefreshCosts,
     notTested: ['native two-window focus with unchanged visibility', 'native hidden-tab lifecycle', 'hosted CSP and Cloudflare quotas'] }
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(result, null, 2) + '\n')
   console.log(JSON.stringify(result, null, 2))

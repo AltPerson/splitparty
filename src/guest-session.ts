@@ -185,10 +185,13 @@ export function makeGuestSession(cache: QueryClient, transport = api) {
   return { options, openDocument, recordActivity, ensure, scoped, recover, feedbackScope }
 }
 
+export const retryGuestRead = (attempt: number, error: unknown) =>
+  attempt < 1 && error instanceof ApiError && (error.status === 0 || error.status >= 500)
+
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: (attempt, error) => attempt < 1 && error instanceof ApiError && (error.status === 0 || error.status >= 500),
+      retry: retryGuestRead,
       retryOnMount: false,
       refetchOnReconnect: false,
       refetchOnWindowFocus: false,
