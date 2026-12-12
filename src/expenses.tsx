@@ -121,18 +121,15 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
   const { share, approximate } = splitShare(expense, allocation)
   const shareLabel = `${approximate ? '≈' : copy("По", "Each")} ${money(share)}`
   const payer = roster.find(({ id }) => id === expense.payerId)
-  const showTransfers = preview || editable || expense.round !== undefined
-  const payerIncluded = expense.consumerIds.includes(expense.payerId)
-  const viewerPaid = expense.payerId === viewer
-  const payerInclusion = payerIncluded
-    ? (viewerPaid ? copy("включно зі мною", "including me") : copy("разом із платником", "including the payer"))
-    : (viewerPaid ? copy("без мене", "excluding me") : copy("без платника", "excluding the payer"))
+  const inclusion = expense.consumerIds.includes(viewer) ? copy("включно зі мною", "including me")
+    : expense.payerId === viewer ? copy("без мене", "excluding me")
+    : expense.consumerIds.includes(expense.payerId) ? copy("разом із платником", "including the payer")
+    : copy("без платника", "excluding the payer")
   const openButton = onOpen && <button className={`button expense-edit${editable ? '' : ' inline-action'}`} type="button" aria-haspopup="dialog"
     aria-label={`${editable ? copy("Редагувати витрату", "Edit expense") : copy("Переглянути", "View")}: ${expense.description}`} onClick={onOpen}>
     <Icon name={editable ? 'edit' : 'chevron'} size={editable ? 18 : 17} />{!editable && <span>{copy("Деталі", "Details")}</span>}
   </button>
-  const amount = <strong className="money expense-amount">{money(expense.amount)}</strong>
-  return <li className={`surface expense-card${showTransfers ? ' expense-card-transfer' : ''}`}>
+  return <li className="surface expense-card expense-card-transfer">
     {selection && <input className="expense-card-select" type="checkbox" aria-label={copy(`Вибрати для підрахунку: ${expense.description}`, `Select for settlement: ${expense.description}`)}
       checked={selection.checked} onChange={(event) => selection.toggle(event.target.checked)} />}
     <div className="expense-card-heading">
@@ -148,18 +145,16 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
           <Icon name="trash" size={18} />
         </button>
       </div> : openButton}
-      {showTransfers && amount}
+      <strong className="money expense-amount">{money(expense.amount)}</strong>
       {selection && <span className="expense-check" aria-hidden="true">{selection.checked && <Icon name="check" size={16} />}</span>}
     </div>
-    {showTransfers ? <div className="expense-card-meta expense-split-overview">
+    <div className="expense-card-meta expense-split-overview">
       <p className="expense-split">
-        <Icon name="people" size={16} /><span>{participantCount(shares.length, language)} · {payerInclusion}</span>
+        <Icon name="people" size={16} /><span>{participantCount(shares.length, language)} · {inclusion}</span>
       </p>
       <p className="expense-split-portion"><strong>{shareLabel}</strong></p>
-    </div> : <div className="expense-card-meta">
-      <p className="expense-split">{participantCount(shares.length, language)} · {payerInclusion} · <strong>{shareLabel}</strong></p>{amount}
-    </div>}
-    <ExpenseShares payerId={expense.payerId} roster={roster} viewer={viewer} allocation={allocation} showTransfers={showTransfers} expandAll={preview} />
+    </div>
+    <ExpenseShares payerId={expense.payerId} roster={roster} viewer={viewer} allocation={allocation} showTransfers expandAll={preview} />
   </li>
 }
 

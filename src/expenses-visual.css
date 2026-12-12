@@ -525,8 +525,9 @@
   .expense-card-heading .item-icon { inline-size: 1.8rem; block-size: 1.8rem; }
 }
 @media (max-width: 39.99rem) {
+  .expense-list > .expense-card { gap: .32rem; padding: .55rem; }
+  .expense-transfer-flow { margin-block-start: 0; padding: .25rem; }
   .expense-flow-senders { justify-content: start; }
-  .expense-split { display: block; margin-block-start: .14rem; }
   .expense-edit span { display: none; }
   .sheet.sheet-room-detail { min-block-size: 92dvh; max-block-size: calc(100dvh - env(safe-area-inset-top) - .45rem); }
   .room-detail-content { flex: 1; }

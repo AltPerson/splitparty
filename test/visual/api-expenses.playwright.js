@@ -8,7 +8,7 @@ async (page) => {
   const button = (tab, name) => role(tab, 'button', name)
   const text = (tab, name) => role(tab, 'textbox', name)
   const tab = async (width) => {
-    const context = await page.context().browser().newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce' })
+    const context = await page.context().browser().newContext({ locale: 'uk-UA', viewport: { width, height: 800 }, reducedMotion: 'reduce' })
     contexts.push(context)
     context.setDefaultTimeout(10_000)
     return context.newPage()
@@ -179,10 +179,10 @@ async (page) => {
     await overflow(a)
     await overflow(b)
     await b.screenshot({ path: '05b3-expense-room-320.png', animations: 'disabled' })
-    await first.getByRole('button', { name: 'Показати всіх' }).click()
+    await first.getByRole('button', { name: 'Ще 3 людини' }).click()
     const participants = first.getByRole('dialog', { name: 'Учасники (7)', exact: true })
     await participants.getByText('Гість 6', { exact: true }).waitFor()
-    check(await participants.getByRole('listitem').count() === 7 && await first.locator(':scope > .expense-shares > .share-list > li').count() === 4,
+    check(await participants.getByRole('listitem').count() === 7 && await first.locator('.expense-flow-senders > li').count() === 4,
       'Large split shows every share without changing the card')
     await button(participants, 'Закрити список учасників').click()
     await participants.waitFor({ state: 'hidden' })

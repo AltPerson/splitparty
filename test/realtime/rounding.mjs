@@ -70,14 +70,59 @@ try {
   const card = (scope, title) => scope.locator('.expense-card').filter({ hasText:title })
   const ownCopy = /округлення покриваю Я/
   const otherCopy = /Rounding: .*covered by Owner/
-  for (const [page,title,copy] of [[a,'Peer rounded',ownCopy],[p,'Owner rounded',otherCopy]]) {
-    const shares = card(page,title).locator('.expense-shares')
-    await shares.locator('.share-list li strong').first().waitFor()
-    assert.deepEqual((await shares.locator('.share-list li strong').allTextContents()).map(value => value.replace(/\s/gu,'')),
-      ['33,33₴','33,33₴','33,33₴'])
-    await note(shares,copy)
-    assert.equal(await card(page,'Even split').locator('.expense-rounding-note').count(),0)
+  const money = async locator => (await locator.textContent()).replace(/\s/gu,'')
+  for (const [page,copy,recipient,senders] of [[a,ownCopy,'Я',['Peer','Third']],[p,otherCopy,'Owner',['Me','Third']]]) {
+    for (const title of ['Owner rounded','Peer rounded','Even split']) {
+      const item = card(page,title)
+      const even = title === 'Even split'
+      const author = title === 'Peer rounded' ? p : a
+      await item.waitFor()
+      assert.equal(await item.locator('.expense-edit').count(),page === author ? 2 : 0)
+      assert.equal(await money(item.locator('.expense-card-heading .expense-amount')),even ? '99₴' : '100₴')
+      assert.equal(await item.locator('.expense-split-overview .expense-split').innerText(),
+        page === a ? '3 людини · включно зі мною' : '3 people · including me')
+      assert.equal(await money(item.locator('.expense-split-portion')),even ? (page === a ? 'По33₴' : 'Each33₴') : '≈33,33₴')
+      await item.locator('.expense-flow-direction').waitFor()
+      const list = item.getByRole('list',{ name:page === a ? 'Хто переказує за витрату' : 'People sending money' })
+      assert.deepEqual((await list.locator('li span').allTextContents()).sort(),senders)
+      assert.equal(await money(item.locator('.expense-flow-people .money')),even ? '33₴' : '33,33₴')
+      assert.equal(await item.locator('.expense-flow-recipient-name').innerText(),recipient)
+      assert.equal(await money(item.locator('.expense-flow-recipient .money')),even ? '66₴' : '66,66₴')
+      if (even) assert.equal(await item.locator('.expense-rounding-note').count(),0)
+      else await note(item,copy)
+    }
   }
+  async function checkCardFit(item) {
+    await item.waitFor()
+    const problems = await item.evaluate(el => {
+      const card = el.getBoundingClientRect()
+      const nodes = el.querySelectorAll('.expense-edit, .show-shares, .expense-flow-direction, .expense-flow-recipient-name, .expense-flow-label, .expense-flow-senders li, .expense-amount, .expense-split-overview, .expense-payer')
+      return [...nodes].filter(node => {
+        const rect = node.getBoundingClientRect()
+        return rect.left < card.left || rect.right > card.right || rect.width === 0 ||
+          node.scrollWidth > node.clientWidth + 1 || (node.tagName === 'BUTTON' && (rect.width < 44 || rect.height < 44))
+      }).map(node => node.className)
+    })
+    assert.deepEqual(problems,[])
+  }
+  for (const [width,height] of [[320,568],[360,640],[390,844],[430,932],[844,390],[1280,800],[1920,1080]]) {
+    await a.setViewportSize({width,height})
+    const item = card(a,'Peer rounded')
+    await item.waitFor()
+    await a.evaluate(() => globalThis.document.fonts.ready)
+    await item.evaluate(el => el.scrollIntoView({block:'start',behavior:'instant'}))
+    await checkCardFit(item)
+    await checkCardFit(card(a,'Owner rounded'))
+    if (process.env.SHOTS) await a.screenshot({path: process.env.SHOTS + '/' + width + '.png'})
+    const recipient = item.locator('.expense-flow-recipient-name')
+    await recipient.scrollIntoViewIfNeeded()
+    assert.ok(await recipient.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width/2,box.y + box.height/2))
+    }), 'Recipient must be reachable at ' + width)
+    if (width === 320 && process.env.SHOTS) await a.screenshot({path: process.env.SHOTS + '/320-scroll.png'})
+  }
+  await a.setViewportSize({width:390,height:844})
 
   await a.getByRole('button',{name:'Додати витрату',exact:true}).click()
   const draft = a.getByRole('dialog',{name:'Додати витрату'})
@@ -107,6 +152,8 @@ try {
     await page.getByRole('button',{name:new RegExp('^'+title)}).click()
     const history = page.getByRole('dialog',{name:title,exact:true})
     await note(card(history,'Owner rounded'),copy)
+    assert.equal(await money(card(history,'Owner rounded').locator('.expense-flow-recipient .money')), '66,66₴')
+    assert.equal(await history.locator('.expense-edit').count(),0)
     assert.equal(await card(history,'Even split').locator('.expense-rounding-note').count(),0)
     await noPayerCost(history)
   }
@@ -114,6 +161,65 @@ try {
   await a.goto(runtime.origin+'/#expenses')
   await a.locator('.expense-card').first().waitFor()
   await noPayerCost(a)
+  const market = card(a,'Продукти з ринку')
+  assert.match(await market.locator('.expense-split').innerText(),/включно зі мною/)
+  assert.equal(await money(market.locator('.expense-flow-recipient .money')),'637,50₴')
+  assert.equal(await market.locator('.expense-flow-senders li').count(),3)
+
+  // A second currency and independent payer/consumer choices, including zero obligations.
+  const euro = await call(peer,'/api/rooms','POST',{name:'Dinner',displayName:'Peer',currency:'EUR'})
+  const roomPath = '/api/rooms/' + euro.room.id
+  const me = euro.room.participantId
+  const longName = 'Олександр🌿東京'.repeat(4)
+  const others = []
+  for (const displayName of [longName,'A','B','C','D','E']) {
+    const {id} = await call(peer,roomPath+'/participants','POST',{displayName})
+    others.push(id)
+  }
+  const {room} = await call(peer,roomPath)
+  const [payer, guest] = others
+  for (const [description,amount,payerId,consumerIds] of [
+    ['Tiny',1,me,[me,payer,guest]],
+    ['Solo',1200,me,[me]],
+    ['Outside',1200,payer,[guest]],
+    ['Pair',1200,payer,[payer,guest]],
+    ['Two cents',10001,me,[payer,guest,others[2]]],
+    ['Many',6000,payer,[me,...others.slice(1)]],
+  ]) {
+    await call(peer,roomPath+'/expenses','POST',{description,amount,payerId,consumerIds},{
+      'X-Membership-Version':String(room.membershipVersion),'X-Roster-Version':String(room.rosterVersion),
+    })
+  }
+  await p.goto(runtime.origin+'/rooms/'+euro.room.id)
+  for (const [title,wording] of [['Tiny','No transfers needed'],['Solo','No transfer needed']]) {
+    const item = card(p,title)
+    await item.getByText(wording).waitFor()
+    assert.equal(await item.locator('.expense-flow-direction').count(),0)
+  }
+  for (const [title,wording,received] of [
+    ['Outside','excluding the payer','12€'],['Pair','including the payer','6€'],
+    ['Two cents','excluding me','99,99€'],['Many','including me','60€'],
+  ]) {
+    const item = card(p,title)
+    assert.ok((await item.locator('.expense-split').innerText()).includes(wording))
+    assert.equal(await money(item.locator('.expense-flow-recipient .money')),received)
+    await item.locator('.expense-flow-direction').waitFor()
+  }
+  await note(card(p,'Two cents'),/Rounding: 2 ct\. covered by me/)
+  const many = card(p,'Many')
+  assert.equal(await many.locator('.expense-flow-recipient-name').innerText(),longName)
+  await p.setViewportSize({width:320,height:568})
+  await checkCardFit(many)
+  await many.locator('.show-shares').click()
+  const people = many.getByRole('dialog')
+  await people.waitFor()
+  assert.equal(await people.getByRole('listitem').count(),6)
+  await p.keyboard.press('Escape')
+  await people.waitFor({state:'hidden'})
+  await p.locator('html').evaluate(el => el.style.fontSize = '200%')
+  assert.equal(await p.locator('html').evaluate(el => globalThis.getComputedStyle(el).fontSize),'32px')
+  await checkCardFit(many)
+  assert.ok(await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth))
   console.log('PASS UA mobile and EN desktop: shares, draft, transfer preview, history and demo')
 } finally {
   await browser.close()
