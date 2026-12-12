@@ -112,7 +112,7 @@ async (page) => {
     check(await confirmedCards.getByText('300,01 ₴', { exact: true }).isVisible() && await confirmation.locator('.transfer-section').count() === 0, 'Confirmation shows the expense amount without projected balance')
     check(await confirmation.getByText('Разом 300,01 ₴', { exact: true }).isVisible(), 'Confirmation includes the selected total')
     check(await confirmedCards.locator('.expense-payer').getByText(/Хто оплатив: Іра/).isVisible()
-      && await confirmedCards.locator('.expense-split').getByText('2 людини · включно зі мною', { exact: true }).isVisible(), 'Confirmation includes the viewer in the split')
+      && await confirmedCards.locator('.expense-split').getByText('2 людини · разом із платником', { exact: true }).isVisible(), 'Confirmation shows that the payer is included in the split')
     const senderTotal = (await confirmedCards.locator('.expense-flow-people .expense-flow-label .money').textContent()).replace(/\s/g, '')
     check(senderTotal === '150₴' && await confirmedCards.locator('.rounding-payer-cost').count() === 0
       && await confirmedCards.locator('.expense-flow-senders').getByText('Я', { exact: true }).isVisible()

@@ -82,7 +82,7 @@ async (page) => {
     await chooseLanguage(demo, 'uk', 'en')
     await demo.getByRole('heading', { name: 'Weekend in the Carpathians', exact: true }).waitFor()
     await demo.getByRole('heading', { name: 'Groceries from the market', exact: true }).waitFor()
-    await demo.getByText('4 people · including me', { exact: true }).first().waitFor()
+    await demo.getByText('4 people · including the payer', { exact: true }).waitFor()
     await demo.getByRole('button', { name: 'Add an expense', exact: true }).click()
     const add = demo.getByRole('dialog', { name: 'Add an expense', exact: true })
     await add.getByRole('button', { name: 'Choose people', exact: true }).click()
