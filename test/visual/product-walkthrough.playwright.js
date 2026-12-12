@@ -112,7 +112,7 @@ async (page) => {
     check(await confirmedCards.getByText('300,01 ₴', { exact: true }).isVisible() && await confirmation.locator('.transfer-section').count() === 0, 'Confirmation shows the expense amount without projected balance')
     check(await confirmation.getByText('Разом 300,01 ₴', { exact: true }).isVisible(), 'Confirmation includes the selected total')
     check(await confirmedCards.locator('.expense-payer').getByText(/Хто оплатив: Іра/).isVisible()
-      && await confirmedCards.locator('.expense-split').getByText('2 людини · разом із платником', { exact: true }).isVisible(), 'Confirmation shows that the payer is included in the split')
+      && await confirmedCards.locator('.expense-split').getByText('2 людини · включно зі мною', { exact: true }).isVisible(), 'Confirmation includes the viewer in the split')
     const senderTotal = (await confirmedCards.locator('.expense-flow-people .expense-flow-label .money').textContent()).replace(/\s/g, '')
     check(senderTotal === '150₴' && await confirmedCards.locator('.rounding-payer-cost').count() === 0
       && await confirmedCards.locator('.expense-flow-senders').getByText('Я', { exact: true }).isVisible()
@@ -198,7 +198,7 @@ async (page) => {
       await explain.press('Enter')
       const offset = explanation.getByRole('listitem').filter({ hasText: 'Десерт для Іри' })
       await offset.getByText('Десерт для Іри', { exact: true }).waitFor()
-      check(await offset.getByText('Платник — я', { exact: true }).isVisible() && await offset.locator('.explanation-share').getByText('20 ₴', { exact: true }).isVisible(), 'Direct offset shows the exact contribution')
+      check(await offset.getByText('Платник — Я', { exact: true }).isVisible() && await offset.locator('.explanation-share').getByText('20 ₴', { exact: true }).isVisible(), 'Direct offset shows the exact contribution')
       check(await explanation.getByText(/Початкова частка/).count() === 2, 'Both original shares appear in the explanation')
       check(/130\s*₴/.test(await outgoing.textContent()), 'The exact post-offset result is 130 UAH')
       check(/^0\s*₴$/.test(await calculations.locator('.transfer-section-incoming .transfer-total').textContent()), 'Direct offset is not a separate incoming amount')

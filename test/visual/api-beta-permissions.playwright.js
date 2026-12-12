@@ -166,10 +166,10 @@ async (page) => {
     const card = ownerPage.getByRole('listitem').filter({ has: ownerPage.getByRole('heading', { name: 'Квитки', exact: true }) })
     await card.waitFor()
     expect(await card.getByRole('button', { name: /Переглянути|Деталі|Редагувати витрату|Видалити витрату/ }).count(), 0)
-    const shares = card.getByRole('list', { name: 'Частки витрати' })
-    expect(await shares.getByRole('listitem').count(), 2)
+    const shares = card.getByRole('list', { name: 'Хто переказує за витрату' })
+    expect(await shares.getByRole('listitem').count(), 1)
     await shares.getByText('Учасник', { exact: true }).waitFor()
-    await shares.getByText('Я', { exact: true }).waitFor()
+    await card.locator('.expense-flow-recipient').getByText('Я', { exact: true }).waitFor()
 
     await memberPage.getByRole('button', { name: 'Переглянути підрахунок', exact: true }).click()
     const preview = memberPage.getByRole('dialog', { name: 'Попередній підрахунок' })
