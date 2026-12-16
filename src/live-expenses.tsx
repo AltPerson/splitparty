@@ -2,7 +2,7 @@ import { clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, read
 import type { ExpenseAttempt, PendingCreate } from './expense-attempt'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
-import { useQuery } from '@tanstack/react-query'
+import { onlineManager, useQuery } from '@tanstack/react-query'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
 import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
@@ -27,6 +27,23 @@ type RefreshRoom = RefreshOverview
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
+
+// A shared query can pause before its HTTP timeout starts. Stop waiting in the
+// editor on disconnect, without cancelling room synchronization for other views.
+async function readWhileOnline<T>(read: (signal: AbortSignal) => Promise<T>) {
+  // Only Query's pause state blocks the read. The browser can report offline on a working connection.
+  if (!onlineManager.isOnline()) throw new ApiError(0, 'network_failure')
+  const controller = new AbortController()
+  const unsubscribe = onlineManager.subscribe(online => {
+    if (!online) controller.abort(new ApiError(0, 'network_failure'))
+  })
+  try {
+    const offline = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
+    })
+    return await Promise.race([read(controller.signal), offline])
+  } finally { unsubscribe() }
+}
 
 function presentExpense(expense: RoomExpense) {
   return { ...expense, round: expense.settlementRoundId ?? undefined }
@@ -141,10 +158,13 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   async function refresh() {
     if (refreshInFlight.current) return
     refreshInFlight.current = true
+    const warningAtStart = clearWarning.current
     setRefreshing(true)
     try {
       try {
-        await (savedRefreshWarning === 'roundReadFailed' ? refreshHistory() : refreshRoom())
+        if (savedRefreshWarning === 'roundReadFailed') await refreshHistory()
+        else await readWhileOnline(() => refreshRoom())
+        if (clearWarning.current !== warningAtStart) return
         setSavedRefreshWarning(undefined)
         clearWarning.current?.()
         clearWarning.current = undefined
@@ -355,6 +375,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     data: NonNullable<ApiError['impact']>; draft?: DraftValues; finish: (notify: () => void) => void
   }>()
   const [reviewedExpense, setReviewedExpense] = useState(initial)
+  const [unconfirmed, setUnconfirmed] = useState<'save' | 'delete'>()
   const [editLimitRefused, setEditLimitRefused] = useState(false)
   const [error, setError] = useState('')
   const [stopped, setStopped] = useState('')
@@ -389,11 +410,16 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     }
   }
 
+  function refreshEditor(provided?: Parameters<RefreshRoom>[0]) {
+    return readWhileOnline(() => refreshRoom(provided))
+  }
+
   function retryRoster() {
     void run('roster', async () => {
       setError('')
       try {
-        const current = (await refreshRoom()).room
+        const current = (await refreshEditor()).room
+        if (!mounted.current) return
         if (!sameRoomViewer(openedRoom, current)) throw new ApiError(409, 'membership_changed')
         intentAtReview.current = current
       }
@@ -406,14 +432,21 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     setError('')
     try {
       if (!initial) return
-      const { expense } = await queryClient.fetchQuery({
-        queryKey: expenseKey(guest, room.id, initial.id),
-        queryFn: ({ signal }) => guestSession.scoped(guest, (actor) => api.expense(actor, room.id, initial.id, signal), signal),
-      })
+      const { expense } = await readWhileOnline(disconnect => queryClient.fetchQuery({
+        queryKey: [...expenseKey(guest, room.id, initial.id), 'review', room.membershipVersion],
+        retry: false,
+        queryFn: ({ signal }) => {
+          // Room invalidation and loss of connectivity both invalidate this review.
+          const current = AbortSignal.any([signal, disconnect])
+          return guestSession.scoped(guest, actor => api.expense(actor, room.id, initial.id, current), current)
+        },
+      }))
+      if (!mounted.current) return
       setReview({ notice, expense })
-      const [updated] = await Promise.allSettled([refreshRoom()])
-      if (updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
+      const [updated] = await Promise.allSettled([refreshEditor()])
+      if (mounted.current && updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
     } catch (failure) {
+      if (!mounted.current) return
       const message = apiMessage(failure)
       if (failure instanceof ApiError && ['room_not_found', 'expense_not_found'].includes(failure.code)) setStopped(message)
       else setError(copy("Не вдалося перевірити актуальні витрати. ", "Could not check the current expenses. ") + message)
@@ -427,6 +460,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     void run(draft ? 'save' : 'delete', async () => {
       const finish = begin(guest)
       setError('')
+      setUnconfirmed(undefined)
       setRetrying(retry)
       let operation = attempt
       if (!initial && draft && !operation) {
@@ -481,28 +515,41 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           setImpact({ data: failure.impact, draft, finish: impact?.finish ?? closeAfter })
           return
         }
+        if (initial && failure instanceof ApiError && failure.status === 409 && failure.code === 'expense_deleted') {
+          closingAfterWrite.current = true
+          closeAfter(() => finish(draft ? 'expenseEditDeleted' : 'expenseAlreadyDeleted'))
+          void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
+          return
+        }
         setImpact(undefined)
+        if (initial && failure instanceof ApiError && failure.status === 0 && failure.code === 'network_failure') {
+          // Keep reviewedExpense even if sync observes the first write before retry.
+          setUnconfirmed(draft ? 'save' : 'delete')
+          return
+        }
         if (isAmbiguousWrite(failure)) {
-          await checkReview(copy("Не вдалося підтвердити результат. Нижче актуальна витрата. Зміни міг зробити інший учасник.", "Could not confirm the result. The current expense is shown below. Another participant may have changed it."))
-        } else if (failure instanceof ApiError && ['stale_expense_revision', 'membership_changed'].includes(failure.code) && initial) {
-          await checkReview(copy("Інший учасник змінив витрату. Переглянь актуальні дані перед повторною спробою.", "Another participant changed this expense. Review the current details before trying again."))
+          await checkReview(copy("Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.", "Could not confirm the result. Review the current details before trying again."))
+        } else if (failure instanceof ApiError && failure.code === 'stale_expense_revision' && initial) {
+          await checkReview(copy("Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.", "This expense has been updated. Review the current details before trying again."))
+        } else if (failure instanceof ApiError && failure.code === 'membership_changed' && initial) {
+          await checkReview(apiMessage(failure))
         } else {
           const message = apiMessage(failure)
           if (retry && failure instanceof ApiError && failure.code === 'membership_changed') {
             setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
               'Room membership changed. The purchase may already be saved. Check the expense list.'))
-            await Promise.allSettled([refreshRoom()])
+            await Promise.allSettled([refreshEditor()])
           } else if (failure instanceof ApiError && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(failure.code)) {
             setStopped(message)
-            await Promise.allSettled([refreshRoom(), refreshExpenses()])
+            await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
           } else if (failure instanceof ApiError && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(failure.code)) {
             if (failure.code === 'beta_edit_limit') setEditLimitRefused(true)
             else if (initial) setError(message)
             // The refreshed overview also tells us when a slot becomes available again.
-            await Promise.allSettled([refreshRoom()])
+            await Promise.allSettled([refreshEditor()])
           } else {
             setError(message)
-            if (failure instanceof ApiError && failure.code === 'membership_changed') await Promise.allSettled([refreshRoom(), refreshExpenses()])
+            if (failure instanceof ApiError && failure.code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
           }
         }
         setConfirmDelete(undefined)
@@ -513,7 +560,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       if (!initial) saveAttempt(retry && needsLegacyReview(guest, room.id) ? 'unknown' : undefined)
       let failedRead = snapshot === null
       if (!failedRead) {
-        try { await refreshRoom(snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined) }
+        const provided = snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined
+        try { await refreshEditor(provided) }
         catch { failedRead = true }
       }
       if (!mounted.current) return
@@ -591,6 +639,9 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   function deleteConfirmation(cancel: () => void, closeAfter: (notify: () => void) => void) {
     return <div className="form-stack">
       <p>{copy("Витрату «", "The expense “")}{reviewedExpense?.description}{copy("» буде видалено зі списку. Скасувати видалення не можна.", "” will be permanently deleted from the list.")}</p>
+      {!busy && !pendingMissing && !unavailable && unconfirmed === 'delete' &&
+        <p className="field-error" role="alert">{copy('Видалення не підтверджено. Перевір з’єднання та підтвердь видалення ще раз.',
+          'Could not confirm deletion. Check your connection and confirm deletion again.')}</p>}
       {lookupFeedback}
       {!busy && unavailable && <p role="status">{unavailable}</p>}
       <div className="confirm-actions">
@@ -640,10 +691,13 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         {!busy && unavailable && <p role="status">{unavailable}</p>}
         {!busy && !unavailable && (createBlocked || editLimitRefused && Boolean(overviewError)) && (overviewError ? <div className="form-stack">
           <p role="alert">{apiMessage(overviewError)}</p>
-          <button className="button soft" type="button" onClick={() => void run('review', async () => { await Promise.allSettled([refreshRoom()]) })}>{copy("Оновити дані кімнати", "Refresh room")}</button>
+          <button className="button soft" type="button" onClick={() => void run('review', async () => { await Promise.allSettled([refreshEditor()]) })}>{copy("Оновити дані кімнати", "Refresh room")}</button>
         </div> : createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>)}
         {!busy && !unavailable && !error && editsExhausted && <p role="status">{apiMessage(new ApiError(409, 'beta_edit_limit'))}</p>}
         {!busy && error && <p className="field-error" role="alert">{error}</p>}
+        {!busy && !confirmDelete && !pendingMissing && !unavailable && !editsExhausted && unconfirmed === 'save' &&
+          <p className="field-error" role="alert">{copy('Збереження змін не підтверджено. Перевір з’єднання та збережи зміни ще раз.',
+            'Could not confirm the save. Check your connection and save changes again.')}</p>}
         {review && (pendingAction !== 'save' && pendingAction !== 'delete') && <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
           <p role="status">{review.notice}</p>
           {reviewRosterIncomplete ? <>

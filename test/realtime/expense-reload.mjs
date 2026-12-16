@@ -82,6 +82,8 @@ async function check(mode) {
       await warning.waitFor()
       assert.deepEqual(writes[1],{...writes[0],status:409,id:undefined})
       if (noStorage) {
+        // The warning can precede the end of the roster refresh. Escape must work once unlocked.
+        await dialog.locator('button[aria-label="Close dialog"]:enabled').waitFor()
         await page.keyboard.press('Escape')
         await dialog.waitFor({state:'hidden'})
         await page.goBack()
