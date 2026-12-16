@@ -1,4 +1,4 @@
-import { clearAttempt, clearOtherAttempts } from './expense-attempt'
+import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -1301,7 +1301,7 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
     try {
       for (let index=sessionStorage.length-1;index>=0;index--) {
         const key=sessionStorage.key(index)
-        if (key?.startsWith('splitparty:payment-review:')) sessionStorage.removeItem(key)
+        if (key && isRetiredPaymentMarker(key)) sessionStorage.removeItem(key)
       }
     } catch { /* A previous tab's storage may be unavailable. */ }
   },[])

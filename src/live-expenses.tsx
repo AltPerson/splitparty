@@ -1,4 +1,4 @@
-import { clearAttempt, isMemoryOnly, markUnknownAttempt, readAttempt, rememberAttempt } from './expense-attempt'
+import { clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt } from './expense-attempt'
 import type { ExpenseAttempt, PendingCreate } from './expense-attempt'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
@@ -63,8 +63,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const [pendingCreate, setPendingCreate] = useState(() => readAttempt(guest, room))
   const [memoryOnly, setMemoryOnly] = useState(() => isMemoryOnly(guest, room.id))
   useEffect(() => {
-    if (pendingCreate === 'unknown') markUnknownAttempt(guest, room.id)
-  }, [guest, room.id, pendingCreate])
+    if (pendingCreate === 'unknown') markUnknownAttempt(guest, room)
+  }, [guest, room, pendingCreate])
   const [savedRefreshWarning, setSavedRefreshWarning] = useState<RefreshWarning>()
   const [refreshing, setRefreshing] = useState(false)
   const refreshInFlight = useRef(false)
@@ -199,7 +199,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
 
   function saveAttempt(attempt?: ExpenseAttempt | 'unknown') {
     if (typeof attempt === 'object') setMemoryOnly(!rememberAttempt(guest, room.id, attempt))
-    else if (!attempt) clearAttempt(guest, room.id)
+    else if (attempt === 'unknown') markUnknownAttempt(guest, room)
+    else clearAttempt(guest, room.id)
     setPendingCreate(attempt)
   }
 
@@ -509,7 +510,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       }
       if (!mounted.current) return
       closingAfterWrite.current = true
-      if (!initial) saveAttempt()
+      if (!initial) saveAttempt(retry && needsLegacyReview(guest, room.id) ? 'unknown' : undefined)
       let failedRead = snapshot === null
       if (!failedRead) {
         try { await refreshRoom(snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined) }

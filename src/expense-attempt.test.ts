@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { clearMembershipAttempt, clearOtherAttempts, readAttempt, rememberAttempt } from './expense-attempt'
+import { clearAttempt, clearMembershipAttempt, clearOtherAttempts, isRetiredPaymentMarker, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt } from './expense-attempt'
 
 const participantId = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const operationId = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
@@ -25,7 +25,7 @@ it('scopes leave cleanup to the guest, room, participant and membership generati
   expect(readAttempt('actor', room)).toBe('unavailable')
 })
 
-it('drops both storage generations on identity change and preserves unrelated tab data', () => {
+function installStorage() {
   const entries = new Map([['other', 'keep']])
   vi.stubGlobal('sessionStorage', {
     get length() { return entries.size },
@@ -34,11 +34,49 @@ it('drops both storage generations on identity change and preserves unrelated ta
     setItem: (key: string, value: string) => entries.set(key, value),
     removeItem: (key: string) => entries.delete(key),
   })
+  return entries
+}
+
+it('keeps a scoped warning without a retryable payload when every tab write fails', () => {
+  const entries = installStorage()
+  vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
+  expect(rememberAttempt('actor', room.id, attempt)).toBe(false)
+  markUnknownAttempt('actor', room)
+  expect([...entries]).toEqual([['other', 'keep']])
+  expect(readAttempt('actor', room)).toBe('unknown')
+  expect(readAttempt('other', room)).toBeUndefined()
+  clearMembershipAttempt('actor', { ...room, membershipVersion: 1 })
+  expect(readAttempt('actor', room)).toBe('unknown')
+  clearMembershipAttempt('actor', room)
+  expect(readAttempt('actor', room)).toBeUndefined()
+  markUnknownAttempt('actor', room)
+  clearAttempt('actor', room.id)
+  expect(readAttempt('actor', room)).toBeUndefined()
+})
+
+it('keeps a v4 warning if an old client might have replaced the compatibility marker', () => {
+  const entries = installStorage()
+  rememberAttempt('actor', room.id, attempt)
+  entries.set('splitparty:payment-review:old', '1')
+  for (const key of entries.keys()) if (isRetiredPaymentMarker(key)) entries.delete(key)
+  expect(entries.has('splitparty:payment-review:old')).toBe(false)
+  expect(needsLegacyReview('actor',room.id)).toBe(false)
+  // v4 swept the old namespace and wrote the same literal for another purchase.
+  for (const key of entries.keys()) if (key.startsWith('splitparty:payment-review:')) entries.delete(key)
+  expect(needsLegacyReview('actor',room.id)).toBe(true)
+  vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
+  markUnknownAttempt('actor', room)
+  expect(entries.get('splitparty:expense-create-review:actor:room')).toBe('1')
+  expect(readAttempt('actor', room)).toBe('unknown')
+})
+
+it('drops both storage generations on identity change and preserves unrelated tab data', () => {
+  const entries = installStorage()
   for (const guest of ['actor', 'actor2']) rememberAttempt(guest, room.id, attempt)
   clearOtherAttempts('actor')
   expect(readAttempt('actor2', room)).toBeUndefined()
   expect(readAttempt('actor', room)).toEqual(attempt)
-  expect(entries.size).toBe(3)
+  expect(entries.size).toBe(4)
   clearOtherAttempts(null)
   expect(readAttempt('actor', room)).toBeUndefined()
   expect([...entries]).toEqual([['other', 'keep']])
