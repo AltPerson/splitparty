@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { expenseCreateProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
 
 export async function checkFinalRoomAccess(db, call, actor) {
   const create = async label => {
@@ -14,6 +15,10 @@ export async function checkFinalRoomAccess(db, call, actor) {
   const join = (room,guest,data,status) => post('invitation join','/api/invitations/join',guest,{token:room.token,...data},status)
   const preview = (room,guest,status=200) => post('invitation preview','/api/invitations/preview',guest,{token:room.token,versioned:true},status)
   const criteria = meta => ({'X-Membership-Version':String(meta.membershipVersion),'X-Roster-Version':String(meta.rosterVersion)})
+  const expenseHeaders = (owner, versions) => ({
+    ...versions, [financialProtocolHeader]:expenseCreateProtocol,
+    'X-Expected-Guest-Id':owner.guestId, 'Idempotency-Key':globalThis.crypto.randomUUID(),
+  })
   const empty = await create('Empty')
   await post('direct empty delete',empty.path+'/delete',empty.owner,undefined,[200,202])
   const room = await create('Final')
@@ -40,7 +45,7 @@ export async function checkFinalRoomAccess(db, call, actor) {
   await command('kick')
   const headers=criteria((await read(room,room.owner)).room)
   const {expense} = await post('add expense',room.path+'/expenses',room.owner,
-    {description:'Meal',amount:10000,payerId:room.room.participantId,consumerIds:[reserved.id,room.room.participantId]},201,headers)
+    {description:'Meal',amount:10000,payerId:room.room.participantId,consumerIds:[reserved.id,room.room.participantId]},201,expenseHeaders(room.owner,headers))
   const finish={selection:[{expenseId:expense.id,expectedRevision:expense.revision}],confirmed:true}
   await db.prepare("CREATE TABLE fixture_insert_order(id TEXT, finals INTEGER)").run()
   await db.prepare(`CREATE TRIGGER fixture_record_insert AFTER INSERT ON participants BEGIN
@@ -111,7 +116,7 @@ export async function checkFinalRoomAccess(db, call, actor) {
   const otherRoster=await read(other,other.owner)
   const otherHeaders=criteria(otherRoster.room)
   const {expense:otherExpense}=await post('add expiry fixture expense',other.path+'/expenses',other.owner,
-    {description:'Meal',amount:10000,payerId:other.room.participantId,consumerIds:[otherFree.id,other.room.participantId]},201,otherHeaders)
+    {description:'Meal',amount:10000,payerId:other.room.participantId,consumerIds:[otherFree.id,other.room.participantId]},201,expenseHeaders(other.owner,otherHeaders))
   await post('seal expiry fixture',other.path+'/settlements',other.owner,
     {confirmed:true,selection:[{expenseId:otherExpense.id,expectedRevision:otherExpense.revision}]},201,otherHeaders)
   const expiringToken=await issue(otherFree,other.owner,201,other)
