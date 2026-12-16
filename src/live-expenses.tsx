@@ -677,7 +677,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           if (createBlocked || unavailable) cancel()
         }}>{copy('Почати нову покупку', 'Start a new purchase')}</button>
       </section> : <>
-      <ExpenseForm real expense={initial} roster={roster} viewer={room.participantId}
+      <ExpenseForm real expense={initial} reviewedExpense={reviewedExpense} roster={roster} viewer={room.participantId}
         verifiedRoster={!unavailable && !overviewError && !data.expenseLoadError && data.syncRevision !== undefined &&
           room.membershipVersion !== undefined && room.rosterVersion !== undefined}
         profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || data.finalizedCount > 0 || Boolean(unavailable)}

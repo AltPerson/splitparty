@@ -181,9 +181,8 @@ try {
     const leaving = (await call(added,path)).room
     await call(added,path+'/membership','POST',{action:'leave',actorVersion:leaving.membershipVersion,rosterVersion:leaving.rosterVersion})
     await chooseConsumers.click()
-    const departed = picker.getByRole('checkbox',{name:/New arrival.*Вже не в кімнаті/})
-    await departed.waitFor()
-    assert.equal(await departed.isChecked(),true)
+    await picker.getByRole('status').filter({hasText:'New arrival'}).waitFor({timeout:5000})
+    assert.equal(await picker.getByRole('checkbox',{name:/New arrival/}).count(),0)
     await picker.getByRole('button',{name:'Готово'}).click()
     await page.keyboard.press('Escape')
     await editor.waitFor({state:'hidden'})
