@@ -1,6 +1,8 @@
 export const notificationCopy = {
   expenseSaved: ['success', 'Витрату збережено.', "Expense saved."],
   expenseDeleted: ['success', 'Витрату видалено.', "Expense deleted."],
+  expenseAlreadyDeleted: ['info', 'Витрату вже видалено.', "This expense has already been deleted."],
+  expenseEditDeleted: ['warning', 'Витрату вже видалено. Зберегти зміни неможливо.', "This expense has already been deleted. Changes cannot be saved."],
   expenseSaveReadFailed: ['warning', 'Витрату збережено, але список не оновився.', "Expense saved, but the list did not refresh."],
   expenseDeleteReadFailed: ['warning', 'Витрату видалено, але список не оновився.', "Expense deleted, but the list did not refresh."],
   roundSaved: ['success', 'Вибрані витрати пораховано.', "Selected expenses settled."],

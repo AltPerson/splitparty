@@ -164,9 +164,16 @@ async (page, financeHeaders) => {
       failedRosterReads++
       await route.fulfill({ status: 503, json: { error: { code: 'room_operation_failed' } } })
     }
-    await a.route(base + active + '*', failRoster)
     const lostEdits = await Promise.all([drop(a, target, 'PATCH'), drop(a, list + '/' + original.id, 'PATCH')])
-    const concurrentTitle = 'Пізніша зміна Данила'
+    const concurrentTitle = 'Пізніша зміна в іншій вкладці'
+    const requests = []
+    a.on('request', request => {
+      if (request.url().startsWith(base + list)) requests.push(request)
+    })
+    const offline = async value => {
+      await a.context().setOffline(value)
+      await a.waitForFunction(offline => globalThis.navigator.onLine !== offline, value)
+    }
     let edited
     try {
       await button(editor, 'Зберегти зміни').press('Enter')
@@ -175,7 +182,29 @@ async (page, financeHeaders) => {
       edited = winner.index === 0 ? target : list + '/' + original.id
       await json(a, edited, 200, 'PATCH', { ...fields, description: concurrentTitle, expectedRevision: 2 })
       await blocked(a, editor)
+      await offline(true)
     } finally { lostEdits.forEach((operation) => operation.release()) }
+    await editor.getByRole('alert').filter({ hasText: 'Збереження змін не підтверджено' }).waitFor()
+    check(requests.length === 1 && await button(editor, 'Зберегти зміни').isEnabled() &&
+      await field(editor, 'Сума').inputValue() === '18,09', 'Lost PATCH unlocks offline without a recovery read')
+    await button(editor, 'Видалити витрату').press('Enter')
+    const pendingDelete = dialog(a, 'Видалити витрату?')
+    await pendingDelete.waitFor()
+    check(!await pendingDelete.getByText(/Збереження змін не підтверджено/).count(), 'Save guidance stays with its draft')
+    await close(a, pendingDelete)
+    await Promise.all(lostEdits.map((operation) => operation.remove()))
+    const synced = a.waitForResponse(response => response.url().startsWith(base + active))
+    await offline(false)
+    await synced
+    await a.locator('h3').filter({ hasText: concurrentTitle }).waitFor({ state: 'attached' })
+    check(requests.filter(r => r.method() !== 'GET').length === 1 && !requests.some(r => r.method() === 'GET' && r.url() === base + edited),
+      'Reconnect only synchronizes room state')
+    await a.route(base + active + '*', failRoster)
+    const conflict = a.waitForResponse(response => response.url() === base + edited && response.request().method() === 'PATCH')
+    await button(editor, 'Зберегти зміни').press('Enter')
+    const stale = await conflict
+    check(stale.status() === 409 && stale.request().postDataJSON().expectedRevision === 1, 'Explicit retry keeps the reviewed revision after sync')
+    await review(editor).getByText(/Витрату вже оновлено/).waitFor()
     await review(editor).getByText(concurrentTitle, { exact: true }).waitFor()
     const acknowledge = button(review(editor), 'Переглянув зміни')
     await acknowledge.and(editor.locator('button:enabled')).waitFor()
@@ -183,7 +212,6 @@ async (page, financeHeaders) => {
     check(await field(editor, 'Назва витрати').inputValue() === 'Мій варіант редагування' &&
       await button(editor, 'Зберегти зміни').isDisabled() &&
       lostEdits.reduce((sum, operation) => sum + operation.statuses.length, 0) === 1, 'Edit reconciliation retains draft and reports current server values without replay')
-    await Promise.all(lostEdits.map((operation) => operation.remove()))
     await a.unroute(base + active + '*', failRoster)
     await close(a, editor)
     await refresh(a, active, 'restored read')
@@ -192,15 +220,24 @@ async (page, financeHeaders) => {
     editor = dialog(a, 'Редагувати витрату')
     await button(editor, 'Видалити витрату').press('Enter')
     const confirmation = dialog(a, 'Видалити витрату?')
+    requests.length = 0
     const lostDelete = await drop(a, edited, 'DELETE')
     try {
       await button(confirmation, 'Підтвердити видалення').press('Enter')
       check(await lostDelete.received === 200, 'Worker committed ambiguous delete')
       await blocked(a, confirmation)
+      await offline(true)
     } finally { lostDelete.release() }
-    await editor.getByRole('status').filter({ hasText: 'Цю витрату вже видалено' }).waitFor()
-    check(await button(editor, 'Зберегти зміни').isDisabled() && lostDelete.statuses.length === 1, 'Reconciled deletion prevents another write')
+    await confirmation.getByRole('alert').filter({ hasText: 'Видалення не підтверджено' }).waitFor()
+    check(requests.length === 1 && await button(confirmation, 'Підтвердити видалення').isEnabled(),
+      'Lost DELETE unlocks offline without a recovery read')
+    await close(a, confirmation)
     await lostDelete.remove()
+    await offline(false)
+    await editor.getByRole('status').filter({ hasText: 'Цю витрату вже видалено' }).waitFor()
+    check(!await editor.getByText(/Видалення не підтверджено/).count(), 'A tombstone supersedes the retry guidance')
+    check(await button(editor, 'Зберегти зміни').isDisabled() && requests.filter(r => r.method() !== 'GET').length === 1,
+      'Passive sync discovers deletion without replay')
     await close(a, editor)
     check((await json(a, edited, 200)).expense.deletedAt !== null && await role(a, 'heading', concurrentTitle).count() === 0, 'Tombstone is hidden from the list')
     const tombstone = (await json(b, edited, 200)).expense
