@@ -102,7 +102,8 @@ async (page, financeHeaders) => {
       ['Додати витрату', 'Додати витрату'],
     ]) {
       if (title === 'Люди') await tab.getByRole('button',{name:/^Люди,/}).click()
-      await button(tab, action).press('Enter')
+      // The people dialog refreshes membership before enabling Add. Enter on a disabled target can activate Close.
+      await tab.getByRole('button', { name: action, exact: true, disabled: false }).press('Enter')
       const sheet = dialog(title)
       await sheet.waitFor()
       if (title === 'Запросити друзів') await sheet.locator('code').first().waitFor()
