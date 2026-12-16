@@ -91,6 +91,10 @@ async function check(scenario, { origin, db }) {
   })
   await page.locator('button[aria-label^="Люди, 1 людина"]').waitFor()
   assert.deepEqual(attempts, [])
+  // A departed participant still counts while their saved consumer role is selected.
+  const count = dialog.locator('.consumer-count')
+  const keepsConsumer = scenario !== 'payer' && scenario !== 'deselected'
+  assert.equal(await count.innerText(), keepsConsumer ? 'Обрано: 2 з 2' : 'Обрано: 1 з 1')
   if (scenario === 'consumer') {
     assert.ok(await save.isDisabled(), 'A new payer must be chosen')
     await choosePayer.click()
@@ -121,6 +125,7 @@ async function check(scenario, { origin, db }) {
   }
   if (scenario === 'payer' || conflict) {
     assert.ok(await save.isDisabled(), 'The removed consumer requires split review')
+    assert.equal(await count.innerText(), 'Обрано: 1 з 1')
     await save.evaluate(button => button.form.requestSubmit(button))
     await chooseConsumers.click()
     assert.equal(await page.getByRole('checkbox', { name: /Peer/ }).count(), 0)

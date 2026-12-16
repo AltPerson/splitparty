@@ -274,6 +274,10 @@ export function ExpenseBreakdown({ expense, roster, viewer }: { expense: Expense
   </div>
 }
 
+function isPickerOption(person: DemoPerson, selected: readonly string[]) {
+  return !person.departed || selected.includes(person.id)
+}
+
 function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, onAddPerson, onClose, allowAddPayer, readOnly,
   reviewingAddition, profileLimitReached, rosterNotice }: {
   roster: DemoPerson[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
@@ -297,7 +301,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
   const multiple = mode === 'consumers'
   const title = multiple ? copy("Хто ділить витрату?", "Who shares this expense?") : copy("Хто оплатив?", "Who paid?")
   const query = roster.length > 8 ? search.trim().normalize('NFC').toLocaleLowerCase('uk') : ''
-  const matches = roster.filter((profile) => (!profile.departed || selected.includes(profile.id)) && [profile.name, participantLabel(profile.id, viewer, profile, language)]
+  const matches = roster.filter((profile) => isPickerOption(profile, selected) && [profile.name, participantLabel(profile.id, viewer, profile, language)]
     .some((name) => name.normalize('NFC').toLocaleLowerCase('uk').includes(query)))
   const isVisible = (id: string) => matches.some((profile) => profile.id === id)
 
@@ -464,6 +468,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
   const amountLabel = useId()
   const payerProfile = roster.filter(({ id }) => id === payer)
   const consumers = roster.filter(({ id }) => selected.includes(id))
+  const consumerOptions = roster.filter(person => isPickerOption(person, selected)).length
   // Only the revision acknowledged for this edit can preserve a departed person's role.
   const departedPayer = payerProfile.find(person => person.departed && reviewedExpense?.payerId !== person.id)
   const departedConsumers = useMemo(() => roster.filter(person => person.departed &&
@@ -579,7 +584,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
         </div>
         <div className="party-group">
           <div className="consumer-heading"><h3>{copy("Хто ділить витрату?", "Who shares this expense?")}</h3>
-            <span className="consumer-count" role="status">{copy(`Обрано: ${consumers.length} з ${roster.length}`, `Selected: ${consumers.length} of ${roster.length}`)}</span>
+            <span className="consumer-count" role="status">{copy(`Обрано: ${consumers.length} з ${consumerOptions}`, `Selected: ${consumers.length} of ${consumerOptions}`)}</span>
           </div>
           <SelectionSummary viewer={viewer} participants={consumers} onRemove={readOnly ? undefined : (id) => {
             setSelected((current) => current.filter((personId) => personId !== id))
@@ -618,7 +623,10 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
       </div>
     </form>
     {picker && <ParticipantPicker roster={roster} viewer={viewer} mode={picker} selected={picker === 'payer' ? (payer ? [payer] : []) : selected}
-      rosterNotice={[payerNotice, removedConsumers.length > 0 && consumersNotice].filter(Boolean).join(' ')}
+      rosterNotice={[
+        removedPayer && copy('Обери нового платника.', 'Choose a new payer.'),
+        removedConsumers.length > 0 && copy('Перевір оновлений розподіл.', 'Review the updated split.'),
+      ].filter(Boolean).join(' ')}
       onSelect={(ids) => {
         if (picker === 'payer') {
           setPayer(ids[0])

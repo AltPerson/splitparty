@@ -53,6 +53,7 @@
 .expense-fields, .expense-party { min-inline-size: 0; }
 .expense-fields { gap: .57rem; }
 .expense-form .field { font-size: .87rem; }
+.expense-form .field-error { overflow-wrap: anywhere; }
 .decorated-input { display: grid; position: relative; }
 .decorated-input > svg, .decorated-input .currency-suffix { position: absolute; align-self: center; color: var(--coral-ink); pointer-events: none; }
 .decorated-input > svg { inset-inline-start: .72rem; }
