@@ -86,6 +86,31 @@ async (page, financeHeaders) => {
     await alert(recovery, 'Не вдалося визначити результат')
     check(await button(recovery, 'Переглянув стан').count() === 0 && writes === 1, 'Failed reconciliation preserves block and sends no replay')
     await a.unroute(historyRead, unavailable)
+    // Disconnect after history succeeds but before the immutable detail arrives.
+    const detailRead = url => url.pathname.startsWith(rounds + '/') && !url.pathname.endsWith('/preview')
+    const detailReceived = Promise.withResolvers()
+    const releaseDetail = Promise.withResolvers()
+    const finished = Promise.withResolvers()
+    await a.route(detailRead, async route => {
+      const response = await route.fetch()
+      detailReceived.resolve(response.status())
+      await releaseDetail.promise
+      try { await route.fulfill({ response }) } finally { finished.resolve() }
+    }, { times:1 })
+    try {
+      await button(recovery, 'Оновити стан').click()
+      check(await detailReceived.promise === 200, 'The held round detail is a real successful response')
+      await a.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('offline')))
+      await recovery.getByRole('alert').filter({ hasText:'Не вдалося визначити результат' }).waitFor({ timeout:5000 })
+      check(await button(recovery, 'Оновити стан').isEnabled(), 'A disconnected detail read releases the lock')
+    } finally { releaseDetail.resolve() }
+    await finished.promise
+    await a.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('online')))
+    check(await button(recovery, 'Оновити стан').isEnabled() && !await button(recovery, 'Переглянув стан').count(),
+      'A late detail cannot replace the unresolved result in the open dialog')
+    await close(a, recovery)
+    await button(a, 'Перевірити стан підрахунку').click()
+    check(!await button(recovery, 'Переглянув стан').count() && writes === 1, 'A late detail cannot acknowledge the attempt')
     const recoveryGets = []
     const recordRecovery = request => {
       const url = new globalThis.URL(request.url())

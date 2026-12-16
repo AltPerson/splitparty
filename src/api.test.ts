@@ -70,6 +70,27 @@ describe('same-origin API', () => {
     expect(participants[0].id).toBe(second)
   })
 
+  it('reads legacy usage independently of write quotas but rejects inconsistent snapshots', async () => {
+    const room = { id:first, name:'Legacy', createdAt:1, closedAt:null, participantId:second, isOrganizer:true }
+    const participants = [{ id:second, displayName:'Owner', claimed:true }]
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const overview = (finalizedCount: number, additions: number, edits: number) => {
+      fetch.mockResolvedValueOnce(financialResponse({ details:{ room, participants }, expenses:[], finalizedCount,
+        expenseUsage:{ additions, edits } }))
+      return api.roomOverview(first, first)
+    }
+    for (const count of [50, 51, 100, 150]) {
+      await expect(overview(count, count, 0)).resolves.toMatchObject({ finalizedCount:count })
+    }
+    await expect(overview(1, 175, 201)).resolves.toMatchObject({ expenseUsage:{ additions:175, edits:201 } })
+    for (const [count, additions, edits] of [
+      [151,151,0], [51,50,0], [1,1,-1], [1,1.5,0], [1,1,0.5], [1,2 ** 53,0], [1,1,2 ** 53],
+    ]) {
+      await expect(overview(count, additions, edits)).rejects.toMatchObject({ code:'invalid_response' })
+    }
+  })
+
   it('refreshes legacy rooms with more than 15 free profiles without an oversized hint', async () => {
     const room = { id:first, name:'Legacy', createdAt:1, closedAt:null, participantId:second, isOrganizer:true, membershipVersion:0 }
     const free = Array.from({length:16}, (_, index) => ({

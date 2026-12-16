@@ -140,9 +140,14 @@ export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM 
       SELECT display_name FROM participants WHERE room_id = r.id AND membership_state = 'active' ORDER BY created_at, id LIMIT 3
     ))`
 
+// Only for display. Invitations and profile creation still lock at the first seal.
+const hasPending = `EXISTS (SELECT 1 FROM expenses
+  WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
+const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
+
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
-    EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1) AS finalized,
+    ${settlementComplete} AS finalized,
     (SELECT count(*) FROM participants WHERE room_id = r.id AND membership_state = 'active') AS participant_count,
     ${activeRosterPreview} AS participant_preview
     FROM ${memberships} WHERE ${ordinaryMember} ORDER BY r.created_at DESC, r.id`)
@@ -157,7 +162,7 @@ export const freeProfileRemovable = `r.closed_at IS NULL AND roster.guest_id IS 
 export const finalizedExpenseCount = 'coalesce((SELECT finalized_count FROM calculation_versions WHERE room_id=?1), (SELECT count(*) FROM expenses WHERE room_id=?1 AND settlement_round_id IS NOT NULL))'
 
 export function roomDetailsQuery(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
-  return db.prepare(`SELECT ${membershipColumns}, ${includeFinalizedCount ? finalizedExpenseCount + ' AS finalized_count,' : ''}
+  return db.prepare(`SELECT ${membershipColumns}, ${includeFinalizedCount ? `${finalizedExpenseCount} AS finalized_count, ${hasPending} AS has_pending,` : ''}
       r.sync_revision, r.expense_additions, r.expense_edits, roster.id AS profile_id, roster.display_name,
       roster.guest_id IS NOT NULL AS claimed, roster.membership_state AS profile_state, roster.membership_version AS profile_version,
       roster.return_granted_by IS NOT NULL AS return_granted,
@@ -168,7 +173,7 @@ export function roomDetailsQuery(db: D1Database, id: string, session: Session, i
     .bind(id, session.guestId, ...sessionBindings(session))
 }
 
-export type RoomDetailRow = Membership & Profile & { finalized_count?: number; return_granted: number; sync_revision: number; expense_additions: number; expense_edits: number }
+export type RoomDetailRow = Membership & Profile & { finalized_count?: number; has_pending?: number; return_granted: number; sync_revision: number; expense_additions: number; expense_edits: number }
 
 export function roomDetails(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
   return roomDetailsQuery(db, id, session, includeFinalizedCount).all<RoomDetailRow>()
@@ -273,7 +278,7 @@ export function invitationReturn(db: D1Database, target: ReturnTarget, session: 
       ${includeRoomSummary ? `
         (SELECT count(*) FROM participants WHERE room_id=r.id AND membership_state='active') AS participant_count,
         ${activeRosterPreview} AS participant_preview,
-        EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id=r.id AND sealed=1) AS finalized,` : ''}
+        ${settlementComplete} AS finalized,` : ''}
       ${returnableMembership} AS allowed
     FROM ${memberships} WHERE r.id = (${openReturnRoom(target)}) AND p.guest_id = ? AND p.membership_state <> 'active'`)
     .bind(target.value, ...sessionBindings(session), session.guestId)
@@ -400,13 +405,14 @@ const eligibleProfileInvite = `p.profile_invite_hash = ? AND p.guest_id IS NULL 
 export function previewProfileInvite(db: D1Database, hash: string, session: Session) {
   const activeMembers = "FROM participants WHERE room_id = r.id AND membership_state = 'active' AND guest_id IS NOT NULL"
   return db.prepare(`SELECT r.id AS room_id, r.name, p.id, p.display_name,
+    ${settlementComplete} AS finalized,
     (SELECT count(*) ${activeMembers}) AS claimed_count,
     (SELECT json_group_array(display_name) FROM (
       SELECT display_name ${activeMembers} ORDER BY created_at, id LIMIT ${invitationPageSize}
     )) AS claimed_names
     FROM ${memberships} WHERE ${eligibleProfileInvite}`)
     .bind(hash, ...sessionBindings(session), session.guestId)
-    .first<{ room_id: string; name: string; id: string; display_name: string; claimed_count: number; claimed_names: string }>()
+    .first<{ room_id: string; name: string; id: string; display_name: string; finalized: number; claimed_count: number; claimed_names: string }>()
 }
 
 export function redeemProfileInvite(db: D1Database, hash: string, session: Session, now: number) {

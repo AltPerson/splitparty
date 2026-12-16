@@ -37,18 +37,22 @@ async (page, financeHeaders) => {
       return (await res.json()).personal
     }
     const close=async()=>{await observer.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})}
-    const cold=await open()
+    // Before settlement only the API exposes personal projections, not the room controls.
+    await observer.getByRole('heading',{name:'Поки немає витрат'}).waitFor()
+    check(await button.count()===0,'No balance entry in an empty room')
+    const combined=root+'/expenses?include=active&personal=1'
+    const cold=(await api(observer,combined,200)).personal
     check(cold.hasFinalized===false && cold.pairs.length===0 && !cold.pendingInvolvement,'Cold empty response is complete')
-    await dialog.getByText('Розрахунки з’являться після підтвердження витрат організатором.').waitFor()
-    await close()
+    const hint='&knownCalculation='+cold.participantId+'.'+cold.revision+'.'+cold.rosterVersion
     const {expense}=await api(owner,root+'/expenses',201,'POST',{description:'Вечеря',amount:1350,payerId:room.participantId,consumerIds:[joined.participantId]})
-    const pending=await open()
+    const pending=(await api(observer,combined+hint,200)).personal
     check(pending.pairs===null && pending.hasFinalized===null && pending.pendingInvolvement,'Warm response carries fresh pending involvement')
-    await dialog.getByText('Є витрати з твоєю участю, які ще не порахували.').waitFor()
-    await close()
     await api(owner,root+'/settlements',201,'POST',{selection:[{expenseId:expense.id,expectedRevision:1}],confirmed:true})
-    const changed=await open()
+    const changed=(await api(observer,combined+hint,200)).personal
     check(changed.pairs?.[0]?.outgoing===1350 && changed.hasFinalized && !changed.pendingInvolvement,'Peer finalization invalidates both financial fields')
+    await button.waitFor()
+    const settled=await open()
+    check(settled.hasFinalized && settled.pairs?.[0]?.outgoing===1350,'First dialog read fetches settled balances')
     await dialog.getByText('Анна',{exact:true}).waitFor()
     await close()
     await api(owner,root+'/rename',200,'POST',{name:'Нова кімната',actorVersion:room.membershipVersion,nameRevision:room.nameRevision})

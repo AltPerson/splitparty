@@ -53,7 +53,8 @@ async (page, financeHeaders) => {
     await tab.keyboard.press('Escape')
     check(await dialog.isVisible(), 'Escape cannot dismiss an in-flight recovery write')
     check(await close.isDisabled(), 'Close button is disabled during a recovery write')
-    await close.click({ force: true })
+    const box = await close.boundingBox()
+    await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     check(await dialog.isVisible(), 'Clicking Close cannot dismiss an in-flight recovery write')
     await tab.mouse.click(tab.viewportSize().width / 2, 2)
     check(await dialog.isVisible(), 'The backdrop cannot dismiss an in-flight recovery write')
@@ -197,11 +198,15 @@ async (page, financeHeaders) => {
 
     const unrelatedCookies = (await other.context().storageState()).cookies
     const redemption = await hold(other, '/api/profile-access/redeem', { loseResponse: true })
+    const preview = other.waitForResponse(base + '/api/profile-access/preview')
     try { await other.goto(fresh) } catch { throw new Error('Recovery URL did not open') }
+    check((await preview).ok(), 'The fresh link previews successfully before reconciliation is intercepted')
+    const confirm = role(other, 'button', 'Підтвердити перенесення')
+    await confirm.waitFor()
     const sessionCheck = await hold(other, '/api/session')
     try {
       try {
-        await role(other, 'button', 'Підтвердити перенесення').press('Enter')
+        await confirm.press('Enter')
         check(await redemption.received === 200, 'The real Worker redeemed the recovery link')
         await checkLockedNavigation(other, fresh)
         await other.context().addCookies(unrelatedCookies)

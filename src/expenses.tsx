@@ -283,7 +283,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
   roster: DemoPerson[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
   onSelect: (selection: string[]) => void
   onAdded: (id: string) => void
-  onAddPerson: AddPerson
+  onAddPerson?: AddPerson
   onClose: () => void
   allowAddPayer?: boolean
   readOnly?: boolean
@@ -337,7 +337,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
       </div>
       {matches.length === 0 && <p className="muted" role="status">{copy("Нікого не знайдено.", "No one found.")}</p>}
       <div className="picker-tools picker-footer">
-        {!readOnly && !profileLimitReached && (multiple || allowAddPayer) && <button className="button quiet" type="button" onClick={(event) => {
+        {onAddPerson && !readOnly && !profileLimitReached && (multiple || allowAddPayer) && <button className="button quiet" type="button" onClick={(event) => {
           event.currentTarget.focus()
           setPersonAdded(false)
           setAdding(true)
@@ -349,7 +349,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
       {profileLimitReached && <p className="muted">{copy("Усі місця для профілів зайняті.", "All profile slots are full.")}</p>}
       <span role="status" className="sr-only">{personAdded && !adding ? copy("Людину додано.", "Person added.") : ''}</span>
     </>}</Sheet>
-    {adding && <AddParticipant roster={roster} readOnly={readOnly} reviewingAddition={reviewingAddition} onAdd={async (name) => {
+    {adding && onAddPerson && <AddParticipant roster={roster} readOnly={readOnly} reviewingAddition={reviewingAddition} onAdd={async (name) => {
       const member = await onAddPerson(name)
       setSearch('')
       addedId.current = member.id
@@ -445,7 +445,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
   saving?: boolean
   refreshingRoster?: boolean
   onRefreshRoster?: () => void
-  onAddPerson: AddPerson
+  onAddPerson?: AddPerson
   onSave: (draft: ExpenseValues) => void
 }) {
   const money = useRoomMoney()

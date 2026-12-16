@@ -71,6 +71,12 @@ async (page) => {
   const empty = page.locator('.expense-section .empty')
   const gap = (await add.boundingBox()).y - await empty.evaluate((node) => node.getBoundingClientRect().bottom)
   check(gap >= 0 && gap < 24, 'Actions directly follow the demo empty state')
+  const checkActions = async () => {
+    const actions = await page.locator('.expense-group-action').boundingBox()
+    const destinations = await page.locator('.room-destinations').boundingBox()
+    check(actions.y + actions.height <= destinations.y, 'History and balances stay below the expense buttons')
+  }
+  await checkActions()
   for (let index = 1; index <= 6; index++) {
     await add.click()
     await editor.getByRole('textbox', { name: 'Назва витрати' }).fill(`Покупка ${index}`)
@@ -79,6 +85,7 @@ async (page) => {
     await editor.waitFor({ state: 'hidden' })
   }
   check(await add.evaluate((node) => node.getBoundingClientRect().bottom < 580), 'Long demo list keeps the Add button in view')
+  await checkActions()
   const pending = page.locator('.pending-expense-list')
   await pending.focus()
   await pending.press('End')

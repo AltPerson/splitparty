@@ -2,7 +2,8 @@ import { clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, read
 import type { ExpenseAttempt, PendingCreate } from './expense-attempt'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { readWhileOnline } from './read-while-online'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
 import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
@@ -27,23 +28,6 @@ type RefreshRoom = RefreshOverview
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
-
-// A shared query can pause before its HTTP timeout starts. Stop waiting in the
-// editor on disconnect, without cancelling room synchronization for other views.
-async function readWhileOnline<T>(read: (signal: AbortSignal) => Promise<T>) {
-  // Only Query's pause state blocks the read. The browser can report offline on a working connection.
-  if (!onlineManager.isOnline()) throw new ApiError(0, 'network_failure')
-  const controller = new AbortController()
-  const unsubscribe = onlineManager.subscribe(online => {
-    if (!online) controller.abort(new ApiError(0, 'network_failure'))
-  })
-  try {
-    const offline = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
-    })
-    return await Promise.race([read(controller.signal), offline])
-  } finally { unsubscribe() }
-}
 
 function presentExpense(expense: RoomExpense) {
   return { ...expense, round: expense.settlementRoundId ?? undefined }
@@ -92,7 +76,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const roster = data.participants.map(presentPerson)
   const expenses = data.pending
   const occupied = expenses.length + data.finalizedCount
-  const finalCalculated = data.finalizedCount > 0
+  const hasHistory = data.finalizedCount > 0
+  const finalCalculated = hasHistory && expenses.length === 0
   const usage = data.expenseUsage
   const limits = usage && [
     { title: copy("Місця для витрат", "Expense slots"), icon: 'receipt', tone: 'tone-sage',
@@ -107,7 +92,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   ] as const
   const remainingRatio = limits && Math.min(1, ...limits.map(limit => limit.remaining / limit.total))
   const additionsExhausted = usage !== undefined && usage.additions >= expenseAdditionLimit
-  const createLimit = finalCalculated ? 'beta_finalized' : additionsExhausted ? 'beta_add_limit' :
+  const createLimit = hasHistory ? 'beta_finalized' : additionsExhausted ? 'beta_add_limit' :
     occupied >= occupiedExpenseLimit ? 'expense_limit_reached' : undefined
   const visible = expenses.map(presentExpense)
   const closed = room.closedAt !== null
@@ -162,7 +147,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     setRefreshing(true)
     try {
       try {
-        if (savedRefreshWarning === 'roundReadFailed') await refreshHistory()
+        if (savedRefreshWarning === 'roundReadFailed') await readWhileOnline(refreshHistory)
         else await readWhileOnline(() => refreshRoom())
         if (clearWarning.current !== warningAtStart) return
         setSavedRefreshWarning(undefined)
@@ -213,7 +198,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       const pending = current.pending.filter(item => !sealed.has(item.id))
       return {...current,syncRevision:undefined,personal:undefined,pending,finalizedCount:current.finalizedCount + current.pending.length - pending.length}
     })
-    const failed = await refreshRoom().then(() => false, () => true)
+    const failed = await readWhileOnline(() => refreshRoom()).then(() => false, () => true)
     return () => finishSave(finish, 'roundSaved', 'roundReadFailed', failed)
   }
 
@@ -225,7 +210,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   }
 
   function limitsButton() {
-    if (closed || finalCalculated || remainingRatio === undefined) return null
+    if (closed || hasHistory || remainingRatio === undefined) return null
     const percent = Math.round(100 * remainingRatio)
     const low = remainingRatio <= 0.2
     const exhausted = remainingRatio === 0
@@ -284,12 +269,12 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
         <button className="button soft" type="button" aria-busy={refreshing || undefined} disabled={refreshing || fetching}
           onClick={() => void refresh()}>{copy("Оновити дані кімнати", "Refresh room")}</button>
       </div>}
-      {!closed && !finalCalculated && createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>}
+      {!closed && !hasHistory && createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>}
       {pendingCreate && <button className="button soft" type="button" aria-haspopup="dialog"
         onClick={() => open('new')}>{copy('Перевірити збереження витрати', 'Check expense save')}</button>}
       {settlementAttempt && <button className="button soft" type="button" aria-haspopup="dialog"
         onClick={() => openCalculation({ recovery: settlementAttempt })}>{copy("Перевірити стан підрахунку", "Check settlement status")}</button>}
-      {(closed || finalCalculated) && <>
+      {(closed || hasHistory) && <>
         <button ref={historyButton} className="button navigation-action room-destination history-entry" type="button" aria-haspopup="dialog"
           onClick={() => { setHistory(true); showHistory(true) }}>
           <span className="item-icon tone-sage"><Icon name="receipt" /></span>
@@ -316,7 +301,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
         retry={() => void refresh()} />}
     </Sheet>}
     {calculation && <LiveSettlementDialog {...calculation} guest={guest} room={room} roster={roster} expenses={[...expenses, ...(sealedHistory ?? [])]}
-      finalized={finalCalculated} roomUnavailable={Boolean(error)}
+      hasHistory={hasHistory} roomUnavailable={Boolean(error)}
       onClose={closeCalculation} onAttempt={markSettlementAttempt} onSaved={savedSettlement}
       refreshRoom={refreshRoom} refreshHistory={refreshHistory} />}
     {viewOnly ? <Sheet title={copy("Деталі витрати", "Expense details")} onClose={dismiss}>
@@ -455,7 +440,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
 
   function mutate(draft: DraftValues | undefined, closeAfter: (notify: () => void) => void, confirmation?: NonNullable<ApiError['impact']>) {
     const retry = Boolean(attempt)
-    if (pendingMissing || (unavailable && !retry) || (!retry && (data.finalizedCount > 0 || review || createBlocked || pendingCreate)) ||
+    if (pendingMissing || (unavailable && !retry) || (!retry && (review || createBlocked || pendingCreate)) ||
       (draft && editsExhausted) || (!draft && !reviewedExpense)) return
     void run(draft ? 'save' : 'delete', async () => {
       const finish = begin(guest)
@@ -680,10 +665,10 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       <ExpenseForm real expense={initial} reviewedExpense={reviewedExpense} roster={roster} viewer={room.participantId}
         verifiedRoster={!unavailable && !overviewError && !data.expenseLoadError && data.syncRevision !== undefined &&
           room.membershipVersion !== undefined && room.rosterVersion !== undefined}
-        profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || data.finalizedCount > 0 || Boolean(unavailable)}
+        profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || (!initial && data.finalizedCount > 0) || Boolean(unavailable)}
         saving={pendingAction === 'save'} refreshingRoster={pendingAction === 'roster'}
         saveBlocked={Boolean(review) || editsExhausted || createBlocked} onRefreshRoster={unavailable || reviewRosterIncomplete ? undefined : retryRoster}
-        reviewingAddition={Boolean(profileReview)} onAddPerson={addPerson} onSave={(draft) => mutate(draft, closeAfter)} />
+        reviewingAddition={Boolean(profileReview)} onAddPerson={data.finalizedCount ? undefined : addPerson} onSave={(draft) => mutate(draft, closeAfter)} />
       <div className="form-stack live-expense-feedback">
         {initial && !unavailable && !editsExhausted && data.expenseUsage && expenseEditLimit - data.expenseUsage.edits <= 5 &&
           <p role="status">{copy("Залишок редагувань:", "Edits remaining:")} {expenseEditLimit - data.expenseUsage.edits}</p>}

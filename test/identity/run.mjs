@@ -435,7 +435,7 @@ async function testHistoricalUpgrade() {
   const upgradeStorage = join(storage, 'populated-upgrade')
   prepareAllocationUpgrade(upgradeStorage)
   await start('http', 8793, ['ALLOW_LOCAL_HTTP:true'], upgradeStorage)
-  await testAllocationUpgrade({ expectResponse, expectError })
+  await testAllocationUpgrade({ expectResponse, expectError, send })
   await stop()
 }
 

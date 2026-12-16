@@ -197,7 +197,8 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         case 'detail': {
           const { results } = await rooms.roomDetails(db, route.id, session, url.searchParams.get('include') === 'finalizedCount')
           if (!results.length) return apiError(404, 'room_not_found')
-          return reply({ ...roomDetailsView(results), finalizedCount: results[0].finalized_count })
+          return reply({ ...roomDetailsView(results), finalizedCount: results[0].finalized_count,
+            ...(results[0].has_pending !== undefined && { hasPending: Boolean(results[0].has_pending) }) })
         }
         case 'invitation': {
           const invite = await rooms.memberInvitation(db, route.id, session)
@@ -323,6 +324,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         const profile = await rooms.previewProfileInvite(db, hash, session)
         return profile ? reply({
           room: { id: profile.room_id, name: profile.name },
+          finalized: Boolean(profile.finalized),
           profile: { id: profile.id, displayName: profile.display_name },
           claimedCount: profile.claimed_count, claimedDisplayNames: JSON.parse(profile.claimed_names),
         }) : await unavailable('invitation_not_found')

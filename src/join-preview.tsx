@@ -18,7 +18,7 @@ export function JoinPreviewLayout({ room, children }: {
     <img className="entry-modal-hero" src={art.welcome} width="1152" height="648" alt="" />
     {room && <div className="join-room-title">
       <h2><bdi>{room.name}</bdi></h2>
-      <span className="room-badge">{room.finalized ? copy("Пораховано", "Settled") : copy("Відкрита", "Open")}</span>
+      {room.finalized !== undefined && <span className="room-badge">{room.finalized ? copy("Пораховано", "Settled") : copy("Відкрита", "Open")}</span>}
     </div>}
     {children}
   </div>
@@ -90,7 +90,7 @@ export function JoinPreview({ preview, available, choice, choose, offered, block
       {copy("Показати ще ·", "Show more ·")} {loaded} {copy("із", "of")} {total}
     </button>
   }
-  return <JoinPreviewLayout room={available ? { name: preview.room.name, finalized: preview.finalized } : undefined}>
+  return <JoinPreviewLayout room={available ? { name: preview.room.name, finalized: preview.finalized ?? false } : undefined}>
     {available && <JoinRoster count={preview.participantCount}>
       {profiles.length === 0 ? <p className="muted">{copy("Ще ніхто не приєднався.", "No one has joined yet.")}</p> :
         <ul className="join-names" role="list">{profiles.map(({ key, displayName, unclaimed }) =>

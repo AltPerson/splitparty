@@ -11,6 +11,7 @@ import { ExpenseSkeleton, Icon, Sheet } from './ui'
 import { useNotifications } from './notifications'
 import type { NotificationEvent } from './notification-events'
 import { useMounted } from './use-mounted'
+import { readWhileOnline } from './read-while-online'
 
 export type SettlementAttempt = { expenses?: readonly RoomExpense[] }
 type Reconciliation = { message: string; expenses: readonly RoomExpense[]; rounds: SettlementRound[] }
@@ -64,10 +65,10 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
   </div>
 }
 
-export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, finalized, roomUnavailable, onClose, onAttempt, onSaved,
+export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, hasHistory, roomUnavailable, onClose, onAttempt, onSaved,
   refreshRoom, refreshHistory }: {
   guest: string; room: Membership; roster: DemoPerson[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
-  expenses: readonly RoomExpense[]; finalized: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
+  expenses: readonly RoomExpense[]; hasHistory: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
   onSaved: (expenses: readonly RoomExpense[], finish: (event: NotificationEvent) => (() => void) | undefined) => Promise<() => void>
   refreshRoom: RefreshOverview; refreshHistory: () => Promise<HistorySnapshot>
 }) {
@@ -100,7 +101,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
       current.settlementRoundId !== null ? copy("Пораховано", "Settled") : current.revision !== saved.revision ? copy("Змінено", "Changed") : ''
     return reason ? [{ id: saved.id, description: saved.description, reason }] : []
   }) ?? []
-  const changed = changes.length > 0 || (snapshot !== undefined && expenses.filter(pending).length !== snapshot.length)
+  const pendingCount = expenses.filter(pending).length
+  const finalized = hasHistory && pendingCount === 0
+  const changed = changes.length > 0 || (snapshot !== undefined && pendingCount !== snapshot.length)
   const closed = room.closedAt !== null
   const viewerChanged = !sameRoomViewer(openedRoom, room)
   const preview = useQuery({
@@ -113,7 +116,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
     queryFn: async ({ signal }) => {
       const response = await guestSession.scoped(guest, (actor) => api.previewSettlement(actor, room.id, selection, signal, room), signal)
       if (!snapshot || !matchesExpenseBalances(snapshot, response.balances)) throw new ApiError(200, 'invalid_response')
-      if (rosterMissing) await Promise.allSettled([refreshRoom()])
+      if (rosterMissing) await Promise.allSettled([readWhileOnline(() => refreshRoom())])
       return response
     },
   })
@@ -147,12 +150,12 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
           setError(copy("Не вдалося оновити підрахунок. Спробуй ще раз.", "Could not refresh the settlement. Try again."))
           return
         }
-        const current = await refreshRoom(undefined, { retry: false })
+        const current = await readWhileOnline(() => refreshRoom(undefined, { retry: false }))
         if (!mounted.current) return
         if (!sameRoomViewer(openedRoom, current.room)) throw new ApiError(409, 'identity_changed')
         if (current.room.closedAt !== null) throw new ApiError(409, 'room_closed')
-        if (current.finalizedCount) throw new ApiError(409, 'beta_finalized')
         if (current.expenseLoadError) throw current.expenseLoadError
+        if (current.finalizedCount && !current.pending.length) throw new ApiError(409, 'beta_finalized')
         // A fresh key requires a server preview even if a previous selection had identical revisions.
         setSelection(previous => ({ snapshot: current.pending, refreshCount: previous.refreshCount + 1 }))
         setInvalidated(false)
@@ -167,12 +170,13 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
   async function reconcile(uncertain: SettlementAttempt) {
     setResult(undefined)
     try {
-      const { expenses: displayedPending, finalized, rounds, details } = await refreshHistory()
+      const { expenses: displayedPending, finalized, rounds, details } = await readWhileOnline(refreshHistory)
+      if (!mounted.current) return
       const currentPending = details.room.closedAt === null ? displayedPending : []
       const current = [...displayedPending, ...finalized]
       const history = groupHistory(current, rounds)
       if (!history) throw new ApiError(200, 'invalid_response')
-        let message: string = copy("Переглянь поточні витрати та збережені підрахунки перед новою спробою.", "Review current expenses and saved settlements before trying again.")
+      let message: string = copy("Переглянь поточні витрати та збережені підрахунки перед новою спробою.", "Review current expenses and saved settlements before trying again.")
       let relevant = current.filter(({ deletedAt }) => deletedAt === null)
       let relevantRounds = rounds
       if (uncertain.expenses) {
@@ -184,11 +188,16 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         const matchingRound = history.find(({ expenses }) => sameSettlementSelection(original, selectionOf(expenses)))
         if (matchingRound) {
           const { id, sequence } = matchingRound.round
-          const detail = await queryClient.fetchQuery({
+          const detail = await readWhileOnline(disconnect => queryClient.fetchQuery({
             queryKey: settlementRoundKey(guest, room.id, id),
-            queryFn: ({ signal }) => guestSession.scoped(guest, (actor) => api.settlementRound(actor, room.id, id, signal), signal),
+            retry: false,
+            queryFn: ({ signal }) => {
+              const active = AbortSignal.any([signal, disconnect])
+              return guestSession.scoped(guest, actor => api.settlementRound(actor, room.id, id, active), active)
+            },
             staleTime: Infinity,
-          })
+          }))
+          if (!mounted.current) return
           if (!sameSettlementSelection(original, detail.selection)) throw new ApiError(200, 'invalid_response')
           message = copy(
             `Усі вибрані витрати збережено разом у підрахунку №${sequence}. Чи створено його саме цим запитом, невідомо.`,
@@ -202,6 +211,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
       }
       setResult({ message, expenses: relevant, rounds: relevantRounds })
     } catch {
+      if (!mounted.current) return
       setError(copy("Не вдалося визначити результат підрахунку. Онови стан перед новою спробою.", "Could not determine the settlement result. Refresh before trying again."))
     }
   }
@@ -226,7 +236,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
           setInvalidated(true)
           if (accessLost(failure)) setAccessFailure(apiMessage(failure))
           else setError(apiMessage(failure))
-          await Promise.allSettled([refreshHistory()])
+          await Promise.allSettled([readWhileOnline(refreshHistory)])
         }
         return
       }
@@ -265,12 +275,14 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         {rosterMissing ? <div className="form-stack">
           <p role="status">{copy("Онови список людей, щоб переглянути всі частки.", "Refresh the participant list to see everyone’s share.")}</p>
           <button className="button soft" type="button" disabled={busy} aria-busy={pendingAction === 'roster' || undefined} onClick={() => void run('roster', async () => {
-            try { await refreshRoom() }
+            try { await readWhileOnline(() => refreshRoom()) }
             catch { setError(copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")) }
           })}>{copy("Оновити список людей", "Refresh participant list")}</button>
         </div> : <CalculationPreview all expenses={snapshot} roster={roster} viewer={room.participantId} summaryRef={summary} />}
         <p className="calculation-warning"><Icon name="lock" size={18} /> {room.isOrganizer
-          ? copy("Це єдиний підрахунок у кімнаті. Після підтвердження додавати чи змінювати витрати буде неможливо.", "This is the room’s only settlement. Once confirmed, expenses can no longer be added or changed.")
+          ? hasHistory
+            ? copy("Після підтвердження решту витрат уже не можна буде змінити.", "Once confirmed, the remaining expenses can no longer be changed.")
+            : copy("Це єдиний підрахунок у кімнаті. Після підтвердження додавати чи змінювати витрати буде неможливо.", "This is the room’s only settlement. Once confirmed, expenses can no longer be added or changed.")
           : copy("Підрахунок підтверджує організатор кімнати.", "The room organizer confirms the settlement.")}</p>
         {preview.data?.departedNames?.length ? <p className="calculation-warning">
           {copy("У вибраних витратах є люди, які вже вийшли з кімнати (", "Some people in the selected expenses have left the room (")}{preview.data.departedNames.map((name, index) =>
@@ -290,7 +302,10 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         {!blocked && !needsRefresh && (preview.isError || pendingAction === 'preview') && <div className="form-stack">
           {!busy && <p role="alert">{copy("Не вдалося перевірити вибрані витрати.", "Could not verify the selected expenses.")} {apiMessage(preview.error)}</p>}
           <button className="button soft" type="button" disabled={busy || preview.isFetching} aria-busy={pendingAction === 'preview' || undefined}
-            onClick={() => void run('preview', async () => { await preview.refetch() })}>{copy("Повторити перевірку", "Try again")}</button>
+            onClick={() => void run('preview', async () => {
+              try { await readWhileOnline(() => preview.refetch()) }
+              catch (failure) { setError(apiMessage(failure)) }
+            })}>{copy("Повторити перевірку", "Try again")}</button>
         </div>}
         {!busy && changes.length > 0 && <ul className="list" aria-label={copy("Зміни у вибраних витратах", "Changes to selected expenses")}>
           {changes.map(({ id, description, reason }) => <li key={id}>{description} · {reason}</li>)}

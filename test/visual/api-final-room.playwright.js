@@ -44,11 +44,24 @@ async (page, financeHeaders) => {
     const tab = await member.newPage()
     await tab.setViewportSize({width:320,height:720})
     await tab.goto(await issue(max.id))
-    await tab.getByRole('dialog',{name:'Приєднатися до кімнати'}).waitFor()
+    const invitation = tab.getByRole('dialog',{name:'Приєднатися до кімнати'})
+    await invitation.getByText('Пораховано',{exact:true}).waitFor()
     assert(await tab.getByRole('radio').count()===0,'Guest may not select a different profile')
     await tab.getByRole('region',{name:'Уже в кімнаті · 1'}).getByText('Власник',{exact:true}).waitFor()
     assert(await tab.getByText('Іра',{exact:true}).count()===0,'Other free profiles must not be shown')
-    await tab.getByRole('button',{name:'Приєднатися як Макс',exact:true}).click()
+    const claim = invitation.getByRole('button',{name:'Приєднатися як Макс',exact:true})
+    // Simulate a mixed room, then a rolled-back Worker with no display status.
+    for (const finalized of [false, undefined]) {
+      await tab.route(origin+'/api/invitations/preview', async route => {
+        const response = await route.fetch()
+        await route.fulfill({ response, json:{ ...await response.json(), finalized } })
+      }, { times:1 })
+      await tab.reload()
+      await claim.waitFor()
+      if (finalized === false) await invitation.getByText('Відкрита',{exact:true}).waitFor()
+      else assert(!await invitation.locator('.room-badge').count(),'An unknown status must not imply settlement or an open room')
+    }
+    await claim.click()
     await tab.waitForURL(origin+'/rooms/'+room.id)
     await tab.getByRole('button',{name:'Мої розрахунки'}).click()
     await tab.getByRole('dialog',{name:'Мої розрахунки'}).getByText('Власник',{exact:false}).first().waitFor()

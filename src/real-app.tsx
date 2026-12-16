@@ -758,7 +758,7 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
   return <>
     {background}
     <Sheet title={copy("Приєднатися до кімнати", "Join a room")} blurBackdrop closingDisabled={busy} onClose={() => navigate('/', true)}>
-      {(close) => <JoinPreviewLayout room={{ name: draft.preview.room.name, finalized: true }}>
+      {(close) => <JoinPreviewLayout room={{ name: draft.preview.room.name, finalized: draft.preview.finalized }}>
         <JoinRoster count={draft.preview.claimedCount}>
           <ul className="join-names" role="list">
             {draft.preview.claimedDisplayNames.map(displayName => <JoinProfileChip key={displayName} displayName={displayName} />)}
@@ -903,6 +903,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   const readingPeople = useRef(false)
   const active = room.closedAt === null
   const canRename = active && room.nameRevision !== undefined && room.membershipVersion !== undefined
+  const settled = data.finalizedCount > 0 && (data.expenseLoadError ? data.hasPending === false : data.pending.length === 0)
   const canInvite = active && !readError && data.finalizedCount === 0
   const canAddProfile = canInvite && participants.length < retainedRoomProfileLimit
   const expiresAt = (room.createdAt + roomLifetimeSeconds) * 1000
@@ -1000,7 +1001,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
                 onClick={() => { setRenameError(''); setRename(roomNameDraft(room)) }}><bdi>{room.name}</bdi></button> : <bdi>{room.name}</bdi>}
             </h1>
             <div className="live-room-badges">
-              <span className={active ? 'room-badge' : 'room-badge room-badge-closed'}>{data.finalizedCount > 0 ? copy('Пораховано', 'Settled') : active ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')}</span>
+              <span className={active ? 'room-badge' : 'room-badge room-badge-closed'}>{settled ? copy('Пораховано', 'Settled') : active ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')}</span>
               <RoomExpiryBadge expiresAt={expiresAt} />
             </div>
           </div>

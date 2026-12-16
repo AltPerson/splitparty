@@ -132,6 +132,7 @@ async (page) => {
       const invite = dialog(tab, 'Запросити друзів')
       const qr = invite.locator('.share-qr svg')
       await qr.waitFor()
+      await invite.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
       await fullCapture(tab, 'invitation-before', width, hideCredentials)
       const copyCode = button(invite, 'Скопіювати код')
       const copyLink = button(invite, 'Скопіювати посилання')
@@ -204,8 +205,8 @@ async (page) => {
       }
 
       await tab.getByRole('button',{name:/^Люди,/}).click()
-      await button(tab, 'Додати людину').press('Enter')
       const add = dialog(tab, 'Люди')
+      await add.getByRole('button', { name: 'Додати людину', exact: true, disabled: false }).press('Enter')
       let additions = 0
       tab.on('request', (request) => {
         if (request.method() === 'POST' && new globalThis.URL(request.url()).pathname.endsWith('/participants')) additions++

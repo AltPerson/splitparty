@@ -37,7 +37,7 @@ export interface ListedMembership extends Membership {
 }
 
 interface Profile { id: string; displayName: string }
-export interface RoomDetails { finalizedCount?: number; room: Membership; participants: (Profile & { claimed: boolean
+export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: (Profile & { claimed: boolean
   membershipState?: 'active' | 'left' | 'kicked'; membershipVersion?: number
   returnGranted?: boolean; canRevokeReturn?: boolean; canRemove?: boolean
 })[] }
@@ -50,6 +50,7 @@ export interface Invitation { invitationUrl: string; joinCode: string }
 type PreviewRoom = { id: string; name: string }
 export type ProfileInvitationPreview = {
   room: PreviewRoom
+  finalized?: boolean
   profile: Profile
   claimedCount: number
   claimedDisplayNames: string[]
@@ -284,7 +285,8 @@ const validRoomViewer = ({ room, participants }: RoomDetails) =>
   participants.some(({ id, claimed }) => id === room.participantId && claimed)
 
 const details = (value: unknown): value is RoomDetails =>
-  record(value) && membership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount)) && Array.isArray(value.participants)
+  record(value) && membership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
+  && (value.hasPending === undefined || typeof value.hasPending === 'boolean') && Array.isArray(value.participants)
   && value.participants.every((item: unknown) => record(item) && typeof item.claimed === 'boolean'
     && (item.membershipState === undefined || item.membershipState === 'active' ||
       item.claimed && (item.membershipState === 'left' || item.membershipState === 'kicked'))
@@ -441,9 +443,10 @@ function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot
     && timestamp(value.finalizedCount) && roomExpenses(value.expenses,roomId)
     && value.expenses.every(item => item.deletedAt === null && item.settlementRoundId === null)
     && (value.expenseUsage === undefined || record(value.expenseUsage) &&
-      timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) && value.expenseUsage.edits <= expenseEditLimit &&
-      value.expenseUsage.additions <= expenseAdditionLimit && value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
-    && value.finalizedCount + value.expenses.length <= (value.expenseUsage ? occupiedExpenseLimit : 150) && consistentPolicies(value.expenses)
+      timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) &&
+      value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
+    // Pre-beta rooms held up to 150 expenses. Today's quotas only constrain new writes.
+    && value.finalizedCount + value.expenses.length <= 150 && consistentPolicies(value.expenses)
 }
 
 export function asOverview(snapshot: ActiveSnapshot): RoomOverview {
@@ -692,6 +695,7 @@ export const api = {
   previewProfileInvitation: (guest: string, profileToken: string, signal: AbortSignal) =>
     request('/api/invitations/preview', (value): value is ProfileInvitationPreview =>
       record(value) && record(value.room) && isId(value.room.id) && typeof value.room.name === 'string' && profile(value.profile) &&
+      (value.finalized === undefined || typeof value.finalized === 'boolean') &&
       timestamp(value.claimedCount) && Array.isArray(value.claimedDisplayNames) && value.claimedDisplayNames.every(displayName) &&
       value.claimedDisplayNames.length === Math.min(invitationPageSize, value.claimedCount),
     { guest, method: 'POST', body: { profileToken }, signal }),

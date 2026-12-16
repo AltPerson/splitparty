@@ -165,7 +165,7 @@
 .room-add-person-action, .settlement-refresh { --action-bg: var(--sg-surface); --action-hover: var(--sg-neutral); border-color: var(--sg-border); }
 .live-room-close { --action-bg: var(--sg-surface-peach); }
 /* Keep the empty state and its actions in flow even when the header wraps. */
-.workspace-live-room > .expense-section:has(> .empty) { flex-shrink: 0; }
+.workspace-room > .expense-section:has(> .empty) { flex-shrink: 0; }
 .workspace-live-room .expense-section > .empty { flex: none; min-block-size: 12.25rem; display: grid; align-content: center; justify-items: center; }
 .workspace-live-room .expense-section > .empty img { inline-size: min(52%, 10.5rem); }
 .workspace-live-room .expense-section > .empty p { font-size: .85rem; }
