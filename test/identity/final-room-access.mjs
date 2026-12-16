@@ -83,7 +83,7 @@ export async function checkFinalRoomAccess(db, call, actor) {
   const personalPreview = await inspect(token,guest)
   assert.deepEqual({...personalPreview, claimedDisplayNames:personalPreview.claimedDisplayNames.sort()}, {
     room:{id:room.room.id,name:room.room.name},profile:{id:reserved.id,displayName:'Макс'},
-    claimedCount:2,claimedDisplayNames:['Existing','Owner'],
+    finalized:true,claimedCount:2,claimedDisplayNames:['Existing','Owner'],
   })
   const competitor=await actor()
   const claims=await Promise.all([guest,competitor].map(receiver=>redeem(token,receiver,[200,404])))

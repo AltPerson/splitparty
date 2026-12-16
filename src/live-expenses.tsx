@@ -2,7 +2,8 @@ import { clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, read
 import type { ExpenseAttempt, PendingCreate } from './expense-attempt'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
-import { onlineManager, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { readWhileOnline } from './read-while-online'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
 import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
@@ -27,23 +28,6 @@ type RefreshRoom = RefreshOverview
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
-
-// A shared query can pause before its HTTP timeout starts. Stop waiting in the
-// editor on disconnect, without cancelling room synchronization for other views.
-async function readWhileOnline<T>(read: (signal: AbortSignal) => Promise<T>) {
-  // Only Query's pause state blocks the read. The browser can report offline on a working connection.
-  if (!onlineManager.isOnline()) throw new ApiError(0, 'network_failure')
-  const controller = new AbortController()
-  const unsubscribe = onlineManager.subscribe(online => {
-    if (!online) controller.abort(new ApiError(0, 'network_failure'))
-  })
-  try {
-    const offline = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })
-    })
-    return await Promise.race([read(controller.signal), offline])
-  } finally { unsubscribe() }
-}
 
 function presentExpense(expense: RoomExpense) {
   return { ...expense, round: expense.settlementRoundId ?? undefined }
@@ -163,7 +147,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     setRefreshing(true)
     try {
       try {
-        if (savedRefreshWarning === 'roundReadFailed') await refreshHistory()
+        if (savedRefreshWarning === 'roundReadFailed') await readWhileOnline(refreshHistory)
         else await readWhileOnline(() => refreshRoom())
         if (clearWarning.current !== warningAtStart) return
         setSavedRefreshWarning(undefined)
@@ -214,7 +198,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       const pending = current.pending.filter(item => !sealed.has(item.id))
       return {...current,syncRevision:undefined,personal:undefined,pending,finalizedCount:current.finalizedCount + current.pending.length - pending.length}
     })
-    const failed = await refreshRoom().then(() => false, () => true)
+    const failed = await readWhileOnline(() => refreshRoom()).then(() => false, () => true)
     return () => finishSave(finish, 'roundSaved', 'roundReadFailed', failed)
   }
 

@@ -198,7 +198,8 @@ async (page, financeHeaders) => {
     check(oldSession.status() === 401, 'Recovery invalidates the earlier session')
 
     const checkDraft = async (tab, roomId, heading, pending) => {
-      await tab.goto(base + '/rooms/' + roomId)
+      const roomUrl = base + '/rooms/' + roomId
+      await tab.goto(roomUrl)
       await role(tab, 'heading', heading).waitFor()
       check(await role(tab, 'button', /^(Мої розрахунки|Вже пораховані)/).count() === 0,
         'No history or balances before settlement')
@@ -206,6 +207,17 @@ async (page, financeHeaders) => {
       const calculation = await request(tab, '/api/rooms/' + roomId + '/calculations', 200)
       check(!calculation.hasFinalized && calculation.pairs.length === 0 && calculation.pendingInvolvement === pending,
         'Unconfirmed expenses never create a balance')
+
+      await tab.goto(roomUrl + '/settlements')
+      const calculations = role(tab, 'dialog', 'Мої розрахунки')
+      await role(calculations, 'heading', 'Ще немає підтверджених сум').waitFor()
+      const guidance = pending ? 'Є витрати з твоєю участю, які ще не порахували.'
+        : 'Розрахунки з’являться після підтвердження витрат організатором.'
+      await calculations.getByText(guidance, { exact: true }).waitFor()
+      check(await calculations.getByRole('checkbox').count() === 0, 'Unconfirmed expenses have no payment control')
+      await tab.keyboard.press('Escape')
+      await calculations.waitFor({ state: 'hidden' })
+      await tab.waitForURL(base + '/')
     }
     const emptyOwner = await context()
     await request(emptyOwner, '/api/session', 201, 'POST')
@@ -222,7 +234,7 @@ async (page, financeHeaders) => {
     await request(draftOwner, expensesPath + '/' + deletedDraft.id, 200, 'DELETE', { expectedRevision: deletedDraft.revision })
     await checkDraft(draftOwner, onlyDeleted.id, 'Поки немає витрат', false)
     return { boundedRoster: true, unverifiedMembershipRetry: true, roomPermissions: true, deleteHover: true, returnFocus: true, draft: true, visibility: true,
-      reconnect: true, cancelledDeletion: true, draftVisibility: true, memberRecovery: true, privateBeforeConfirmation: true }
+      reconnect: true, cancelledDeletion: true, draftVisibility: true, emptyCalculationsGuidance: true, memberRecovery: true, privateBeforeConfirmation: true }
   } finally {
     await Promise.all(contexts.map(instance => instance.close()))
   }

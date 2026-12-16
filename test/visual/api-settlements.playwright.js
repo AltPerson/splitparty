@@ -106,6 +106,15 @@ async (page, financeHeaders) => {
 
     await owner.getByRole('button', {name:/^Порахувати всі/}).press('Enter')
     await enabled(confirmButton(owner), dialog)
+    let confirmations = 0
+    await owner.route(base + rounds, async route => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      confirmations++
+      const response = await route.fetch()
+      // Deliver the receipt while follow-up Query reads are paused.
+      await owner.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('offline')))
+      await route.fulfill({ response })
+    })
     const finalResponse = owner.waitForResponse((response) => response.url() === base + rounds && response.request().method() === 'POST')
     await confirmButton(owner).click()
     const saved = await finalResponse
@@ -114,6 +123,16 @@ async (page, financeHeaders) => {
     check(saved.status() === 201 && sent.confirmed === true &&
       JSON.stringify(selected) === JSON.stringify([...sent.selection].sort((a, b) => a.expenseId < b.expenseId ? -1 : 1)),
     'Finalization sends the same selection and explicit confirmation')
+    const warning = owner.locator('.live-expense-destinations').getByText('Витрати пораховано, але не всі дані оновилися.')
+    await warning.waitFor({ timeout:5000 })
+    check(!await button(owner, 'Перевірити стан підрахунку').count(), 'A received 201 is definitive even when refresh fails')
+    const refresh = button(owner, 'Оновити дані кімнати')
+    await refresh.click()
+    await refresh.and(owner.locator('button:enabled')).waitFor({ timeout:5000 })
+    await owner.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('online')))
+    await refresh.click()
+    await warning.waitFor({ state:'hidden' })
+    check(confirmations === 1, 'Refreshing a saved round must not replay confirmation')
     await button(owner, 'Вже пораховані · 2').waitFor()
     await dialog.waitFor({ state: 'hidden' })
     check(round.finalizedByParticipantId === room.participantId && round.sequence === 1, 'Regular room owner sealed the first round')

@@ -258,17 +258,24 @@ export async function testAllocationUpgrade({ expectResponse, expectError, send 
 
   const rounds = root + '/settlements'
   const organizer = 'splitparty-dev=' + benToken
+  const outsider = 'splitparty-dev=' + '50'.padStart(43, 'C')
   const state = () => probe('settlement-state', room)
   const before = await state()
   const listed = async () => (await read('/api/rooms')).rooms.find(item => item.id === room)
   assert.equal((await listed()).finalized, undefined)
+  const issued = await (await expectResponse(root + '/profile-invitation', 201,
+    { method:'POST', cookie, data:{ participantId:cam } })).json()
+  const profileToken = new URL(issued.invitationUrl).hash.slice('#profile-'.length)
+  const profilePreview = async () => (await expectResponse('/api/invitations/preview', 200,
+    { method:'POST', cookie:outsider, data:{ profileToken } })).json()
+  assert.equal((await profilePreview()).finalized, false)
   const original = await read(rounds + '/' + round)
   const selection = [{ expenseId:pending, expectedRevision:1 }]
   const confirm = { method:'POST', cookie:organizer, data:{ selection, confirmed:true } }
   const preview = await (await expectResponse(rounds + '/preview', 200, { method:'POST', cookie, data:{ selection } })).json()
   assert.deepEqual(preview.balances, [{ participantId:ada, balance:-34 }, { participantId:ben, balance:67 }, { participantId:cam, balance:-33 }])
   await expectError(rounds, 403, 'settlement_organizer_required', { ...confirm, cookie })
-  await expectError(rounds, 404, 'room_not_found', { ...confirm, cookie:'splitparty-dev=' + '50'.padStart(43, 'C') })
+  await expectError(rounds, 404, 'room_not_found', { ...confirm, cookie:outsider })
   await expectError(rounds, 409, 'settlement_selection_conflict',
     { ...confirm, data:{ selection:[{ expenseId:pending, expectedRevision:2 }], confirmed:true } })
   await expectError(root + '/expenses/' + pending, 403, 'expense_creator_required',
@@ -280,6 +287,7 @@ export async function testAllocationUpgrade({ expectResponse, expectError, send 
   for (const response of responses) assert.equal(response.headers.get('X-Test-Arrivals'), '2')
   const after = await state()
   assert.equal((await listed()).finalized, true)
+  assert.equal((await profilePreview()).finalized, true)
   assert.equal(after.rounds.length, 2)
   assert.equal(after.roundAudit.length, 2)
   assert.deepEqual(after.rounds[0], before.rounds[0])

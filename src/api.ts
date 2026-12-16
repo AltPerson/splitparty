@@ -50,6 +50,7 @@ export interface Invitation { invitationUrl: string; joinCode: string }
 type PreviewRoom = { id: string; name: string }
 export type ProfileInvitationPreview = {
   room: PreviewRoom
+  finalized?: boolean
   profile: Profile
   claimedCount: number
   claimedDisplayNames: string[]
@@ -694,6 +695,7 @@ export const api = {
   previewProfileInvitation: (guest: string, profileToken: string, signal: AbortSignal) =>
     request('/api/invitations/preview', (value): value is ProfileInvitationPreview =>
       record(value) && record(value.room) && isId(value.room.id) && typeof value.room.name === 'string' && profile(value.profile) &&
+      (value.finalized === undefined || typeof value.finalized === 'boolean') &&
       timestamp(value.claimedCount) && Array.isArray(value.claimedDisplayNames) && value.claimedDisplayNames.every(displayName) &&
       value.claimedDisplayNames.length === Math.min(invitationPageSize, value.claimedCount),
     { guest, method: 'POST', body: { profileToken }, signal }),

@@ -324,6 +324,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         const profile = await rooms.previewProfileInvite(db, hash, session)
         return profile ? reply({
           room: { id: profile.room_id, name: profile.name },
+          finalized: Boolean(profile.finalized),
           profile: { id: profile.id, displayName: profile.display_name },
           claimedCount: profile.claimed_count, claimedDisplayNames: JSON.parse(profile.claimed_names),
         }) : await unavailable('invitation_not_found')

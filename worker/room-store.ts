@@ -405,13 +405,14 @@ const eligibleProfileInvite = `p.profile_invite_hash = ? AND p.guest_id IS NULL 
 export function previewProfileInvite(db: D1Database, hash: string, session: Session) {
   const activeMembers = "FROM participants WHERE room_id = r.id AND membership_state = 'active' AND guest_id IS NOT NULL"
   return db.prepare(`SELECT r.id AS room_id, r.name, p.id, p.display_name,
+    ${settlementComplete} AS finalized,
     (SELECT count(*) ${activeMembers}) AS claimed_count,
     (SELECT json_group_array(display_name) FROM (
       SELECT display_name ${activeMembers} ORDER BY created_at, id LIMIT ${invitationPageSize}
     )) AS claimed_names
     FROM ${memberships} WHERE ${eligibleProfileInvite}`)
     .bind(hash, ...sessionBindings(session), session.guestId)
-    .first<{ room_id: string; name: string; id: string; display_name: string; claimed_count: number; claimed_names: string }>()
+    .first<{ room_id: string; name: string; id: string; display_name: string; finalized: number; claimed_count: number; claimed_names: string }>()
 }
 
 export function redeemProfileInvite(db: D1Database, hash: string, session: Session, now: number) {

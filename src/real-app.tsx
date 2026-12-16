@@ -758,7 +758,7 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
   return <>
     {background}
     <Sheet title={copy("Приєднатися до кімнати", "Join a room")} blurBackdrop closingDisabled={busy} onClose={() => navigate('/', true)}>
-      {(close) => <JoinPreviewLayout room={{ name: draft.preview.room.name, finalized: true }}>
+      {(close) => <JoinPreviewLayout room={{ name: draft.preview.room.name, finalized: draft.preview.finalized }}>
         <JoinRoster count={draft.preview.claimedCount}>
           <ul className="join-names" role="list">
             {draft.preview.claimedDisplayNames.map(displayName => <JoinProfileChip key={displayName} displayName={displayName} />)}
