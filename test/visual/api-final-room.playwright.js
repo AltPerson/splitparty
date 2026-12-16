@@ -1,15 +1,13 @@
 // Run against a local Worker with a clean D1. Uses three daily room creations.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI entry
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
   if (new globalThis.URL(origin).hostname !== '127.0.0.1') throw new Error('Local Worker required')
   const browser = page.context().browser()
   const contexts = []
   const assert = (condition, reason) => { if (!condition) throw new Error(reason) }
   async function request(ctx, path, method = 'GET', data, status = 200, headers = {}) {
-    const response = await ctx.request.fetch(origin + path, {method, data, headers: {
-      Origin: origin, 'X-SplitParty-Finance':'expense-allocation-v4', ...headers,
-    }})
+    const response = await ctx.request.fetch(origin + path, {method, data, headers: { ...await financeHeaders(ctx, origin, path, method), ...headers }})
     const body = await response.json()
     assert([status].flat().includes(response.status()), method+' '+path+' '+response.status()+' '+JSON.stringify(body))
     return body
@@ -61,7 +59,7 @@ async (page) => {
     assert(JSON.stringify(await audit())===JSON.stringify(sealed),'Sealed settlement changed')
     assert(JSON.stringify((await request(owner,root+'/calculations')).pairs)===JSON.stringify(ownCalc.pairs),'Owner balance changed')
     await request(member,root+'/delete','POST',undefined,403)
-    await request(owner,root+'/expenses','POST',expense,409,headers)
+    await request(owner,root+'/expenses','POST',expense,409)
     await request(owner,root+'/expenses/'+saved.id,'PATCH',{...expense,amount:10002,expectedRevision:1},409,headers)
     await request(owner,root+'/expenses/'+saved.id,'DELETE',{expectedRevision:1},409,headers)
     await request(owner,root+'/settlements','POST',final,409,headers)

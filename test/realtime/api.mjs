@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { startRuntime, require } from './runtime.mjs'
+import { financeHeaders, startRuntime, require } from './runtime.mjs'
 
 const { WebSocket } = require('ws')
 const runtime = await startRuntime()
@@ -15,7 +15,6 @@ const sockets = []
 const checks = []
 const costs = []
 const protocol = 'splitparty.room.v1'
-const finance = 'expense-allocation-v4'
 const report = { checks, costs, migrations: runtime.migrations,
   scope: 'Local Miniflare; 30 subscriptions use two tabs per guest with the same cookie. Protocol clients close when receiving unavailable, as the browser does. No hosted duration/capacity verdict.' }
 
@@ -29,7 +28,7 @@ async function until(predicate, label, timeout = 7000) {
 
 async function call(path, { actor, method = 'GET', data, status = 200, code, headers = {} } = {}) {
   const response = await globalThis.fetch(runtime.origin + path, { method, headers: {
-    Origin: runtime.origin, 'Content-Type': 'application/json', 'X-SplitParty-Finance': finance,
+    Origin: runtime.origin, 'Content-Type': 'application/json', ...financeHeaders(method, path),
     ...(actor && { Cookie: actor.cookie, 'X-Expected-Guest-Id': actor.guestId }), ...headers,
   }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) })
   const text = await response.text()

@@ -68,7 +68,10 @@ export async function testCapacity({create, send, expectResponse, expectError}) 
     for(let i=0;i<count;i+=5) results.push(...await Promise.all(Array.from({length:Math.min(count-i,5)},add)))
     return results
   }
-  const initial=await addMany(50)
+  const retry = { ...request('POST',payload), headers:{ ...headers, 'Idempotency-Key':globalThis.crypto.randomUUID() } }
+  const saved = await json(expenses,201,retry)
+  const initial=[...await addMany(49), saved.expense]
+  assert.deepEqual(await json(expenses,200,retry),saved)
   await expectError(expenses,409,'expense_limit_reached',request('POST',payload))
   let pending=initial[0]
   const checkpoints=[]
@@ -90,6 +93,7 @@ export async function testCapacity({create, send, expectResponse, expectError}) 
   const remaining=initial.slice(1).concat(pending)
   const removed=remaining.pop()
   await json(expenses+'/'+removed.id,200,request('DELETE',{expectedRevision:removed.revision}))
+  assert.deepEqual(await json(expenses,200,retry),saved)
   await expectError(expenses,409,'beta_add_limit',request('POST',payload))
   const item=remaining[0]
   for (let i=1;i<=100;i++) {
@@ -104,6 +108,9 @@ export async function testCapacity({create, send, expectResponse, expectError}) 
   assert.deepEqual((await json(expenses+'?include=active',200,get(owner))).expenseUsage,{additions:60,edits:100})
   const selection=remaining.map(({id,revision})=>({expenseId:id,expectedRevision:revision}))
   await json(root+'/settlements',201,request('POST',{selection,confirmed:true}))
+  const sealed = (await json(expenses,200,retry)).expense
+  assert.equal(sealed.id,saved.expense.id)
+  assert.ok(sealed.settlementRoundId)
   assert.equal((await json(root+'/calculations',200,get(owner))).pairs.length,1)
 
   // Expiry is not contingent on manual closure or all balances being paid.

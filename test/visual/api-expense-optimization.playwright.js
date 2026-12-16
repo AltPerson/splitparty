@@ -154,19 +154,30 @@ async (page) => {
     }
 
     phase = 'uncertain'
+    let originalKey, originalId
     await tab.route(origin + expensesPath, async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
       const committed = await route.fetch()
       if (metered) measured.push({phase,actor:'owner lost POST (underlying)',method:'POST',path:'room/expenses',...JSON.parse(committed.headers()['x-test-capacity'])})
       assert(committed.status() === 201, 'The Worker committed the expense before connection loss')
+      originalKey = route.request().headers()['idempotency-key']
+      originalId = (await committed.json()).expense.id
       await route.abort('failed')
-    })
+    }, { times: 1 })
     await add('Запис після обриву')
     const review = expense.getByRole('region', { name: 'Перевірка витрати' })
-    await review.getByRole('list', {name:'Актуальні витрати'}).getByText('Запис після обриву', { exact: false }).waitFor()
+    await review.getByText('Запис після обриву', { exact: true }).waitFor()
     assert(sent('uncertain', 'POST', 'room/expenses') === 1, 'Uncertain write is not replayed')
-    assert(sent('uncertain', 'GET', syncPath) === 1, 'Uncertain creation uses one authoritative room snapshot')
-    await tab.keyboard.press('Escape')
+    assert(sent('uncertain', 'GET', syncPath) === 0, 'Review uses the pending purchase without reading the list')
+    phase = 'explicit-retry'
+    const retry = tab.waitForResponse(response => response.url() === origin + expensesPath && response.request().method() === 'POST')
+    await button(review, 'Повторити збереження').click()
+    const receipt = await retry
+    assert(originalKey && receipt.request().headers()['idempotency-key'] === originalKey, 'Explicit retry reuses the original key')
+    assert(receipt.status() === 200 && (await receipt.json()).expense.id === originalId, 'Retry recovers the committed purchase')
+    await expense.waitFor({ state: 'hidden' })
+    assert(sent('explicit-retry', 'POST', 'room/expenses') === 1 && sent('explicit-retry', 'GET', syncPath) === 0,
+      'One explicit retry reconciles the receipt without a separate overview read')
     phase = 'finalize'
     await tab.getByRole('button',{name:/^Порахувати всі/}).click()
     const confirm = tab.getByRole('dialog',{name:'Порахувати всі витрати?'})

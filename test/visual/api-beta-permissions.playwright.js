@@ -1,6 +1,6 @@
 // Run against the beta preview Worker with disposable local D1.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by Playwright CLI
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   if (new globalThis.URL(base).hostname !== '127.0.0.1') throw new Error('Use a dedicated local Worker')
   const browser = page.context().browser()
@@ -8,7 +8,7 @@ async (page) => {
   const member = await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' })
   const send = async (context, path, method = 'GET', data, intent = {}, expected = 200) => {
     const response = await context.request.fetch(base + path, { method, data, headers: {
-      Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...intent,
+      ...await financeHeaders(context, base, path, method), ...intent,
     } })
     const body = await response.json()
     if (response.status() !== expected) throw new Error(`${method} ${path}: expected ${expected}, got ${response.status()} ${JSON.stringify(body)}`)

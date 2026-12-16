@@ -1,9 +1,10 @@
+import { clearAttempt, clearMembershipAttempt } from './expense-attempt'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { useApiCopy, useCopy, useLanguage } from './language'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { newParticipantName, participantName } from '../domain/room-names'
-import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl } from './api'
+import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, sameRoomViewer } from './api'
 import type { Calculation, Membership, MembershipCommand, RoomDetails } from './api'
 import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from './guest-session'
 import { Participants } from './participants'
@@ -296,6 +297,7 @@ export function DeleteRoomDialog({ guest, id, onClose, onAccepted }: {
       } else {
         setState(result)
         if (state !== 'pending') {
+          clearAttempt(guest, id)
           onAccepted()
           await Promise.all([roomKey(guest, id), roomsKey(guest)].map(queryKey => queryClient.cancelQueries({queryKey})))
           if (!current()) return
@@ -382,8 +384,16 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
     return () => request.abort()
   }, [guest, room.id, snapshot, leaveRetry])
 
-  async function finishLeave() {
-    const finance = await readLeaveFinance(guest, room, AbortSignal.timeout(8_000)).catch(() => undefined)
+  async function finishLeave(departing: Membership) {
+    const finance = await readLeaveFinance(guest, departing, AbortSignal.timeout(8_000)).catch(() => undefined)
+    // A return can reuse the room and participant while the leave receipt is in flight.
+    clearMembershipAttempt(guest, departing)
+    const queryKey = roomKey(guest, departing.id)
+    const cached = queryClient.getQueryData<RoomDetails>(queryKey)
+    if (cached && sameRoomViewer(departing, cached.room)) {
+      void queryClient.cancelQueries({ queryKey })
+      queryClient.removeQueries({ queryKey })
+    }
     // The write succeeded. Open the scoped dialog with its read-only retry if the outcome could not be loaded.
     const unfinished = !finance || Boolean(finance.pending || finance.outgoing || finance.incoming)
     finish('leave', unfinished)
@@ -394,7 +404,7 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
     if (currentAction === 'leave') {
       const signal = AbortSignal.timeout(8_000)
       const { rooms } = await guestSession.scoped(guest, actor => api.rooms(actor, signal), signal)
-      if (!rooms.some(({ id }) => id === room.id)) return finishLeave()
+      if (!rooms.some(({ id }) => id === selected.room.id)) return finishLeave(selected.room)
     } else {
       const live = await guestSession.scoped(guest, (actor) => api.room(actor, room.id))
       const profile = live.participants.find(({ id }) => id === selected.subject?.subjectId)
@@ -410,10 +420,6 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
     setSnapshot(undefined)
     void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
     void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
-    if (currentAction === 'leave') {
-      void queryClient.cancelQueries({ queryKey: roomKey(guest, room.id) })
-      queryClient.removeQueries({ queryKey: roomKey(guest, room.id) })
-    }
     if (mounted.current) finished?.(currentAction, unfinished)
   }
 
@@ -432,14 +438,14 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
       const { membershipVersion: actorVersion, rosterVersion } = selected.room
       if (actorVersion === undefined || rosterVersion === undefined) throw new ApiError(409, 'membership_changed')
       await guestSession.scoped(guest, async (actor) => {
-        if (currentAction === 'leave') await api.membershipAction(actor, room.id, { action: 'leave', actorVersion, rosterVersion })
+        if (currentAction === 'leave') await api.membershipAction(actor, selected.room.id, { action: 'leave', actorVersion, rosterVersion })
         else if (selected.subject) {
           const { subjectId, subjectVersion } = selected.subject
           if (currentAction === 'remove-profile') await api.removeProfile(actor, room.id, subjectId, actorVersion, rosterVersion)
           else await api.membershipAction(actor, room.id, { action: currentAction, actorVersion, rosterVersion, subjectId, subjectVersion })
         }
       })
-      if (currentAction === 'leave') unfinished = await finishLeave()
+      if (currentAction === 'leave') unfinished = await finishLeave(selected.room)
       else finish(currentAction)
     } catch (failure) {
       if (isAmbiguousWrite(failure)) {

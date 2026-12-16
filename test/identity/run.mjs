@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { financialProtocol, financialProtocolHeader, isFinancialPath } from '../../domain/financial-protocol.ts'
+import { expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../../domain/financial-protocol.ts'
 import { testRooms } from './rooms.mjs'
 import { testExpenses } from './expenses.mjs'
 import { testSettlements, verifySettlementUpgrade } from './settlements.mjs'
@@ -62,6 +62,23 @@ async function migrate(action, timeout) {
 
 async function send(path, { method = 'GET', cookie, data, body, headers = {}, from = origin, finance = true } = {}) {
   const url = new URL(path, origin)
+  // Existing setup calls represent distinct purchases. Protocol tests opt out
+  // with finance:false and provide their own exact headers.
+  if (finance && method === 'POST' && path.endsWith('/expenses')) {
+    const scope = {}
+    if (cookie) {
+      const guest = (await (await send(sessionPath, { cookie })).json()).guestId
+      if (guest) scope['X-Expected-Guest-Id'] = guest
+      if (!('X-Membership-Version' in headers || 'X-Roster-Version' in headers)) {
+        const { room } = await (await send(path.slice(0,-9), { cookie })).json()
+        if (room) {
+          scope['X-Membership-Version'] = String(room.membershipVersion)
+          scope['X-Roster-Version'] = String(room.rosterVersion)
+        }
+      }
+    }
+    headers = { [financialProtocolHeader]: expenseCreateProtocol, 'Idempotency-Key': globalThis.crypto.randomUUID(), ...scope, ...headers }
+  }
   if (finance && isFinancialPath(path)) headers = { [financialProtocolHeader]: financialProtocol, ...headers }
   if (method !== 'GET' && method !== 'HEAD' && from !== null) headers = { ...headers, Origin: from }
   if (cookie) headers = { ...headers, Cookie: cookie }

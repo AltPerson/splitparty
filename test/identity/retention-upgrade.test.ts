@@ -11,7 +11,7 @@ it('applies migration 0040 to populated 0039 without overwriting old room or cre
   let now = cutover
   db.function('unixepoch', () => now)
   db.exec('PRAGMA foreign_keys=ON')
-  const migrations = readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()
+  const migrations = readdirSync('migrations').filter(name => name.endsWith('.sql') && name <= '0040_guest_retention.sql').sort()
   const upgrade = migrations.pop()
   expect(upgrade).toBe('0040_guest_retention.sql')
   try {

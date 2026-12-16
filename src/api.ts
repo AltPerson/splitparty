@@ -1,5 +1,5 @@
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
-import { calculationCacheKey, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
+import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
 import { normalizeRoomCode } from '../domain/room-codes'
 import { participantName, roomLabel } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
@@ -191,9 +191,10 @@ function retryAt(header: string | null) {
 export async function request<T>(
   path: `/api/${string}`,
   accepts: (data: unknown) => data is T,
-  { signal, method = 'GET', body, guest, credentialId, timeoutMs = 15_000, intent, includeOverview, includeMembership, activity }: {
+  { signal, method = 'GET', body, guest, credentialId, operationId, timeoutMs = 15_000, intent, includeOverview, includeMembership, activity }: {
     signal?: AbortSignal; method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: object; guest?: string
     credentialId?: string
+    operationId?: string
     timeoutMs?: number
     includeOverview?: boolean
     includeMembership?: boolean
@@ -208,6 +209,7 @@ export async function request<T>(
   const held = readScope && pendingRoomReadLimit(readScope)
   if (held) throw held
   const financial = isFinancialPath(path)
+  const protocol = operationId === undefined ? financialProtocol : expenseCreateProtocol
   const timeout = AbortSignal.timeout(timeoutMs)
   let response: Response
   let data: unknown
@@ -220,7 +222,8 @@ export async function request<T>(
         ...(activity && { 'X-Session-Activity': 'explicit' }),
         ...(includeOverview && { 'X-SplitParty-Overview': '1' }),
         ...(includeMembership && { 'X-SplitParty-Membership': '1', 'X-SplitParty-Room-Summary': '1' }),
-        ...(financial && { [financialProtocolHeader]: financialProtocol }),
+        ...(financial && { [financialProtocolHeader]: protocol }),
+        ...(operationId !== undefined && { 'Idempotency-Key': operationId }),
         ...(body && { 'Content-Type': 'application/json' }),
         ...(guest !== undefined && { 'X-Expected-Guest-Id': guest }),
         ...(credentialId !== undefined && { 'X-Profile-Access-Credential-Id': credentialId }),
@@ -261,9 +264,10 @@ export async function request<T>(
     }
     throw failure
   }
-  if (financial && response.headers.get(financialProtocolHeader) !== financialProtocol) {
+  if (financial && response.headers.get(financialProtocolHeader) !== protocol) {
     throw new ApiError(response.status, 'invalid_financial_protocol')
   }
+  if (operationId !== undefined && response.status !== 200 && response.status !== 201) throw new ApiError(response.status, 'invalid_response')
   if (!accepts(data)) throw new ApiError(response.status, 'invalid_response')
   return data
 }
@@ -500,7 +504,7 @@ async function readRoomOverview(guest: string, roomId: string, signal?: AbortSig
 }
 
 async function expenseMutation<T>(path: `/api/${string}`, roomId: string, validate: (value: unknown) => value is { expense: T },
-  options: {guest: string; method: 'POST' | 'PATCH' | 'DELETE'; intent?: RoomIntent; body: object}, includeOverview: boolean): Promise<{ expense: T; overview?: RoomOverview | null }> {
+  options: {guest: string; method: 'POST' | 'PATCH' | 'DELETE'; intent?: RoomIntent; body: object; operationId?: string}, includeOverview: boolean): Promise<{ expense: T; overview?: RoomOverview | null }> {
   const receipt = await request(path, validate, { ...options, includeOverview })
   if (!('overview' in receipt)) return { expense: receipt.expense }
   return { ...receipt, overview: activeSnapshot(receipt.overview, roomId) ? asOverview(receipt.overview) : null }
@@ -767,8 +771,10 @@ export const api = {
   roomHistory: readRoomHistory,
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
     request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
-  createExpense: (guest: string, roomId: string, body: ExpenseFields, intent?: RoomIntent, includeOverview = false) =>
-    expenseMutation(expensesPath(roomId), roomId, expenseResponse(roomId, undefined, newAllocationPolicy), { guest, method: 'POST', body, intent }, includeOverview),
+  createExpense: (guest: string, roomId: string, body: ExpenseFields, attempt: Required<RoomIntent> & { participantId: string; operationId: string }, includeOverview = false) =>
+    expenseMutation(expensesPath(roomId), roomId, (value): value is { expense: RoomExpense } =>
+      expenseResponse(roomId, undefined, newAllocationPolicy)(value) && value.expense.createdByParticipantId === attempt.participantId &&
+      value.expense.deletedAt === null, { guest, method: 'POST', body, intent: attempt, operationId: attempt.operationId }, includeOverview),
   editExpense: (guest: string, roomId: string, id: string, fields: ExpenseFields, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
     expenseMutation(expensePath(roomId, id), roomId, expenseResponse(roomId, id), { guest, method: 'PATCH', intent, body: { ...fields, expectedRevision, impactDigest } }, includeOverview),
   deleteExpense: (guest: string, roomId: string, id: string, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
@@ -851,6 +857,7 @@ export function apiMessage(error: unknown, language: ApiMessageLanguage = 'uk'):
   const messages: Record<string, readonly [string, string]> = {
     calculation_read_failed: ['Не вдалося завантажити розрахунки.', 'Could not load your balances.'],
     invalid_body: ['Перевір введені дані й спробуй ще раз.', 'Check what you entered and try again.'],
+    expense_operation_conflict: ['Цю покупку вже збережено з іншими даними. Відкрий витрату зі списку, щоб її змінити.', 'This purchase was saved with different details. Open the expense in the list to edit it.'],
     financial_client_update_required: ['Перезавантаж сторінку, щоб оновити застосунок, і перевір витрати й розрахунки перед новою дією.', 'Reload the page to update the app. Check expenses and balances before trying again.'],
     invalid_financial_protocol: ['Версії застосунку й сервера різняться. Перезавантаж сторінку й перевір збережені витрати й розрахунки.', 'The app and server versions differ. Reload the page and check your saved expenses and balances.'],
     session_required: ['Сесія більше не діє. Для доступу до цієї кімнати потрібна попередня сесія.', 'Your session has expired. Reopen this room from the browser where you joined it.'],

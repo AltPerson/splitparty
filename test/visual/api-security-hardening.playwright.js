@@ -1,6 +1,6 @@
 // Built preview with disposable D1 seeded by security-legacy-names.sql.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext({ reducedMotion: 'reduce' })))
@@ -11,7 +11,7 @@ async (page) => {
   const check = (value, reason) => { if (!value) throw Error(reason) }
   const button = (tab, name) => tab.getByRole('button', { name, exact: true })
   const read = async (tab, path, status = 200, method = 'GET', data, headers = {}) => {
-    const response = await tab.request.fetch(base + path, { method, data, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...headers } })
+    const response = await tab.request.fetch(base + path, { method, data, headers: { ...await financeHeaders(tab, base, path, method), ...headers } })
     check(response.status() === status, `${method} ${path}: ${response.status()}, expected ${status}`)
     return response
   }
@@ -76,14 +76,12 @@ async (page) => {
     const legacyId = original.participants.find((entry) => entry.displayName === legacy(51)).id
     check(membership.participantId === legacyId, 'claim preserves the existing participant')
 
-    const latest = (await (await read(owner, api)).json()).room
-    const intent = { 'X-Membership-Version': String(latest.membershipVersion), 'X-Roster-Version': String(latest.rosterVersion) }
     const { expense } = await (await read(owner, api + '/expenses', 201, 'POST', {
       description: 'Історична частка', amount: 123, payerId, consumerIds: [legacyId],
-    }, intent)).json()
+    })).json()
     const { expense: pending } = await (await read(owner, api + '/expenses', 201, 'POST', {
       description: 'Непорахована історична частка', amount: 12345, payerId, consumerIds: [legacyId],
-    }, intent)).json()
+    })).json()
     const current = (await (await read(joiner, api)).json()).room
     await read(joiner, api + '/membership', 200, 'POST', { action: 'leave', actorVersion: current.membershipVersion, rosterVersion: current.rosterVersion })
     await owner.goto(base + room)

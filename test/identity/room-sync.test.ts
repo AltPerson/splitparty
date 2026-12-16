@@ -1,3 +1,5 @@
+import { hashSecret } from '../../worker/guest-http'
+import { handleExpense } from '../../worker/expense-http'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
@@ -14,7 +16,7 @@ import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../..
 // provides D1's async statement/batch shape; SQLite performs constraints/triggers.
 async function makeFixture(through = Infinity) {
   const sqlite = new DatabaseSync(':memory:')
-  let now = 1_800_000_000
+  let now = Math.floor(Date.now() / 1000)
   sqlite.function('unixepoch', () => BigInt(now))
   sqlite.exec('PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;')
   for (const name of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
@@ -26,6 +28,7 @@ async function makeFixture(through = Infinity) {
     sqlite.exec('CREATE TABLE guest_retention_cutover (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL);' +
       'INSERT INTO guest_retention_cutover VALUES (1,unixepoch())')
   }
+  const hooks: { beforeFirst?: (sql: string) => Promise<void> } = {}
   class Statement {
     constructor(readonly sql: string, readonly values: SQLInputValue[] = []) {}
     bind(...values: SQLInputValue[]) { return new Statement(this.sql, values) }
@@ -34,7 +37,10 @@ async function makeFixture(through = Infinity) {
       const changes = Number(sqlite.prepare('SELECT changes() AS n').get()?.n)
       return { results, success: true, meta: { changes } }
     }
-    async first<T>() { return (this.execute().results[0] ?? null) as T | null }
+    async first<T>() {
+      await hooks.beforeFirst?.(this.sql)
+      return (this.execute().results[0] ?? null) as T | null
+    }
     async all() { return this.execute() }
     async run() { return this.execute() }
   }
@@ -52,9 +58,10 @@ async function makeFixture(through = Infinity) {
       }
     },
   } as unknown as D1Database
-  const sessions = ['owner', 'member', 'later', 'outsider'].map((guestId, i) => {
+  const ownerHash = await hashSecret('s'.repeat(43))
+  const sessions = [crypto.randomUUID(), 'member', 'later', 'outsider'].map((guestId, i) => {
     sqlite.prepare('INSERT INTO guests(id,created_at) VALUES (?,unixepoch())').run(guestId)
-    const hash = String(i + 1).repeat(64)
+    const hash = i ? String(i + 1).repeat(64) : ownerHash
     sqlite.prepare(`INSERT INTO guest_sessions(token_hash,guest_id,created_at,idle_expires_at,absolute_expires_at)
       VALUES (?,?,unixepoch(),unixepoch()+3600,unixepoch()+172800)`).run(hash, guestId)
     return { hash, guestId }
@@ -84,7 +91,19 @@ async function makeFixture(through = Infinity) {
       VALUES (?, ?, ?, ?, ?, unixepoch(), unixepoch())`).run(id, room, guest, name, name.toLowerCase())
     return { id }
   }
-  return { sqlite, db, room, owner, member, memberSession, later, outsider, invitation, input, revision, roster, intent,
+  function addExpense(fields = input) {
+    return createExpense(db, room!.id, room!.participant_id, fields, owner, intent(), { id: crypto.randomUUID(), hash: 'a'.repeat(64) })
+  }
+  // Named-column insert from the previous Worker, also used to seed historical schemas.
+  function legacyExpense() {
+    const id = crypto.randomUUID()
+    sqlite.prepare(`INSERT INTO expenses (id,room_id,description,amount,payer_id,consumer_ids,creator_id,last_actor_id,
+      created_at,updated_at,revision,allocation_policy) VALUES (?,?,?,?,?,?,?,?,unixepoch(),unixepoch(),1,?)`)
+      .run(id, room!.id, input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds),
+        room!.participant_id, room!.participant_id, newAllocationPolicy)
+    return { id, amount: input.amount }
+  }
+  return { hooks, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession, later, outsider, invitation, input, revision, roster, intent,
     get now() { return now }, advance: (seconds: number) => { now += seconds } }
 }
 
@@ -95,7 +114,7 @@ afterEach(() => { fixture?.sqlite.close() })
 it('advances only committed expense changes, preserving no-op, stale-revision and rollback behavior', async () => {
   const f = fixture
   const before = f.revision()
-  const expense = await createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent())
+  const expense = await f.addExpense()
   expect(expense).not.toBeNull()
   expect(f.revision()).toBe(before + 1)
   const unchanged = await changeExpense(f.db, f.room.id, expense!.id, f.room.participant_id, 1,
@@ -114,7 +133,7 @@ it('advances only committed expense changes, preserving no-op, stale-revision an
   expect(f.revision()).toBe(before + 3)
 
   f.sqlite.exec('BEGIN')
-  await createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent())
+  await f.addExpense()
   expect(f.revision()).toBe(before + 4)
   f.sqlite.exec('ROLLBACK')
   expect(f.revision()).toBe(before + 3)
@@ -127,11 +146,11 @@ it('publishes one final revision for fifty expenses and still publishes a late p
   expect(free).not.toBeNull()
   const selection = []
   for (let i = 0; i < 50; i++) {
-    const expense = await createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent())
+    const expense = await f.addExpense()
     selection.push({ expenseId: expense!.id, expectedRevision: 1 })
   }
   const before = f.revision()
-  await expect(createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent()))
+  await expect(f.addExpense())
     .rejects.toThrow('expense_limit_reached')
   expect(f.revision()).toBe(before)
   const balances = calculateRoundBalances(f.input.consumerIds,
@@ -157,7 +176,7 @@ it('closes the name-conflict offer when the room finalizes before its follow-up 
   const free = await addUnclaimed(f.db, f.room.id, f.owner, { display: 'Reserved', normalized: 'reserved' }, f.now, 0)
   const conflict = () => invitationNameConflict(f.db, f.invitation, f.outsider, 'reserved')
   expect(await conflict()).toMatchObject({ display_name: 'Reserved', unclaimed_id: free!.id, visible: 1 })
-  const expense = (await createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent()))!
+  const expense = (await f.addExpense())!
   await finalizeRound(f.db, f.room.id, f.owner, f.room.participant_id, [{ expenseId: expense.id, expectedRevision: 1 }],
     calculateRoundBalances(f.input.consumerIds, [{ ...f.input, allocationPolicy: newAllocationPolicy }]), f.intent())
   expect(await conflict()).toEqual({ finalized: true })
@@ -209,7 +228,7 @@ it('checks current session, identity, membership and expiry without renewing any
   expect(state).toEqual({ revision: f.revision(), expiresAt: f.now + 86_400 })
   const valid = await validateRoomSubscribers(f.db, f.room.id,
     [f.owner, f.owner, f.memberSession, f.outsider, { hash: f.owner.hash, guestId: f.memberSession.guestId }])
-  expect(valid.map(entry => entry.guestId).sort()).toEqual(['member', 'owner'])
+  expect(valid.map(entry => entry.guestId).sort()).toEqual(['member', f.owner.guestId].sort())
   expect(valid.every(entry => entry.expiresAt === f.now + 3600)).toBe(true)
   expect(await validateRoomSubscribers(f.db, other!.id, [f.owner, f.memberSession, f.outsider])).toEqual([
     { ...f.outsider, expiresAt: f.now + 3600 },
@@ -238,7 +257,7 @@ it('checks current session, identity, membership and expiry without renewing any
 it('backfills a retained edited and deleted expense on upgrade', async () => {
   const f = await makeFixture(34)
   try {
-    const item = (await createExpense(f.db,f.room.id,f.room.participant_id,f.input,f.owner,f.intent()))!
+    const item = (await f.legacyExpense())!
     await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent(),{...f.input,amount:15000})
     await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,2,f.owner,f.intent())
     const previous = f.revision()
@@ -253,7 +272,7 @@ it('backfills a retained edited and deleted expense on upgrade', async () => {
 it('keeps existing room expenses in UAH and rejects changing the room currency', async () => {
   const f = await makeFixture(37)
   try {
-    const expense = await createExpense(f.db, f.room.id, f.room.participant_id, f.input, f.owner, f.intent())
+    const expense = await f.legacyExpense()
     expect(expense?.amount).toBe(f.input.amount)
     f.sqlite.exec(readFileSync('migrations/0038_room_currency.sql', 'utf8'))
     expect(f.sqlite.prepare('SELECT currency FROM rooms WHERE id=?').get(f.room.id)).toMatchObject({ currency: 'UAH' })
@@ -265,7 +284,7 @@ it('keeps existing room expenses in UAH and rejects changing the room currency',
 it('restricts single-step expense reuse to the authorized current viewer and a complete roster', async () => {
   const f = fixture, base = f.revision()
   const read = (rev:number) => readExpenseChange(f.db,f.room.id,f.memberSession,rev)
-  const item = (await createExpense(f.db,f.room.id,f.room.participant_id,f.input,f.owner,f.intent()))!
+  const item = (await f.addExpense())!
   expect(await read(base)).toMatchObject({ viewer:f.member.id, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
   expect(await read(base-1)).toBeNull()
   expect(await readExpenseChange(f.db,f.room.id,f.outsider,base)).toBeNull()
@@ -273,7 +292,7 @@ it('restricts single-step expense reuse to the authorized current viewer and a c
   expect(await read(base+1)).toMatchObject({change:{id:item.id,deletedAt:f.now},expenseUsage:{additions:1,edits:0}})
   await addUnclaimed(f.db,f.room.id,f.owner,{display:'Reserved',normalized:'reserved'},f.now,0)
   const start = f.revision()
-  await createExpense(f.db,f.room.id,f.room.participant_id,f.input,f.owner,f.intent())
+  await f.addExpense()
   expect(await read(start)).toBeNull()
   f.advance(86400)
   expect(await read(f.revision())).toBeNull()
@@ -290,7 +309,7 @@ it('reuses one expense revision only when every cached free-profile permission s
   const read = (base: number, flags?: string) => readExpenseChange(f.db, f.room.id, f.memberSession, base, flags)
   const base = f.revision()
   const input = {...f.input, consumerIds:[...f.input.consumerIds, free[0]].sort()}
-  const item = (await createExpense(f.db, f.room.id, f.room.participant_id, input, f.owner, f.intent()))!
+  const item = (await f.addExpense(input))!
   expect(await read(base,'11')).toBeNull()
   expect(await read(base,'1')).toBeNull()
   expect(await read(base)).toBeNull()
@@ -305,4 +324,93 @@ it('reuses one expense revision only when every cached free-profile permission s
   expect(await read(base+2,'11')).toMatchObject({change:{id:item.id,deletedAt:f.now}})
   f.advance(86400)
   expect(await read(base+2,'11')).toBeNull()
+})
+
+function purchaseRequest() {
+  const f = fixture
+  const url = new URL('https://example.test/api/rooms/' + f.room.id + '/expenses')
+  const headers = { Origin: url.origin, Cookie: '__Host-splitparty=' + 's'.repeat(43),
+    'X-Expected-Guest-Id': f.owner.guestId, 'X-Membership-Version': '0', 'X-Roster-Version': String(f.roster()),
+    'Content-Type': 'application/json', 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': crypto.randomUUID() }
+  return () => handleExpense(new Request(url, { headers, method: 'POST', body: JSON.stringify(f.input) }),
+    url, { action: 'expenses', room: f.room.id, allow: 'GET, POST' }, { DB: f.db })
+}
+
+it('counts an uncertain create once even when the retry wins before the first insert', async () => {
+  const f = fixture
+  const post = purchaseRequest()
+  let resume!: () => void
+  let arrive!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  const ready = new Promise<void>(resolve => { arrive = resolve })
+  const before = f.revision()
+  f.hooks.beforeFirst = async sql => {
+    if (!sql.startsWith('INSERT INTO expenses')) return
+    f.hooks.beforeFirst = undefined
+    arrive()
+    await held
+  }
+  const first = post()
+  await Promise.race([ready, first.then(r => { throw Error('Did not reach insert: ' + r.status) })])
+  expect(f.sqlite.prepare('SELECT count(*) AS n FROM expenses').get()?.n).toBe(0)
+  const retry = await post()
+  resume()
+  const original = await first
+  const totals = f.sqlite.prepare('SELECT count(*) AS n, sum(amount) AS amount FROM expenses').get()
+  const ids = await Promise.all([original,retry].map(async r => (await r.json() as {expense:{id:string}}).expense.id))
+  expect({ statuses: [original.status, retry.status], ids: new Set(ids).size, totals, sync: f.revision()-before,
+    additions: f.sqlite.prepare('SELECT expense_additions FROM rooms').get()?.expense_additions })
+    .toEqual({ statuses:[200,201], ids:1, totals:{n:1, amount:12300}, sync:1, additions:1 })
+})
+
+it('upgrades populated 0040, accepts legacy inserts and protects the original operation through deletion', async () => {
+  const f = await makeFixture(40)
+  try {
+    f.legacyExpense()
+    const before = f.sqlite.prepare('SELECT * FROM expenses').get()
+    f.sqlite.exec(readFileSync('migrations/0041_expense_operations.sql', 'utf8'))
+    expect(f.sqlite.prepare('SELECT * FROM expenses').get()).toEqual({ ...before, operation_id: null, operation_hash: null })
+    f.legacyExpense()
+    const item = (await f.addExpense())!
+    const pair = () => f.sqlite.prepare('SELECT operation_id,operation_hash FROM expenses WHERE id=?').get(item.id)
+    const original = pair()!
+    expect(original.operation_id).toBeTruthy()
+    for (const change of ['operation_id=NULL', 'operation_hash=NULL', 'operation_id=NULL,operation_hash=NULL']) {
+      expect(() => f.sqlite.prepare('UPDATE expenses SET revision=revision+1,' + change + ' WHERE id=?').run(item.id))
+        .toThrow(/expense_operation_immutable/)
+    }
+    const insert = f.sqlite.prepare(`INSERT OR REPLACE INTO expenses
+      (id,room_id,description,amount,payer_id,consumer_ids,creator_id,last_actor_id,created_at,updated_at,revision,
+       allocation_policy,operation_id,operation_hash)
+      SELECT ?,room_id,description,amount,payer_id,consumer_ids,creator_id,creator_id,unixepoch(),unixepoch(),1,
+       allocation_policy,?,? FROM expenses WHERE id=?`)
+    expect(() => insert.run(crypto.randomUUID(),null,original.operation_hash,item.id)).toThrow(/CHECK/)
+    expect(() => insert.run(crypto.randomUUID(),crypto.randomUUID(),null,item.id)).toThrow(/CHECK/)
+    await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent())
+    f.sqlite.exec('PRAGMA recursive_triggers=OFF')
+    expect(() => insert.run(crypto.randomUUID(),original.operation_id,original.operation_hash,item.id))
+      .toThrow(/expense_replacement_forbidden/)
+    expect(pair()).toEqual(original)
+    expect(f.sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  } finally { f.sqlite.close() }
+})
+
+it.each(['roster', 'revoke', 'expire'])('checks access again before recovering after %s', async cutoff => {
+  const f = fixture
+  const post = purchaseRequest()
+  expect((await post()).status).toBe(201)
+  const before = f.revision()
+  let reached = false
+  f.hooks.beforeFirst = async sql => {
+    if (!sql.startsWith('SELECT * FROM expenses') || !sql.includes('operation_id')) return
+    reached = true
+    if (cutoff === 'expire') f.advance(86_400)
+    if (cutoff === 'revoke') f.sqlite.prepare('UPDATE guest_sessions SET revoked_at=unixepoch() WHERE token_hash=?').run(f.owner.hash)
+    if (cutoff === 'roster') await addUnclaimed(f.db, f.room.id, f.owner, { display: 'Later', normalized: 'later' }, f.now, 0)
+  }
+  const result = await post()
+  expect(reached).toBe(true)
+  expect(result.status).toBe(cutoff === 'roster' ? 409 : 404)
+  expect(await result.json()).toEqual({ error: { code: cutoff === 'roster' ? 'membership_changed' : 'room_not_found' } })
+  expect(f.revision()).toBe(before + Number(cutoff === 'roster'))
 })

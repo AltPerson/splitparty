@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { startRuntime, source, require } from './runtime.mjs'
+import { financeHeaders, startRuntime, source, require } from './runtime.mjs'
 
 const { JSDOM, CookieJar, VirtualConsole } = require(process.env.SPLITPARTY_DOM_PACKAGE ?? 'jsdom')
 const { build } = require('esbuild')
@@ -30,7 +30,7 @@ async function until(predicate, label, timeout = 7000) {
 }
 async function call(actor, path, method = 'GET', data, extra = {}) {
   const response = await fetch(origin + path, { method,
-    headers: { Origin: origin, 'Content-Type': 'application/json', 'X-SplitParty-Finance': 'expense-allocation-v4',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...financeHeaders(method, path),
       ...(actor ? { Cookie: actor.cookie, 'X-Expected-Guest-Id': actor.id } : {}), ...extra },
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}) })
   const text = await response.text()

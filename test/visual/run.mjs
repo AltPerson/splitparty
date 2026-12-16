@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { runInThisContext } from 'node:vm'
+import { financeHeaders } from './finance.mjs'
 import { prepareAllocationUpgrade } from '../identity/allocation-upgrade.mjs'
 
 const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -103,7 +104,7 @@ async function test(file, state) {
       await delay(250)
     }
     assert.ok(ready, 'Disposable Worker did not become ready')
-    browser = await chromium.launch({headless: process.env.SPLITPARTY_HEADED !== '1',
+    browser = await chromium.launch({args:['--lang=uk-UA'], headless: process.env.SPLITPARTY_HEADED !== '1',
       ...(process.env.SPLITPARTY_BROWSER_CHANNEL && {channel:process.env.SPLITPARTY_BROWSER_CHANNEL}),
       ...(process.env.SPLITPARTY_BROWSER_EXECUTABLE && {executablePath:process.env.SPLITPARTY_BROWSER_EXECUTABLE})})
     const page = await browser.newPage()
@@ -120,7 +121,7 @@ async function test(file, state) {
     const run = runInThisContext('(' + body + '\n)', {filename:file})
     const eventFailure = new Promise((_, reject) => { onUnhandled = reject })
     process.on('unhandledRejection', onUnhandled)
-    await Promise.race([run(page), eventFailure, new Promise((_, reject) => {
+    await Promise.race([run(page, financeHeaders), eventFailure, new Promise((_, reject) => {
       timer = globalThis.setTimeout(() => reject(Error('Scenario exceeded five minutes')), 300000)
     })])
   } finally {

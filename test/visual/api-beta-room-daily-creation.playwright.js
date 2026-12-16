@@ -1,13 +1,13 @@
 // Run with a fresh local beta Worker and disposable D1.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by Playwright CLI
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const assert = (value, why) => { if (!value) throw new Error(why) }
   assert(new globalThis.URL(base).hostname === '127.0.0.1', 'Use a dedicated local Worker')
   const browser = page.context().browser()
   const [owner, other, newcomer] = await Promise.all([browser.newContext(), browser.newContext(), browser.newContext()])
-  const send = (context, path, options = {}) => context.request.fetch(base + path, {
-    ...options, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...options.headers },
+  const send = async (context, path, options = {}) => context.request.fetch(base + path, {
+    ...options, headers: { ...await financeHeaders(context, base, path, options.method), ...options.headers },
   })
   const create = (context, name = 'Туса') => send(context, '/api/rooms', {
     method: 'POST', data: { name, displayName: 'Організатор' },

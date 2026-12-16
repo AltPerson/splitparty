@@ -1,4 +1,5 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
+import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { resolve, join, extname, sep } from 'node:path'
@@ -9,17 +10,25 @@ import { Buffer } from 'node:buffer'
 export const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 export const require = createRequire(join(source, 'package.json'))
 
+// Each fixture call represents a new purchase unless the test overrides the key.
+export function financeHeaders(method, path) {
+  return method === 'POST' && path.endsWith('/expenses')
+    ? { [financialProtocolHeader]: expenseCreateProtocol, 'Idempotency-Key': globalThis.crypto.randomUUID() }
+    : { [financialProtocolHeader]: financialProtocol }
+}
+
 export async function startRuntime(assets = join(source, 'dist/client')) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { unstable_splitSqlQuery } = require('wrangler')
   const { build } = require('esbuild')
   const { WebSocket, WebSocketServer } = require('ws')
-  const script = (await build({ entryPoints: [join(source, 'test/realtime/worker.ts')], bundle: true,
+  const bundle = async root => (await build({ entryPoints: [join(root, 'test/realtime/worker.ts')], bundle: true,
     write: false, format: 'esm', platform: 'neutral', external: ['node:*'] })).outputFiles[0].text
-  const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'realtime', modules: true, script,
+  const options = script => convertV4MiniflareOptions({ workers: [{ name: 'realtime', modules: true, script,
     compatibilityDate: '2026-11-23', compatibilityFlags: ['nodejs_als'], d1Databases: { DB: 'realtime' },
     durableObjects: { ROOM_SYNC: { className: 'TestRoomSync', useSQLite: true } },
-    bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] }))
+    bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] })
+  const mf = new Miniflare(options(await bundle(source)))
   const db = await mf.getD1Database('DB', 'realtime')
   const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
   for (const file of migrations) {
@@ -105,6 +114,11 @@ export async function startRuntime(assets = join(source, 'dist/client')) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   origin = 'http://127.0.0.1:' + server.address().port
   return { mf, db, origin, workerOrigin, requests, migrations: migrations.length,
+    // Exercise a paired rollback without replacing the origin or D1.
+    async switchVersion(root = source) {
+      await mf.setOptions(options(await bundle(root)))
+      assets = join(root, 'dist/client')
+    },
     control: async (room, action) => (await mf.dispatchFetch(`${origin}/__sync/${room}/${action}`)).json(),
     async close() {
       for (const socket of wsServer.clients) socket.terminate()

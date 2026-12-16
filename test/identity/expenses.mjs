@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { expenseCreateProtocol, financialProtocolHeader, financialProtocol } from '../../domain/financial-protocol.ts'
 import assert from 'node:assert/strict'
 import console from 'node:console'
 import { URL } from 'node:url'
@@ -68,6 +70,93 @@ export async function testExpenses({ create, expectResponse, expectError, send }
     await error(list, 500, 'expense_operation_failed', editor, 'POST', original)
     assert.deepEqual(await state(), empty, 'Failed creation left a row or audit')
   })
+
+  await testKeyedCreate()
+  async function testKeyedCreate() {
+    const host = await create()
+    const {room:created,invitationUrl} = await makeRoom(host)
+    const room = '/api/rooms/'+created.id
+    const list = room+'/expenses'
+    const state = () => fixture('expense-state',{room:created.id})
+    const {participantId:editorId} = await json('/api/invitations/join',201,editor,'POST',{
+      token:new URL(invitationUrl).hash.slice(1),displayName:'Editor'})
+    const ownerId = created.participantId
+    const {id:unclaimed} = await json(room+'/participants',201,host,'POST',{displayName:'Guest'})
+    const consumers = [ownerId,unclaimed].sort()
+    const original = {description:'Other',amount:101,payerId:editorId,consumerIds:[...consumers].reverse()}
+    const version = (await json(room,200,editor)).room
+    const headers = { [financialProtocolHeader]: expenseCreateProtocol, 'Idempotency-Key':randomUUID(),
+      'X-Expected-Guest-Id':editor.guestId, 'X-Membership-Version':String(version.membershipVersion),
+      'X-Roster-Version':String(version.rosterVersion) }
+    const keyed = (data, overrides = {}) => ({ ...options(editor,'POST',data), finance:false, headers:{...headers,...overrides} })
+    for (const field of Object.keys(headers)) {
+      const request = keyed(original)
+      delete request.headers[field]
+      const response = await send(list,request)
+      assert.ok([400,409].includes(response.status),field)
+    }
+    await expectError(list,400,'invalid_operation_id',keyed(original,{'Idempotency-Key':'invalid'}))
+    await expectError(list,409,'financial_client_update_required',keyed(original,{[financialProtocolHeader]:financialProtocol}))
+    await expectError(list,409,'membership_changed',keyed(original,{'X-Roster-Version':'999'}))
+    assert.deepEqual(await state(),empty)
+    const purchase = { ...original, description:'  Cafe\u0301  ', amount:12300 }
+    const replay = keyed({ ...purchase, description:'Café', consumerIds:consumers })
+    await withFault('expense-reference', async () => {
+      await expectError(list,500,'expense_operation_failed',keyed(purchase))
+      assert.deepEqual(await state(),empty)
+    })
+    const before = await json(list+'?include=active',200,editor)
+    const results = await Promise.all([purchase,replay.data].map(data => send(list,keyed(data,{'X-Test-Wave':'same-key'}))))
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,201])
+    for (const result of results) {
+      assert.equal(result.headers.get('X-Test-Arrivals'),'2')
+      assert.equal(result.headers.get(financialProtocolHeader),expenseCreateProtocol)
+    }
+    const [a,b] = await Promise.all(results.map(r=>r.json()))
+    assert.deepEqual(a,b)
+    assert.equal(a.expense.description,'Café')
+    assert.equal(JSON.stringify(a).includes(headers['Idempotency-Key']),false)
+    const after = await json(list+'?include=active',200,editor)
+    assert.equal(after.syncRevision,before.syncRevision+1)
+    assert.equal(after.expenseUsage.additions,1)
+    assert.deepEqual(after.expenses,[a.expense])
+    const stored = (await state()).expenses
+    assert.equal(stored.length,1)
+    const digest = createHash('sha256').update(JSON.stringify(['Café',12300,editorId,consumers])).digest('hex')
+    assert.equal(stored[0].operation_hash,digest)
+    assert.equal(JSON.stringify([a,after]).includes(digest),false)
+    const balancesAfter = calculateRoundBalances([ownerId,unclaimed,editorId],after.expenses)
+    assert.equal(balancesAfter.find(row=>row.participantId===editorId).balance,12300)
+    const lost = await expectResponse(list,200,keyed(purchase,{'X-SplitParty-Overview':'1','X-Test-Capacity':'1','X-Test-Receipt-Read-Failure':'1'}))
+    assert.deepEqual(await lost.json(),{...a,overview:null})
+    const path = list+'/'+a.expense.id
+    const changed = await json(path,200,editor,'PATCH',{ ...original,expectedRevision:1 })
+    assert.deepEqual(await (await expectResponse(list,200,replay)).json(),changed)
+    await expectError(list,409,'expense_operation_conflict',keyed(original))
+    await json(path,200,editor,'DELETE',{expectedRevision:2})
+    await expectError(list,409,'expense_deleted',replay)
+    assert.deepEqual((await json(list,200,editor)).expenses,[])
+    const independent = await json(list,201,editor,'POST',purchase)
+    assert.notEqual(independent.expense.id,a.expense.id)
+    await json(list+'/'+independent.expense.id,200,editor,'DELETE',{expectedRevision:1})
+
+    const competing = { 'Idempotency-Key':randomUUID(), 'X-Test-Wave':'changed-purchase' }
+    const responses = await Promise.all([purchase,original].map(data=>send(list,keyed(data,competing))))
+    assert.deepEqual(responses.map(r=>r.status).sort(),[201,409])
+    assert.deepEqual(await responses.find(r=>r.status===409).json(),{error:{code:'expense_operation_conflict'}})
+    const winner = await responses.find(r=>r.ok).json()
+    assert.deepEqual((await json(list,200,editor)).expenses,[winner.expense])
+
+    const sameKey = { 'Idempotency-Key': headers['Idempotency-Key'] }
+    const distinctActor = await expectResponse(list,201,{...options(host,'POST',purchase),headers:sameKey})
+    assert.notEqual((await distinctActor.json()).expense.id,a.expense.id)
+    const third = await makeRoom(await create())
+    const joined = await json('/api/invitations/join',201,editor,'POST',{
+      token:new URL(third.invitationUrl).hash.slice(1),displayName:'Editor'})
+    const distinctRoom = await expectResponse('/api/rooms/'+third.room.id+'/expenses',201,
+      {...options(editor,'POST',{...purchase,payerId:joined.participantId,consumerIds:[third.room.participantId]}),headers:sameKey})
+    assert.notEqual((await distinctRoom.json()).expense.id,a.expense.id)
+  }
 
   const createdReceipt = await (await expectResponse(list,201,{...options(editor,'POST',original),
     headers:{'X-SplitParty-Overview':'1','X-Test-Capacity':'1','X-Test-Receipt-Read-Failure':'1'}})).json()

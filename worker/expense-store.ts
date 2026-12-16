@@ -139,15 +139,25 @@ export function readExpense(db: D1Database, room: string, id: string, session: S
     .bind(room, id, ...scope.values).first<ExpenseRow>()
 }
 
-export function createExpense(db: D1Database, room: string, actor: string, input: ExpenseInput, session: Session, intent: MemberIntent) {
+export function createExpense(db: D1Database, room: string, actor: string, input: ExpenseInput, session: Session, intent: MemberIntent, operation: { id: string; hash: string }) {
   const scope = membershipScope(room, session, { intent })
   return db.prepare(`INSERT INTO expenses (id, room_id, description, amount, payer_id, consumer_ids,
-      creator_id, last_actor_id, created_at, updated_at, revision, allocation_policy)
-    SELECT ?, id, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch(), 1, ? FROM rooms
-    WHERE id = ? AND closed_at IS NULL AND deleted_at IS NULL AND ? = (${scope.sql}) RETURNING *`)
+      creator_id, last_actor_id, created_at, updated_at, revision, allocation_policy, operation_id, operation_hash)
+    SELECT ?, id, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch(), 1, ?, ?, ? FROM rooms
+    WHERE id = ? AND closed_at IS NULL AND deleted_at IS NULL AND ? = (${scope.sql})
+      AND NOT EXISTS (SELECT 1 FROM expenses WHERE room_id = rooms.id AND creator_id = ? AND operation_id = ?)
+    RETURNING *`)
     .bind(crypto.randomUUID(), input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds), actor, actor,
-      newAllocationPolicy, room, actor, ...scope.values)
+      newAllocationPolicy, operation.id, operation.hash, room, actor, ...scope.values, actor, operation.id)
     .first<ExpenseRow>()
+}
+
+// A skipped insert may be a replay or a lost authorization. Check both in the same read.
+export function recoverExpense(db: D1Database, room: string, actor: string, operationId: string, session: Session, intent: MemberIntent) {
+  const scope = membershipScope(room, session, { intent })
+  return db.prepare(`SELECT * FROM expenses WHERE room_id = ? AND creator_id = ? AND operation_id = ?
+    AND creator_id = (${scope.sql})`)
+    .bind(room, actor, operationId, ...scope.values).first<ExpenseRow & { operation_hash: string }>()
 }
 
 export async function changeExpense(
