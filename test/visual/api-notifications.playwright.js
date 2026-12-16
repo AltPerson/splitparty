@@ -132,6 +132,7 @@ async (page) => {
       const invite = dialog(tab, 'Запросити друзів')
       const qr = invite.locator('.share-qr svg')
       await qr.waitFor()
+      await invite.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)))
       await fullCapture(tab, 'invitation-before', width, hideCredentials)
       const copyCode = button(invite, 'Скопіювати код')
       const copyLink = button(invite, 'Скопіювати посилання')
