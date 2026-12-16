@@ -22,10 +22,17 @@ async function check(mode) {
       return response.json()
     }
     await post('/api/session')
-    const {room} = await post('/api/rooms',{name:'Recovery',displayName:'Owner'})
+    const {room, invitationUrl} = await post('/api/rooms',{name:'Recovery',displayName:'Owner'})
     const root = '/api/rooms/'+room.id
     const location = origin+'/rooms/'+room.id
-    await post(root+'/participants',{displayName:'Peer'})
+    const peer = mode === 'departure' ? await browser.newContext() : undefined
+    if (peer) {
+      const headers = { Origin: origin }
+      assert.equal((await peer.request.post(origin+'/api/session',{headers})).status(),201)
+      const joined = await peer.request.post(origin+'/api/invitations/join',{headers,
+        data:{token:invitationUrl.split('#')[1],displayName:'Peer'}})
+      assert.equal(joined.status(),201)
+    } else await post(root+'/participants',{displayName:'Peer'})
     const page = await context.newPage()
     page.setDefaultTimeout(15000)
     const errors = []
@@ -75,12 +82,26 @@ async function check(mode) {
     const retained = () => page.evaluate(key=>Object.values(globalThis.sessionStorage).some(s=>s.includes(key)),writes[0].key)
     assert.equal(await retained(),!noStorage)
     const recover = button('Check expense save')
-    if (mode === 'roster' || noStorage) {
-      await post(root+'/participants',{displayName:'Late'})
+    if (mode === 'roster' || noStorage || peer) {
+      if (peer) {
+        const {room: current} = await (await peer.request.get(origin+root)).json()
+        const leave = await peer.request.post(origin+root+'/membership',{headers:{Origin:origin},
+          data:{action:'leave',actorVersion:current.membershipVersion,rosterVersion:current.rosterVersion}})
+        assert.equal(leave.status(),200)
+        await peer.close()
+        await page.reload()
+        await recover.click()
+      } else await post(root+'/participants',{displayName:'Late'})
       await button('Retry save').click()
       const warning = page.getByText(/Save details are unavailable/)
       await warning.waitFor()
       assert.deepEqual(writes[1],{...writes[0],status:409,id:undefined})
+      if (peer) {
+        const {results} = await runtime.db.prepare('SELECT id, consumer_ids FROM expenses WHERE room_id=?').bind(room.id).all()
+        assert.equal(results.length,1)
+        assert.equal(results[0].id,writes[0].id)
+        assert.deepEqual(JSON.parse(results[0].consumer_ids).sort(),JSON.parse(writes[0].input).consumerIds.sort())
+      }
       if (noStorage) {
         // The warning can precede the end of the roster refresh. Escape must work once unlocked.
         await dialog.locator('button[aria-label="Close dialog"]:enabled').waitFor()
@@ -194,7 +215,7 @@ async function check(mode) {
 }
 
 try {
-  const cases = [401,403,404,'network','removed','roster','roster-no-storage']
+  const cases = [401,403,404,'network','removed','departure','roster','roster-no-storage']
   if (oldSource) cases.push('rollback','double-loss')
   else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
   for (const mode of cases) {

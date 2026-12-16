@@ -54,7 +54,7 @@ export async function verifyPickerCommitOrder(browser, origin) {
       const choice = picker.getByRole(payer ? 'radio' : 'checkbox', { name: 'New profile', exact: true })
       // The child has applied its choice. The parent still renders the previous roster.
       assert.equal(await choice.count(), 0)
-      assert.equal(await picker.getByText(/З розподілу прибрано|Обери, хто оплатив/).count(), 0,
+      assert.equal(await picker.getByText(/Перевір оновлений розподіл|Обери нового платника/).count(), 0,
         'a locally selected ID absent from the previous roster is not a removal')
       await page.locator('#commit-roster').evaluate(button => button.click())
       await choice.waitFor()

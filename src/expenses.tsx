@@ -1,5 +1,5 @@
 import { roomCurrencies } from '../domain/room-currency'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import { ParticipantNameField } from './participant-name-field'
 import type { FormEvent, ReactNode, Ref } from 'react'
@@ -274,6 +274,10 @@ export function ExpenseBreakdown({ expense, roster, viewer }: { expense: Expense
   </div>
 }
 
+function isPickerOption(person: DemoPerson, selected: readonly string[]) {
+  return !person.departed || selected.includes(person.id)
+}
+
 function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, onAddPerson, onClose, allowAddPayer, readOnly,
   reviewingAddition, profileLimitReached, rosterNotice }: {
   roster: DemoPerson[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
@@ -297,7 +301,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
   const multiple = mode === 'consumers'
   const title = multiple ? copy("Хто ділить витрату?", "Who shares this expense?") : copy("Хто оплатив?", "Who paid?")
   const query = roster.length > 8 ? search.trim().normalize('NFC').toLocaleLowerCase('uk') : ''
-  const matches = roster.filter((profile) => (!profile.departed || selected.includes(profile.id)) && [profile.name, participantLabel(profile.id, viewer, profile, language)]
+  const matches = roster.filter((profile) => isPickerOption(profile, selected) && [profile.name, participantLabel(profile.id, viewer, profile, language)]
     .some((name) => name.normalize('NFC').toLocaleLowerCase('uk').includes(query)))
   const isVisible = (id: string) => matches.some((profile) => profile.id === id)
 
@@ -425,9 +429,10 @@ export function hasExpenseParticipants(roster: readonly DemoPerson[], payerId: s
   return ids.has(payerId) && consumerIds.every((id) => ids.has(id))
 }
 
-export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson, onSave, real, readOnly, saveBlocked, onRefreshRoster, reviewingAddition,
+export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthrough, onAddPerson, onSave, real, readOnly, saveBlocked, onRefreshRoster, reviewingAddition,
   saving, refreshingRoster, profileLimitReached, verifiedRoster = false }: {
   expense?: ExpenseDraft
+  reviewedExpense?: ExpenseDraft
   roster: DemoPerson[]
   viewer: string
   walkthrough?: boolean
@@ -450,8 +455,8 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
   const [payer, setPayer] = useState<string | undefined>(expense?.payerId ?? viewer)
   const [amountText, setAmountText] = useState(expense ? formatAmount(expense.amount).replace(/\s/g, '') : '')
   const [selected, setSelected] = useState(expense ? [...expense.consumerIds] : roster.filter(({ departed }) => !departed).map(({ id }) => id))
-  const [removedConsumers, setRemovedConsumers] = useState<{ id: string; name?: string }[]>([])
-  const [removedPayer, setRemovedPayer] = useState<{ name?: string }>()
+  const [removedConsumers, setRemovedConsumers] = useState<DemoPerson[]>([])
+  const [removedPayer, setRemovedPayer] = useState<DemoPerson>()
   const previousRoster = useRef<DemoPerson[]>(undefined)
   const [errors, setErrors] = useState<{ description?: string; amount?: string }>({})
   const [picker, setPicker] = useState<'payer' | 'consumers' | null>(null)
@@ -463,41 +468,47 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
   const amountLabel = useId()
   const payerProfile = roster.filter(({ id }) => id === payer)
   const consumers = roster.filter(({ id }) => selected.includes(id))
-  const missingProfiles = real && Boolean(payer && !hasExpenseParticipants(roster, payer, selected))
-  const rosterBlocked = !payer || missingProfiles || removedConsumers.length > 0
-  const names = removedConsumers.flatMap(({ name }) => name ? ['\u2068' + name + '\u2069'] : []).join(', ')
-  const consumersNotice = names
-    ? copy(`З розподілу прибрано: ${names}. Перевір оновлений розподіл.`, `Removed from the split: ${names}. Review the updated split.`)
-    : copy('Склад учасників витрати змінився. Перевір оновлений розподіл.', 'The people sharing this expense changed. Review the updated split.')
-  const payerName = removedPayer?.name
-  const payerNotice = payerName
-    ? copy(`Профіль «\u2068${payerName}\u2069» видалено. Обери, хто оплатив.`, `The profile “\u2068${payerName}\u2069” was removed. Choose who paid.`)
-    : copy('Попередній платник недоступний. Обери, хто оплатив.', 'The previous payer is unavailable. Choose who paid.')
+  const consumerOptions = roster.filter(person => isPickerOption(person, selected)).length
+  // Only the revision acknowledged for this edit can preserve a departed person's role.
+  const departedPayer = payerProfile.find(person => person.departed && reviewedExpense?.payerId !== person.id)
+  const departedConsumers = useMemo(() => roster.filter(person => person.departed &&
+    selected.includes(person.id) && !reviewedExpense?.consumerIds.includes(person.id)), [roster, selected, reviewedExpense])
+  const needsRosterRefresh = real && Boolean((payer && !hasExpenseParticipants(roster, payer, selected)) ||
+    departedPayer || departedConsumers.length)
+  const rosterBlocked = !payer || selected.length === 0 || needsRosterRefresh || removedConsumers.length > 0
+  const names = removedConsumers.map(({ name }) => '\u2068' + name + '\u2069').join(', ')
+  const consumersNotice = removedConsumers.some(person => selected.includes(person.id))
+    ? copy(`Склад кімнати змінився. Перевір участь у розподілі: ${names}.`, `Room membership changed. Check who shares this expense: ${names}.`)
+    : removedConsumers.every(person => roster.some(profile => profile.id === person.id && profile.departed))
+      ? copy(`Уже не в кімнаті: ${names}. Перевір оновлений розподіл.`, `No longer in the room: ${names}. Review the split without them.`)
+      : copy(`З розподілу прибрано: ${names}. Перевір оновлений розподіл.`, `Removed from the split: ${names}. Review the updated split.`)
+  const payerName = '\u2068' + removedPayer?.name + '\u2069'
+  const payerNotice = removedPayer && (removedPayer.departed
+    ? copy(`Попередній платник ${payerName} вибув із кімнати. Обери, хто оплатив.`, `The previous payer, ${payerName}, left the room. Choose who paid.`)
+    : copy(`Профіль «${payerName}» видалено. Обери, хто оплатив.`, `The profile “${payerName}” was removed. Choose who paid.`))
 
   useLayoutEffect(() => {
     if (!verifiedRoster) return
     const previous = previousRoster.current
-    if (previous === roster) return
     previousRoster.current = roster
-    if (!previous) return
 
-    // A picker addition can select its confirmed ID before the new roster renders.
-    // Only IDs present in the previous verified roster can have disappeared.
-    const ids = new Set(roster.map(person => person.id))
-    const removed = new Map(previous.filter(person => !ids.has(person.id)).map(person => [person.id, person.name]))
-    const missing = selected.filter(id => removed.has(id))
-    if (missing.length) {
-      setRemovedConsumers(current => [...current, ...missing.map(id => ({ id, name: removed.get(id) }))])
-      setSelected(current => current.filter(id => !removed.has(id)))
+    // A picker addition may be selected before its first verified roster arrives.
+    const deleted = previous?.filter(person => !roster.some(profile => profile.id === person.id)) ?? []
+    const removed = [...departedConsumers, ...deleted.filter(person => selected.includes(person.id))]
+    if (removed.length) {
+      const ids = new Set(removed.map(person => person.id))
+      setRemovedConsumers(current => [...current.filter(person => !ids.has(person.id)), ...removed])
+      setSelected(current => current.filter(id => !ids.has(id)))
     }
-    if (payer && removed.has(payer)) {
-      setRemovedPayer({ name: removed.get(payer) })
+    const invalidPayer = departedPayer ?? deleted.find(person => person.id === payer)
+    if (invalidPayer) {
+      setRemovedPayer(invalidPayer)
       setPayer(undefined)
     }
-  }, [verifiedRoster, roster, payer, selected])
+  }, [verifiedRoster, roster, departedPayer, departedConsumers, payer, selected])
 
   const amount = readAmount(amountText)
-  const draftAllocation = amount && payer && !missingProfiles && selected.length > 0 ? {
+  const draftAllocation = amount && payer && !needsRosterRefresh && selected.length > 0 ? {
     amount, payerId: payer, consumerIds: selected, allocationPolicy: expense?.allocationPolicy ?? newAllocationPolicy,
   } : undefined
   const allocation = draftAllocation && expenseAllocation(draftAllocation)
@@ -533,7 +544,7 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
       form.querySelector<HTMLElement>(`[name="${first}"]`)?.focus()
       return
     }
-    if (description && selected.length > 0) {
+    if (description) {
       onSave({ description, amount, payerId: payer, consumerIds: selected })
     }
   }
@@ -573,7 +584,7 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
         </div>
         <div className="party-group">
           <div className="consumer-heading"><h3>{copy("Хто ділить витрату?", "Who shares this expense?")}</h3>
-            <span className="consumer-count" role="status">{copy(`Обрано: ${consumers.length} з ${roster.length}`, `Selected: ${consumers.length} of ${roster.length}`)}</span>
+            <span className="consumer-count" role="status">{copy(`Обрано: ${consumers.length} з ${consumerOptions}`, `Selected: ${consumers.length} of ${consumerOptions}`)}</span>
           </div>
           <SelectionSummary viewer={viewer} participants={consumers} onRemove={readOnly ? undefined : (id) => {
             setSelected((current) => current.filter((personId) => personId !== id))
@@ -591,28 +602,31 @@ export function ExpenseForm({ expense, roster, viewer, walkthrough, onAddPerson,
         </div>
       </div>
       <div className={expense ? 'expense-submit expense-submit-edit' : 'expense-submit'}>
-        {missingProfiles && <>
+        {needsRosterRefresh && <>
           <p className="field-error" role="status">{copy("Список людей неповний. Онови його й перевір вибір.", "The participant list is incomplete. Refresh it and check your selection.")}</p>
           {onRefreshRoster && <button className="button soft" type="button" disabled={readOnly} aria-busy={refreshingRoster || undefined}
             onClick={onRefreshRoster}>{copy("Оновити список людей", "Refresh participant list")}</button>}
         </>}
         {removedConsumers.length > 0 && <div className="form-stack">
           <p className="field-error" role="status">{consumersNotice}</p>
-          <button className="button soft" type="button" disabled={readOnly || missingProfiles || !payer || selected.length === 0}
+          <button className="button soft" type="button" disabled={readOnly || needsRosterRefresh || !payer || selected.length === 0}
             onClick={() => {
               setRemovedConsumers([])
               consumerPickerTrigger.current?.focus({ preventScroll: true })
             }}>{copy("Переглянув розподіл", "I’ve reviewed the split")}</button>
         </div>}
         <button ref={saveButton} className="button primary sheet-action" type="submit" aria-busy={saving || undefined}
-          disabled={selected.length === 0 || readOnly || saveBlocked || rosterBlocked}>
+          disabled={readOnly || saveBlocked || rosterBlocked}>
           {expense ? copy("Зберегти зміни", "Save changes") : copy("Зберегти витрату", "Save expense")}
         </button>
         {!real && <small className="demo-caption">{expense || walkthrough ? copy("Демо · зміни діють до оновлення сторінки", "Demo · changes last until you reload") : copy("Демо · зміни не зберігаються", "Demo · changes aren’t saved")}</small>}
       </div>
     </form>
     {picker && <ParticipantPicker roster={roster} viewer={viewer} mode={picker} selected={picker === 'payer' ? (payer ? [payer] : []) : selected}
-      rosterNotice={picker === 'payer' && removedPayer ? payerNotice : removedConsumers.length ? consumersNotice : undefined}
+      rosterNotice={[
+        removedPayer && copy('Обери нового платника.', 'Choose a new payer.'),
+        removedConsumers.length > 0 && copy('Перевір оновлений розподіл.', 'Review the updated split.'),
+      ].filter(Boolean).join(' ')}
       onSelect={(ids) => {
         if (picker === 'payer') {
           setPayer(ids[0])
