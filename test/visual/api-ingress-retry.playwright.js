@@ -52,6 +52,10 @@ async (page) => {
     await initialRead.getByRole('link', { name: 'Створити кімнату' }).waitFor()
 
     await directRoom.context().addCookies(await owner.context().cookies(base))
+    let directWrites = 0
+    directRoom.on('request', req => {
+      if (req.url().startsWith(base + '/api/') && req.method() !== 'GET') directWrites++
+    })
     const directSession = await limitOnce(directRoom, '/api/session', 'GET')
     await directRoom.goto(base + '/rooms/' + room.id)
     const sessionRetry = button(routeFeedback(directRoom), 'Спробувати ще раз')
@@ -62,7 +66,10 @@ async (page) => {
     await directRoom.clock.runFor(25)
     await retry(directRoom, directSession)
     await directRoom.waitForURL(base + '/rooms/' + room.id)
-    await button(directRoom, 'Мої розрахунки').waitFor()
+    await directRoom.getByRole('heading', { name: room.name, exact: true }).waitFor()
+    await directRoom.getByRole('heading', { name: 'Поки немає витрат' }).waitFor()
+    check(directSession() === 2 && directWrites === 0, 'the explicit retry enters the room without replaying writes')
+    check(await button(directRoom, 'Мої розрахунки').count() === 0, 'the empty room has no settlement entry')
 
     const createSession = await limitOnce(create, '/api/session', 'POST')
     await create.goto(base + '/create')

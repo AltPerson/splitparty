@@ -57,8 +57,20 @@ async (page, financeHeaders) => {
     await tab.routeWebSocket('**/live', () => {})
     await tab.goto(roomUrl)
     await tab.getByRole('button',{name:'Додати витрату'}).waitFor()
-    await observed('cold zero',open,undefined,0)
-    await observed('zero reconnect',wake,0,0)
+    check(await tab.getByRole('button',{name:/Вже пораховані/}).count()===0,'No history entry before settlement')
+    const cold = await call(member,list+'?include=active&pairedHistory=1')
+    const zeroHint = list+'?include=active&knownFinalized=0&pairedHistory=1'
+    const warm = await call(member,zeroHint)
+    check(cold.rounds.length===0 && cold.finalized.length===0 && warm.rounds===null && warm.finalized===null,
+      'Empty history has complete cold and reusable warm responses')
+    await call(owner,root+'/participants','POST',{displayName:'Ольга'})
+    await seal('Кава')
+    const changed = await call(member,zeroHint)
+    check(changed.rounds.length===1 && changed.finalized[0].description==='Кава','Settlement invalidates the empty hint')
+    await wake()
+    await tab.getByRole('button',{name:'Вже пораховані · 1'}).waitFor()
+    await observed('cold settled history',open,undefined,1)
+    await observed('settled reconnect',wake,1,1)
     await observed('visible tab focus',()=>tab.evaluate(() => {
       const doc = globalThis.document
       for (const visibilityState of ['hidden','visible']) {
@@ -66,12 +78,10 @@ async (page, financeHeaders) => {
         doc.dispatchEvent(new globalThis.Event('visibilitychange', {bubbles:true}))
       }
       Reflect.deleteProperty(doc, 'visibilityState')
-    }),0,0)
-    await call(owner,root+'/participants','POST',{displayName:'Ольга'})
-    await seal('Кава')
+    }),1,1)
     const {room:current} = await call(owner,root)
     await call(owner,root+'/rename','POST',{name:'Гори', actorVersion:current.membershipVersion,nameRevision:current.nameRevision})
-    await observed('peer finalization, rename and roster',wake,0,1)
+    await observed('peer rename',wake,1,1)
     await close()
     await tab.getByRole('heading',{name:/Гори/}).waitFor()
     check((await tab.locator('h1').innerText()).includes('Гори'),'Room heading refreshed with history')

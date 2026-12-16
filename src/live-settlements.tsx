@@ -64,10 +64,10 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
   </div>
 }
 
-export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, finalized, roomUnavailable, onClose, onAttempt, onSaved,
+export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, hasHistory, roomUnavailable, onClose, onAttempt, onSaved,
   refreshRoom, refreshHistory }: {
   guest: string; room: Membership; roster: DemoPerson[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
-  expenses: readonly RoomExpense[]; finalized: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
+  expenses: readonly RoomExpense[]; hasHistory: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
   onSaved: (expenses: readonly RoomExpense[], finish: (event: NotificationEvent) => (() => void) | undefined) => Promise<() => void>
   refreshRoom: RefreshOverview; refreshHistory: () => Promise<HistorySnapshot>
 }) {
@@ -100,7 +100,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
       current.settlementRoundId !== null ? copy("Пораховано", "Settled") : current.revision !== saved.revision ? copy("Змінено", "Changed") : ''
     return reason ? [{ id: saved.id, description: saved.description, reason }] : []
   }) ?? []
-  const changed = changes.length > 0 || (snapshot !== undefined && expenses.filter(pending).length !== snapshot.length)
+  const pendingCount = expenses.filter(pending).length
+  const finalized = hasHistory && pendingCount === 0
+  const changed = changes.length > 0 || (snapshot !== undefined && pendingCount !== snapshot.length)
   const closed = room.closedAt !== null
   const viewerChanged = !sameRoomViewer(openedRoom, room)
   const preview = useQuery({
@@ -151,8 +153,8 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         if (!mounted.current) return
         if (!sameRoomViewer(openedRoom, current.room)) throw new ApiError(409, 'identity_changed')
         if (current.room.closedAt !== null) throw new ApiError(409, 'room_closed')
-        if (current.finalizedCount) throw new ApiError(409, 'beta_finalized')
         if (current.expenseLoadError) throw current.expenseLoadError
+        if (current.finalizedCount && !current.pending.length) throw new ApiError(409, 'beta_finalized')
         // A fresh key requires a server preview even if a previous selection had identical revisions.
         setSelection(previous => ({ snapshot: current.pending, refreshCount: previous.refreshCount + 1 }))
         setInvalidated(false)
@@ -270,7 +272,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
           })}>{copy("Оновити список людей", "Refresh participant list")}</button>
         </div> : <CalculationPreview all expenses={snapshot} roster={roster} viewer={room.participantId} summaryRef={summary} />}
         <p className="calculation-warning"><Icon name="lock" size={18} /> {room.isOrganizer
-          ? copy("Це єдиний підрахунок у кімнаті. Після підтвердження додавати чи змінювати витрати буде неможливо.", "This is the room’s only settlement. Once confirmed, expenses can no longer be added or changed.")
+          ? hasHistory
+            ? copy("Після підтвердження решту витрат уже не можна буде змінити.", "Once confirmed, the remaining expenses can no longer be changed.")
+            : copy("Це єдиний підрахунок у кімнаті. Після підтвердження додавати чи змінювати витрати буде неможливо.", "This is the room’s only settlement. Once confirmed, expenses can no longer be added or changed.")
           : copy("Підрахунок підтверджує організатор кімнати.", "The room organizer confirms the settlement.")}</p>
         {preview.data?.departedNames?.length ? <p className="calculation-warning">
           {copy("У вибраних витратах є люди, які вже вийшли з кімнати (", "Some people in the selected expenses have left the room (")}{preview.data.departedNames.map((name, index) =>

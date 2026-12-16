@@ -23,6 +23,33 @@ const consumers = JSON.stringify([ada, ben, cam])
 const rows = ['expenses', 'expense_audit', 'expense_participant_refs',
   'settlement_rounds', 'settlement_audit', 'payments', 'payment_audit', 'payment_balance_versions']
 
+// Populate the old 100-slot schema before the beta write quotas exist.
+function legacyUsageSql(count, tokenHash) {
+  const guest = id(1000 + count)
+  const room = id(2000 + count)
+  const owner = id(3000 + count)
+  const other = id(4000 + count)
+  return `
+    INSERT INTO guests VALUES ('${guest}', 1);
+    INSERT INTO guest_sessions(token_hash,guest_id,created_at,idle_expires_at,absolute_expires_at)
+      VALUES ('${tokenHash}','${guest}',unixepoch(),unixepoch()+86400,unixepoch()+86400);
+    INSERT INTO rooms(id,organizer_guest_id,name,created_at) VALUES ('${room}','${guest}','Legacy ${count}',unixepoch());
+    INSERT INTO participants(id,room_id,guest_id,display_name,normalized_name,created_at,claimed_at) VALUES
+      ('${owner}','${room}','${guest}','Owner','owner',1,1), ('${other}','${room}',NULL,'Guest','guest',1,NULL);
+    WITH RECURSIVE items(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM items WHERE n<${count})
+    INSERT INTO expenses(id,room_id,description,amount,payer_id,consumer_ids,creator_id,last_actor_id,created_at,updated_at,revision,allocation_policy)
+      SELECT printf('00000000-0000-4000-8000-%012d',${count * 1000}+n),'${room}','Item '||n,100,
+        '${owner}','["${other}"]','${owner}','${owner}',1,1,1,'payer_remainder_v1' FROM items;
+    ${count === 100 ? `
+    UPDATE expenses SET amount=101, revision=2, updated_at=2 WHERE room_id='${room}';
+    UPDATE expenses SET amount=100, revision=3, updated_at=3 WHERE id='${id(100002)}';
+    INSERT INTO settlement_rounds(id,room_id,sequence,finalizer_participant_id,finalizer_guest_id,finalized_at,selection,balances)
+      VALUES ('${id(5000)}','${room}',1,'${owner}','${guest}',4,
+        '[{"expenseId":"${id(100001)}","expectedRevision":2}]',
+        '[{"participantId":"${owner}","balance":101},{"participantId":"${other}","balance":-101}]');` : ''}
+  `
+}
+
 export function prepareAllocationUpgrade(directory) {
   const work = join(directory, 'upgrade-fixture')
   const migrations = join(work, 'migrations')
@@ -140,6 +167,7 @@ export function prepareAllocationUpgrade(directory) {
     UPDATE rooms SET created_at=unixepoch()-86401 WHERE id='${interruptedRoom}';
     INSERT INTO room_cleanup VALUES ('${interruptedRoom}','old-worker',unixepoch()+20,8);
   `)
+  execute([50, 51, 100].map(count => legacyUsageSql(count, hash(String(count).padStart(43, 'C')))).join('\n'))
   const preserved = ['expenses', 'expense_participant_refs', 'settlement_rounds',
     'settlement_audit', 'room_lifecycle_audit'].map((table) => 'SELECT * FROM ' + table + (table === 'expense_participant_refs' ? ' ORDER BY 1,2,3' : ' ORDER BY 1')).join(';')
   const currentHistory = () => execute(preserved).map(({results}) => results)
@@ -160,7 +188,7 @@ export function prepareAllocationUpgrade(directory) {
   console.log('Populated calculator migration preserved draft and sealed history, and refused effective legacy payments before changing the schema.')
 }
 
-export async function testAllocationUpgrade({ expectResponse, expectError }) {
+export async function testAllocationUpgrade({ expectResponse, expectError, send }) {
   const root = '/api/rooms/' + room
   const cookie = 'splitparty-dev=' + adaToken
   const read = async (path) => (await expectResponse(path, 200, { cookie })).json()
@@ -191,6 +219,81 @@ export async function testAllocationUpgrade({ expectResponse, expectError }) {
   assert.equal((await probe('capacity-cleanup','')).rooms,1)
   assert.ok(Object.values(await probe('calculator-graph',interruptedRoom)).every((count)=>count===0))
   assert.deepEqual(await read(root + '/calculations'), personal)
+  for (const count of [50, 51, 100]) {
+    const roomId = id(2000 + count)
+    const path = '/api/rooms/' + roomId + '/expenses'
+    const owner = { cookie: 'splitparty-dev=' + String(count).padStart(43, 'C') }
+    const state = () => probe('settlement-state', roomId)
+    const before = await state()
+    const snapshot = await (await expectResponse(path + '?include=active&pairedHistory=1', 200, owner)).json()
+    assert.equal(snapshot.expenses.length, count === 100 ? 99 : count)
+    assert.equal(snapshot.finalizedCount, count === 100 ? 1 : 0)
+    const all = [...snapshot.expenses, ...snapshot.finalized]
+    assert.deepEqual(all.map(e => e.id).sort(), before.expenses.map(e => e.id))
+    assert.equal(all.reduce((sum,e) => sum + e.amount, 0), count === 100 ? 10099 : 100 * count)
+    assert.deepEqual(snapshot.expenseUsage, { additions:count, edits:count === 100 ? 101 : 0 })
+    const input = { description:'Extra', amount:120, payerId:id(3000 + count), consumerIds:[id(4000 + count)] }
+    await expectError(path, 409, count === 100 ? 'beta_finalized' : 'expense_limit_reached',
+      { ...owner, method:'POST', data:input })
+    if (count === 100) {
+      await expectError(path + '/' + id(100002), 409, 'beta_edit_limit',
+        { ...owner, method:'PATCH', data:{ ...input, expectedRevision:3 } })
+    }
+    assert.deepEqual(await state(), before)
+    if (count === 100) {
+      const rounds = '/api/rooms/' + roomId + '/settlements'
+      const selection = snapshot.expenses.map(e => ({ expenseId:e.id, expectedRevision:e.revision }))
+      await expectError(rounds, 409, 'settlement_selection_conflict',
+        { ...owner, method:'POST', data:{ selection:selection.slice(1), confirmed:true } })
+      assert.deepEqual(await state(), before)
+      await expectResponse(rounds, 201, { ...owner, method:'POST', data:{ selection, confirmed:true } })
+      const history = await (await expectResponse(path + '?include=active&pairedHistory=1', 200, owner)).json()
+      assert.deepEqual(history.expenses, [])
+      assert.equal(history.finalizedCount, 100)
+      assert.deepEqual(history.rounds.map(r => r.expenseCount), [1, 99])
+      assert.equal(history.finalized.reduce((sum,e) => sum + e.amount, 0), 10099)
+      assert.deepEqual(history.expenseUsage, snapshot.expenseUsage)
+    }
+  }
+
+  const rounds = root + '/settlements'
+  const organizer = 'splitparty-dev=' + benToken
+  const state = () => probe('settlement-state', room)
+  const before = await state()
+  const listed = async () => (await read('/api/rooms')).rooms.find(item => item.id === room)
+  assert.equal((await listed()).finalized, undefined)
+  const original = await read(rounds + '/' + round)
+  const selection = [{ expenseId:pending, expectedRevision:1 }]
+  const confirm = { method:'POST', cookie:organizer, data:{ selection, confirmed:true } }
+  const preview = await (await expectResponse(rounds + '/preview', 200, { method:'POST', cookie, data:{ selection } })).json()
+  assert.deepEqual(preview.balances, [{ participantId:ada, balance:-34 }, { participantId:ben, balance:67 }, { participantId:cam, balance:-33 }])
+  await expectError(rounds, 403, 'settlement_organizer_required', { ...confirm, cookie })
+  await expectError(rounds, 404, 'room_not_found', { ...confirm, cookie:'splitparty-dev=' + '50'.padStart(43, 'C') })
+  await expectError(rounds, 409, 'settlement_selection_conflict',
+    { ...confirm, data:{ selection:[{ expenseId:pending, expectedRevision:2 }], confirmed:true } })
+  await expectError(root + '/expenses/' + pending, 403, 'expense_creator_required',
+    { method:'DELETE', cookie, data:{ expectedRevision:1 } })
+  assert.deepEqual(await state(), before)
+
+  const responses = await Promise.all([0,1].map(() => send(rounds, { ...confirm, headers:{ 'X-Test-Wave':'legacy-final' } })))
+  assert.deepEqual(responses.map(r => r.status).sort(), [201,409])
+  for (const response of responses) assert.equal(response.headers.get('X-Test-Arrivals'), '2')
+  const after = await state()
+  assert.equal((await listed()).finalized, true)
+  assert.equal(after.rounds.length, 2)
+  assert.equal(after.roundAudit.length, 2)
+  assert.deepEqual(after.rounds[0], before.rounds[0])
+  assert.deepEqual(after.roundAudit.find(row => row.round_id === round), before.roundAudit[0])
+  assert.deepEqual(after.expenses, before.expenses.map(e => e.id === pending ?
+    { ...e, settlement_round_id:after.rounds[1].id, round_position:0 } : e))
+  assert.deepEqual(await read(rounds + '/' + round), original)
+  assert.deepEqual((await read(rounds + '/' + after.rounds[1].id)).balances, preview.balances)
+  await expectError(rounds, 409, 'settlement_selection_conflict', confirm)
+  assert.deepEqual(await state(), after)
+  const totals = await read(root + '/calculations')
+  assert.equal(totals.pendingInvolvement, false)
+  assert.deepEqual(totals.pairs.map(({peer,outgoing,incoming}) => [peer.id,outgoing,incoming]), [[ben,3368,0]])
+  console.log('Legacy usage, write limits, organizer race and immutable financial history passed.')
   await expectError(root + '/payments', 410, 'financial_feature_retired', { cookie })
   await expectError(root + '/calculations', 409, 'financial_client_update_required',
     { cookie, headers: { [financialProtocolHeader]: 'expense-allocation-v2' } })

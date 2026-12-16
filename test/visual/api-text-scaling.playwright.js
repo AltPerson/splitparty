@@ -166,12 +166,17 @@ async (page, financeHeaders) => {
     await history.getByRole('heading',{name:sealed.description,exact:true}).waitFor()
     await checkFit(tab,'finalized history')
     await close(history)
+    // At 200% the settlement notification can cover the keyboard target and receive Enter instead.
+    await tab.locator('.notification').waitFor({ state: 'hidden' })
     await button(tab, 'Мої розрахунки').press('Enter')
     const balances = dialog('Мої розрахунки')
     const details = balances.getByText('Детальна інформація', { exact: true })
     await details.first().waitFor()
+    if (await details.count() !== 2) throw Error('Expected both recipients at 200%')
     for (const label of await details.all()) await label.click()
+    await balances.locator('.pair-explanation[open] .explanation-body').nth(1).waitFor()
     await balances.getByText(sealed.description, { exact: true }).first().waitFor()
+    await balances.getByText('Витрата з округленням', { exact: true }).nth(1).waitFor()
     await checkFit(tab, 'expanded calculations')
     await close(balances)
 

@@ -140,9 +140,13 @@ export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM 
       SELECT display_name FROM participants WHERE room_id = r.id AND membership_state = 'active' ORDER BY created_at, id LIMIT 3
     ))`
 
+// Only for display. Invitations and profile creation still lock at the first seal.
+const settlementComplete = `${sealedRound} AND NOT EXISTS (SELECT 1 FROM expenses
+  WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
+
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
-    EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1) AS finalized,
+    ${settlementComplete} AS finalized,
     (SELECT count(*) FROM participants WHERE room_id = r.id AND membership_state = 'active') AS participant_count,
     ${activeRosterPreview} AS participant_preview
     FROM ${memberships} WHERE ${ordinaryMember} ORDER BY r.created_at DESC, r.id`)
@@ -273,7 +277,7 @@ export function invitationReturn(db: D1Database, target: ReturnTarget, session: 
       ${includeRoomSummary ? `
         (SELECT count(*) FROM participants WHERE room_id=r.id AND membership_state='active') AS participant_count,
         ${activeRosterPreview} AS participant_preview,
-        EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id=r.id AND sealed=1) AS finalized,` : ''}
+        ${settlementComplete} AS finalized,` : ''}
       ${returnableMembership} AS allowed
     FROM ${memberships} WHERE r.id = (${openReturnRoom(target)}) AND p.guest_id = ? AND p.membership_state <> 'active'`)
     .bind(target.value, ...sessionBindings(session), session.guestId)

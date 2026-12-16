@@ -441,9 +441,10 @@ function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot
     && timestamp(value.finalizedCount) && roomExpenses(value.expenses,roomId)
     && value.expenses.every(item => item.deletedAt === null && item.settlementRoundId === null)
     && (value.expenseUsage === undefined || record(value.expenseUsage) &&
-      timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) && value.expenseUsage.edits <= expenseEditLimit &&
-      value.expenseUsage.additions <= expenseAdditionLimit && value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
-    && value.finalizedCount + value.expenses.length <= (value.expenseUsage ? occupiedExpenseLimit : 150) && consistentPolicies(value.expenses)
+      timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) &&
+      value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
+    // Pre-beta rooms held up to 150 expenses. Today's quotas only constrain new writes.
+    && value.finalizedCount + value.expenses.length <= 150 && consistentPolicies(value.expenses)
 }
 
 export function asOverview(snapshot: ActiveSnapshot): RoomOverview {

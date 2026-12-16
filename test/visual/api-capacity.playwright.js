@@ -83,16 +83,31 @@ async (page) => {
       page:await tab.locator('body').innerText()})) }
     const edit=tab.getByRole('dialog',{name:'Редагувати витрату',exact:true})
     await edit.getByRole('textbox',{name:'Назва витрати'}).fill('Редагована витрата')
-    await edit.getByRole('button',{name:'Зберегти зміни',exact:true}).click()
-    await edit.getByRole('button',{name:'Переглянув зміни',exact:true}).waitFor()
+    const save=edit.getByRole('button',{name:'Зберегти зміни',exact:true})
+    await save.click()
+    await edit.getByRole('alert').filter({hasText:'Збереження змін не підтверджено'}).waitFor()
+    expect(attempts.join()==='POST,POST,PATCH','Lost edit was replayed without an explicit retry')
+    const [conflict]=await Promise.all([
+      tab.waitForResponse(response=>response.request().method()==='PATCH' && response.url().startsWith(base+baseExpense+'/')),
+      save.click(),
+    ])
+    expect(conflict.status()===409 && conflict.request().postDataJSON().expectedRevision===1,
+      'Explicit edit retry must conflict with the committed revision')
+    await edit.getByRole('region',{name:'Перевірка витрати'}).getByText('Редагована витрата',{exact:true}).waitFor()
     await edit.getByRole('button',{name:'Переглянув зміни',exact:true}).click()
 
     arm='DELETE'
     await edit.getByRole('button',{name:'Видалити витрату',exact:true}).click()
-    await tab.getByRole('button',{name:'Підтвердити видалення',exact:true}).click()
+    const confirmation=tab.getByRole('dialog',{name:'Видалити витрату?',exact:true})
+    const remove=confirmation.getByRole('button',{name:'Підтвердити видалення',exact:true})
+    await remove.click()
+    await confirmation.getByText('Цю витрату вже видалено.',{exact:true}).waitFor()
+    expect(await remove.isDisabled(),'Synced deletion blocks a second attempt')
+    await tab.keyboard.press('Escape')
+    await confirmation.waitFor({state:'hidden'})
     await edit.getByText('Цю витрату вже видалено.',{exact:true}).waitFor()
     expect(JSON.stringify(writes)===JSON.stringify([['POST',201],['PATCH',200],['DELETE',200]]),'Expected one commit per operation')
-    expect(JSON.stringify(attempts)===JSON.stringify(['POST','POST','PATCH','DELETE']),'Only the explicit save retry is allowed')
+    expect(JSON.stringify(attempts)===JSON.stringify(['POST','POST','PATCH','PATCH','DELETE']),'Only explicit save retries are allowed')
     expect((await send(owner,baseExpense)).expenses.length===0,'The compact tombstone leaked into the active list')
     await tab.keyboard.press('Escape')
     await tab.getByRole('heading',{name:'Поки немає витрат'}).waitFor()
