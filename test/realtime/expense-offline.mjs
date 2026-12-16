@@ -49,6 +49,10 @@ async function check(runtime, scenario) {
     const submit = button(removing ? 'Confirm deletion' : 'Save changes')
     const edit = button('Edit expense: Lunch')
     await page.routeWebSocket('**/live', () => {})
+    // A fresh tab can report offline without an offline event or any loss of transport.
+    if (scenario.startsWith('false-offline')) await page.addInitScript(() => {
+      Object.defineProperty(globalThis.navigator, 'onLine', { value: false })
+    })
     await page.goto(origin + '/rooms/' + room.id)
     await (card ? button('Delete expense: Lunch') : edit).click()
     if (scenario === 'nested') await button('Delete expense').click()
@@ -62,7 +66,28 @@ async function check(runtime, scenario) {
     const deleted = { ...initial, revision: 2, deleted: 1, sync_revision: initial.sync_revision + 1 }
     const active = origin + list + '?include=active*'
     const ack = button('I’ve reviewed the changes')
-    if (scenario === 'remount') {
+    if (scenario === 'false-offline' || scenario === 'false-offline-retry') {
+      await api(path, { ...fields, description: 'Updated lunch', amount: 1900, expectedRevision: 1 }, 'PATCH')
+      const retry = scenario === 'false-offline-retry'
+      if (retry) await page.route(url, route => route.request().method() === 'GET' ? route.abort() : route.continue(), { times: 2 })
+      const conflict = page.waitForResponse(r => r.url() === url && r.request().method() === 'PATCH')
+      await submit.click()
+      assert.equal((await conflict).status(), 409)
+      if (retry) await button('Refresh to review').click()
+      await ack.waitFor()
+      await dialog.getByText('Updated lunch', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(() => globalThis.navigator.onLine), false)
+      assert.equal(await amount.inputValue(), '17')
+      assert.ok(await submit.isDisabled() && await button('Delete expense').isDisabled())
+      assert.equal(requests.filter(r => r.url() === url && r.method() === 'GET').length, retry ? 2 : 1)
+      assert.deepEqual(revisions(), [1])
+      await ack.click()
+      assert.ok(await submit.isEnabled())
+      await submit.click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(revisions(), [1, 2])
+      assert.deepEqual(await row(), { ...changed, revision: 3, expense_edits: 2, sync_revision: initial.sync_revision + 2 })
+    } else if (scenario === 'remount') {
       // Simulate a changed membership generation while a review denial is in flight.
       await api(path, { ...fields, amount: 1700, expectedRevision: 1 }, 'PATCH')
       const held = page.waitForRequest(request => request.url() === url && request.method() === 'GET')
@@ -93,26 +118,36 @@ async function check(runtime, scenario) {
       await wait(400)
       assert.equal(await amount.inputValue(), '24')
       assert.deepEqual(revisions(), [1])
-    } else if (scenario === 'confirmed' || scenario === 'confirmed-delete') {
+    } else if (['confirmed', 'confirmed-delete', 'false-offline-confirmed'].includes(scenario)) {
       // A valid receipt without an embedded overview needs a follow-up list read.
       await page.route(url, async route => {
         const response = await route.fetch()
         assert.equal(response.status(), 200)
         await route.fulfill({ response, json: { expense: (await response.json()).expense } })
       }, { times: 1 })
-      await page.route(active, async route => {
+      const reachable = scenario === 'false-offline-confirmed'
+      if (!reachable) await page.route(active, async route => {
         await offline(true)
         await route.abort()
       }, { times: 1 })
       await submit.click()
       await dialog.waitFor({ state: 'hidden' })
       const warning = removing ? 'Expense deleted, but the list did not refresh.' : 'Expense saved, but the list did not refresh.'
-      await page.locator('main').getByText(warning).waitFor()
       const retry = button('Refresh room')
-      await retry.click()
-      await offline(false)
-      await retry.click()
-      await retry.waitFor({ state: 'hidden' })
+      if (reachable) {
+        assert.equal(await page.evaluate(() => globalThis.navigator.onLine), false)
+        const refresh = requests.find(r => r.method() === 'GET' && r.url().startsWith(origin + list + '?include=active'))
+        assert.ok(refresh, 'A false browser hint must not suppress the list read')
+        assert.equal((await refresh.response()).status(), 200)
+        assert.equal(await retry.count(), 0)
+        assert.equal(await page.getByText(warning).count(), 0)
+      } else {
+        await page.locator('main').getByText(warning).waitFor()
+        await retry.click()
+        await offline(false)
+        await retry.click()
+        await retry.waitFor({ state: 'hidden' })
+      }
       assert.deepEqual(revisions(), [1])
       assert.deepEqual(await row(), removing ? deleted : changed)
     } else if (scenario === 'deleted' || scenario === 'edit-deleted') {
@@ -252,6 +287,7 @@ async function run(scenarios) {
 }
 
 try {
+  await run(['false-offline', 'false-offline-retry', 'false-offline-confirmed'])
   await run(['remount', 'server', 'protocol', 'invalid', 'retry-read'])
   await run(['deleted', 'edit-deleted', 'review', 'confirmed', 'confirmed-delete'])
   await run(['timeout', 'card', 'nested', 'matching'])

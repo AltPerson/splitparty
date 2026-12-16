@@ -31,7 +31,8 @@ type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'rou
 // A shared query can pause before its HTTP timeout starts. Stop waiting in the
 // editor on disconnect, without cancelling room synchronization for other views.
 async function readWhileOnline<T>(read: (signal: AbortSignal) => Promise<T>) {
-  if (!navigator.onLine || !onlineManager.isOnline()) throw new ApiError(0, 'network_failure')
+  // Only Query's pause state blocks the read. The browser can report offline on a working connection.
+  if (!onlineManager.isOnline()) throw new ApiError(0, 'network_failure')
   const controller = new AbortController()
   const unsubscribe = onlineManager.subscribe(online => {
     if (!online) controller.abort(new ApiError(0, 'network_failure'))
