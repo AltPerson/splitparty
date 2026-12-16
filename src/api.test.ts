@@ -223,7 +223,7 @@ describe('same-origin API', () => {
       () => api.addParticipant(first, second, 'Guest'),
       () => api.issueAccess(first, 'transfer'), () => api.revokeAccess(first, null), () => api.accessOptions(first),
       () => api.expenses(first, second), () => api.expense(first, second, first),
-      () => api.createExpense(first, second, fields), () => api.editExpense(first, second, first, fields, 2),
+      () => api.createExpense(first, second, fields, { participantId:first, operationId:second, membershipVersion:0, rosterVersion:1 }), () => api.editExpense(first, second, first, fields, 2),
       () => api.deleteExpense(first, second, first, 2),
       () => api.pendingSettlement(first, second), () => api.settlementRounds(first, second),
       () => api.settlementRound(first, second, first),
@@ -243,6 +243,31 @@ describe('same-origin API', () => {
     expect(fetch).toHaveBeenLastCalledWith('/api/profile-access/redeem', expect.objectContaining({
       method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     }))
+  })
+
+  it('keeps the original v5 key, rejects incompatible or wrong-actor receipts and never falls back', async () => {
+    const input = { description: 'Train', amount: 101, payerId:first, consumerIds:[second] }
+    const attempt = { participantId: first, operationId: crypto.randomUUID(), membershipVersion: 1, rosterVersion: 4 }
+    const expense = { ...input, id:crypto.randomUUID(), roomId:second, createdByParticipantId:first, revision:1, createdAt:1, updatedAt:1,
+      deletedAt:null, settlementRoundId:null, allocationPolicy:'payer_remainder_v1' }
+    const headers = { 'X-SplitParty-Finance':'expense-create-v5' }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(financialResponse({expense}))
+      .mockResolvedValueOnce(Response.json({error:{code:'financial_client_update_required'}},{status:409}))
+      .mockResolvedValueOnce(Response.json({expense:{...expense,createdByParticipantId:second}},{headers}))
+      .mockResolvedValueOnce(Response.json({expense},{headers}))
+    vi.stubGlobal('fetch',fetch)
+    const save = () => api.createExpense(first,second,input,attempt)
+    await expect(save()).rejects.toMatchObject({code:'invalid_financial_protocol'})
+    await expect(save()).rejects.toMatchObject({code:'financial_client_update_required'})
+    await expect(save()).rejects.toMatchObject({code:'invalid_response'})
+    await expect(save()).resolves.toEqual({expense})
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [,options] of fetch.mock.calls) {
+      expect(options.headers).toMatchObject({ ...headers,'Idempotency-Key':attempt.operationId,
+        'X-Membership-Version':'1','X-Roster-Version':'4','X-Expected-Guest-Id':first })
+      expect(JSON.parse(options.body)).toEqual(input)
+    }
   })
 
   it('accepts coherent calculation data and refuses another viewer or inconsistent pair amounts', async () => {

@@ -5,7 +5,7 @@ async (page) => {
   if(new globalThis.URL(base).hostname!=='127.0.0.1') throw new Error('Use a dedicated local Worker')
   const browser=page.context().browser()
   const owner=await browser.newContext({reducedMotion:'reduce'})
-  const guest=await browser.newContext({reducedMotion:'reduce'})
+  const guest=await browser.newContext({locale:'uk-UA',reducedMotion:'reduce'})
   const expect=(value,message)=>{if(!value)throw new Error(message)}
   const send=async(context,path,method='GET',data,extra={})=>{
     const response=await context.request.fetch(base+path,{method,data,
@@ -14,7 +14,7 @@ async (page) => {
     return response.status()===204?null:response.json()
   }
   try {
-    await send(owner,'/api/session','POST')
+    const {guestId}=await send(owner,'/api/session','POST')
     await send(guest,'/api/session','POST')
     const created=await send(owner,'/api/rooms','POST',{name:'Браузерна кімната',displayName:'Власник'})
     const root='/api/rooms/'+created.room.id
@@ -22,8 +22,11 @@ async (page) => {
     const invite=new globalThis.URL(created.invitationUrl)
     for(let i=0;i<14;i++) await send(owner,root+'/participants','POST',{displayName:'Профіль '+i})
     const draft={description:'Стара видалена витрата',amount:100,payerId:created.room.participantId,consumerIds:[created.room.participantId]}
+    const {room}=await send(owner,root)
     for(let i=0;i<59;i++) {
-      const {expense}=await send(owner,baseExpense,'POST',draft)
+      const {expense}=await send(owner,baseExpense,'POST',draft,{
+        'X-SplitParty-Finance':'expense-create-v5','Idempotency-Key':globalThis.crypto.randomUUID(),
+        'X-Expected-Guest-Id':guestId,'X-Membership-Version':String(room.membershipVersion),'X-Roster-Version':String(room.rosterVersion)})
       await send(owner,baseExpense+'/'+expense.id,'DELETE',{expectedRevision:expense.revision})
     }
     const tab=await owner.newPage()
@@ -70,8 +73,7 @@ async (page) => {
     await createDialog.getByRole('button',{name:'Зберегти витрату',exact:true}).click()
     const reviewed=createDialog.getByRole('region',{name:'Перевірка витрати'})
     await reviewed.getByText('Витрата після churn',{exact:false}).waitFor()
-    await reviewed.getByRole('button',{name:'Переглянув список',exact:true}).click()
-    await tab.keyboard.press('Escape')
+    await reviewed.getByRole('button',{name:'Повторити збереження',exact:true}).click()
     await createDialog.waitFor({state:'hidden'})
 
     arm='PATCH'
@@ -90,7 +92,7 @@ async (page) => {
     await tab.getByRole('button',{name:'Підтвердити видалення',exact:true}).click()
     await edit.getByText('Цю витрату вже видалено.',{exact:true}).waitFor()
     expect(JSON.stringify(writes)===JSON.stringify([['POST',201],['PATCH',200],['DELETE',200]]),'Expected one commit per operation')
-    expect(JSON.stringify(attempts)===JSON.stringify(['POST','PATCH','DELETE']),'A mutation was retried automatically')
+    expect(JSON.stringify(attempts)===JSON.stringify(['POST','POST','PATCH','DELETE']),'Only the explicit save retry is allowed')
     expect((await send(owner,baseExpense)).expenses.length===0,'The compact tombstone leaked into the active list')
     await tab.keyboard.press('Escape')
     await tab.getByRole('heading',{name:'Поки немає витрат'}).waitFor()

@@ -8,8 +8,16 @@ async (page) => {
   const button = (tab, name) => role(tab, 'button', name)
   const field = (tab, name) => role(tab, 'textbox', name)
   const dialog = (tab, name) => role(tab, 'dialog', name)
-  const api = (tab, path, method = 'GET', data) =>
-    tab.request.fetch(base + path, { method, data, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base } })
+  const api = async (tab, path, method = 'GET', data, headers = {}) => {
+    if (method === 'POST' && path.endsWith('/expenses')) {
+      const { guestId } = await (await tab.request.get(base + '/api/session')).json()
+      const { room } = await (await tab.request.get(base + path.slice(0,-9))).json()
+      headers = { 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': globalThis.crypto.randomUUID(),
+        'X-Expected-Guest-Id': guestId, 'X-Membership-Version': String(room.membershipVersion),
+        'X-Roster-Version': String(room.rosterVersion), ...headers }
+    }
+    return tab.request.fetch(base + path, { method, data, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base, ...headers } })
+  }
   const json = async (tab, path, expected, method, data) => {
     const response = await api(tab, path, method, data)
     check(response.status() === expected, method + ' ' + path + ' returned ' + response.status())
@@ -109,10 +117,8 @@ async (page) => {
       check(await lostCreate.received === 201, 'Worker committed ambiguous creation')
       await blocked(a, editor)
     } finally { lostCreate.release() }
-    const matching = review(editor).locator('li').filter({ hasText: title })
-    await matching.first().waitFor()
-    check(await matching.count() === 2 && await button(editor, 'Зберегти витрату').isDisabled() &&
-      await field(editor, 'Назва витрати').inputValue() === title, 'Identical purchases are shown separately and require explicit review')
+    await button(review(editor), 'Повторити збереження').waitFor()
+    check(await button(editor, 'Зберегти витрату').count() === 0, 'No fresh save while recovering')
     check(lostCreate.statuses.length === 1, 'Creation was not replayed')
     await a.screenshot({ path: '05b3-expense-uncertain-390.png', animations: 'disabled' })
     await lostCreate.remove()
@@ -121,11 +127,11 @@ async (page) => {
     await role(a, 'heading', title).first().waitFor()
     await button(a, 'Додати витрату').press('Enter')
     editor = dialog(a, 'Додати витрату')
-    check(await button(editor, 'Зберегти витрату').isDisabled(), 'Closing the dialog and reloading the same tab does not bypass creation review')
-    await button(review(editor), 'Оновити для перевірки').click()
-    await button(review(editor), 'Переглянув список').click()
-    check(await button(editor, 'Зберегти витрату').isEnabled(), 'Explicit list review enables another deliberate create')
-
+    await button(review(editor), 'Повторити збереження').press('Enter')
+    await editor.waitFor({state:'hidden'})
+    check((await json(a,list,200)).expenses.length === 2, 'Only the two independent purchases exist')
+    await button(a, 'Додати витрату').click()
+    editor = dialog(a, 'Додати витрату')
     await fill(editor, 'Чернетка після збою', '14,11')
     await button(editor, 'Додати до витрати').press('Enter')
     const picker = dialog(a, 'Хто ділить витрату?')

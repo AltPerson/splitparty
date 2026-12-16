@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { require, startRuntime } from './runtime.mjs'
+import { financeHeaders, require, startRuntime } from './runtime.mjs'
 
 const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
@@ -77,13 +77,17 @@ async function checkLimitFit(page, state) {
   if (process.env.SHOTS) await heading.screenshot({path: process.env.SHOTS + '/' + state + '.png'})
 }
 
+const guests = new Map()
 async function call(context, path, method = 'GET', data, intent = {}) {
   const response = await context.request.fetch(runtime.origin + path, { method,
-    headers: { Origin: runtime.origin, 'X-SplitParty-Finance': 'expense-allocation-v4', ...intent },
+    headers: { Origin: runtime.origin, ...financeHeaders(method, path),
+      ...(guests.has(context) && { 'X-Expected-Guest-Id': guests.get(context) }), ...intent },
     ...(data === undefined ? {} : { data }),
   })
   assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
-  return response.json()
+  const result = await response.json()
+  if (path === '/api/session') guests.set(context, result.guestId)
+  return result
 }
 
 try {

@@ -15,6 +15,13 @@ async (page) => {
     Object.entries(globalThis.sessionStorage).find(([key]) => key.startsWith('splitparty:' + prefix + '-review:'))?.[1], prefix)
   const roomLink = (tab) => tab.getByRole('link', { name: /^Увійти до кімнати:/ })
   const request = async (tab, path, status, method = 'GET', data, headers = {}) => {
+    if (method === 'POST' && path.endsWith('/expenses')) {
+      const { guestId } = await (await tab.request.get(base + '/api/session')).json()
+      const { room } = await (await tab.request.get(base + path.slice(0,-9))).json()
+      headers = { 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': globalThis.crypto.randomUUID(),
+        'X-Expected-Guest-Id': guestId, 'X-Membership-Version': String(room.membershipVersion),
+        'X-Roster-Version': String(room.rosterVersion), ...headers }
+    }
     const result = await tab.request.fetch(base + path, {
       method, data, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...headers },
     })
@@ -259,14 +266,17 @@ async (page) => {
     const { a, url } = f
     await start(0)
     await committed(writes, 0, firstStatus)
-    check(await marker(a, markerName) === '1', 'first attempt has a tab-scoped marker')
+    const first = await marker(a, markerName)
+    check(first, 'first attempt has a tab-scoped marker')
     await roundTrip(a, url)
     await review(true)
     await start(1)
     await committed(writes, 1, expected)
-    check(await marker(a, markerName) === '1' && !writes[1].delivered, 'second attempt has its own pending marker')
+    const second = await marker(a, markerName)
+    check(second && !writes[1].delivered && (markerName === 'settlement' ? second === '1' : second !== first),
+      'second attempt has its own pending marker')
     await deliver(a, writes[0])
-    check(await marker(a, markerName) === '1' && !writes[1].delivered, 'old completion preserves the newer pending marker')
+    check(await marker(a, markerName) === second && !writes[1].delivered, 'old completion preserves the newer pending marker')
     await a.reload()
     await review(false)
     check(writes.length === 2, 'reload review did not replay a write')
@@ -281,10 +291,9 @@ async (page) => {
     }, async (acknowledge) => {
       const expense = await openExpense(f.a)
       const review = role(expense, 'region', 'Перевірка витрати')
-      check(await button(expense, 'Зберегти витрату').isDisabled(), 'expense submit waits for review')
-      await button(review, 'Оновити для перевірки').click()
+      await button(review, 'Повторити збереження').waitFor()
       await review.getByText(acknowledge ? 'Покупка А' : 'Покупка Б', { exact: false }).waitFor()
-      if (acknowledge) await button(review, 'Переглянув список').click()
+      if (acknowledge) await button(review, 'Почати нову покупку').click()
     })
   }
   async function settlementOverlap() {

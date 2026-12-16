@@ -10,7 +10,7 @@ import { URL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import process from 'node:process'
 import console from 'node:console'
-import { startRuntime, require } from './runtime.mjs'
+import { financeHeaders, startRuntime, require } from './runtime.mjs'
 
 const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const browser = await chromium.launch({ headless: process.env.SPLITPARTY_HEADED !== '1' && process.env.SPLITPARTY_MANUAL !== '1',
@@ -27,7 +27,7 @@ async function until(predicate, label, timeout = 10_000) {
 }
 async function call(actor, path, method = 'GET', data, extra = {}) {
   const response = await actor.context.request.fetch(runtime.origin + path, { method,
-    headers: { Origin: runtime.origin, 'X-SplitParty-Finance': 'expense-allocation-v4',
+    headers: { Origin: runtime.origin, ...financeHeaders(method, path),
       ...(actor.id ? { 'X-Expected-Guest-Id': actor.id } : {}), ...extra },
     ...(data !== undefined ? { data } : {}) })
   const text = await response.text()
@@ -474,12 +474,14 @@ try {
   const createEndpoint = url => url.pathname === safetyPath + '/expenses' && !url.search
   await safetyPage.route(createEndpoint, loseWriteResponse)
   await safetySave.click()
-  await safetyDialog.getByRole('button', {name:'Переглянув список'}).waitFor()
-  assert.equal(await safetySave.isDisabled(),true)
+  const retrySave = safetyDialog.getByRole('button', {name:'Повторити збереження'})
+  await retrySave.waitFor()
+  assert.equal(await safetySave.count(),0)
   assert.equal(safetyPosts(),1)
   await safetyPage.unroute(createEndpoint, loseWriteResponse)
-  await safetyPage.keyboard.press('Escape')
+  await retrySave.click()
   await safetyDialog.waitFor({state:'hidden'})
+  assert.equal(safetyPosts(),2)
 
   await safetyPage.getByRole('button', { name: 'Редагувати витрату: Response lost' }).click()
   const editDialog = safetyPage.getByRole('dialog', {name:'Редагувати витрату'})
@@ -493,7 +495,7 @@ try {
   await editDialog.getByRole('button', {name:'Зберегти зміни'}).click()
   await editDialog.waitFor({state:'hidden'})
   assert.equal((await call(safetyHost, safetyPath + '/expenses?include=active')).expenses[0].amount,1800)
-  assert.equal(safetyPosts(),1)
+  assert.equal(safetyPosts(),2)
 
   await safetyPage.getByRole('button', { name: 'Додати витрату' }).click()
   await safetyDialog.getByLabel('Назва витрати', {exact:true}).fill('Draft before removal')
@@ -502,7 +504,7 @@ try {
     actorVersion:kickState.room.membershipVersion, rosterVersion:kickState.room.rosterVersion,
     subjectId:safetyGuest.participantId, subjectVersion:kickState.participants.find(person => person.id === safetyGuest.participantId).membershipVersion })
   await safetyDialog.waitFor({state:'hidden'})
-  assert.equal(safetyPosts(),1)
+  assert.equal(safetyPosts(),2)
   checks.push('narrow viewport: a lost create response requires review, the next edit uses the live roster, and removal closes the next draft without a write')
 
   const expiryOwner = await actor()

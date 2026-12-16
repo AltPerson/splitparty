@@ -270,6 +270,7 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
 export async function notifyRoomAfterResponse(request: Request, response: Response, env?: GuestEnv, ctx?: ExecutionContext) {
   if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
   const path = new URL(request.url).pathname
+  if (request.method === 'POST' && response.status === 200 && path.endsWith('/expenses')) return response
   let room = path.match(/^\/api\/rooms\/([^/]+)\/(?:expenses(?:\/[^/]+)?|settlements|participants|delete|membership|remove-profile|rename-profile|rename)$/)?.[1]
   if (path === '/api/invitations/join' || path === '/api/invitations/restore') {
     try {

@@ -1,3 +1,4 @@
+import { clearAttempt } from './expense-attempt'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { useApiCopy, useCopy, useLanguage } from './language'
 import { useEffect, useRef, useState } from 'react'
@@ -296,6 +297,7 @@ export function DeleteRoomDialog({ guest, id, onClose, onAccepted }: {
       } else {
         setState(result)
         if (state !== 'pending') {
+          clearAttempt(guest, id)
           onAccepted()
           await Promise.all([roomKey(guest, id), roomsKey(guest)].map(queryKey => queryClient.cancelQueries({queryKey})))
           if (!current()) return
@@ -411,6 +413,7 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
     void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
     void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
     if (currentAction === 'leave') {
+      clearAttempt(guest, room.id)
       void queryClient.cancelQueries({ queryKey: roomKey(guest, room.id) })
       queryClient.removeQueries({ queryKey: roomKey(guest, room.id) })
     }

@@ -1,3 +1,4 @@
+import { expenseCreateProtocol } from '../domain/financial-protocol'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { expenseAllocation, expenseObligations } from '../domain/settlement'
@@ -39,6 +40,11 @@ function expenseInput(data: Record<string, unknown>): expenses.ExpenseInput | un
 
 async function mutateExpense(request: Request, db: D1Database, route: ExpenseRoute, member: FinancialMembership, session: Session) {
   const { participant_id: actor } = member
+  const version = route.action === 'expenses' ? expenseCreateProtocol : undefined
+  if (version && !request.headers.has('X-Expected-Guest-Id')) return apiError(400, 'invalid_expected_guest')
+  if (version && (!request.headers.has('X-Membership-Version') || !request.headers.has('X-Roster-Version'))) {
+    return apiError(409, 'membership_changed')
+  }
   const intent = financialIntent(request, member)
   if (intent instanceof Response) return intent
   const parsed = await readJson(request, bodyLimit)
@@ -47,20 +53,30 @@ async function mutateExpense(request: Request, db: D1Database, route: ExpenseRou
   if (!isRecord(data)) return apiError(400, 'invalid_body')
   const { room } = route
   async function receipt(expense: ReturnType<typeof expenses.expenseRecoveryView>, status = 200) {
-    if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status)
+    if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, version)
     // The mutation has committed. Losing the subsequent read must never turn it into an uncertain write.
     try {
       const state = await expenses.activeExpenseSnapshot(db, room, session)
-      if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status)
+      if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, version)
     } catch { /* The client can retry the authorized read. */ }
-    return reply({ expense, overview: null }, status)
+    return reply({ expense, overview: null }, status, version)
   }
   const fields = ['description', 'amount', 'payerId', 'consumerIds']
   if (route.action === 'expenses') {
     const input = exactKeys(data, ...fields) && expenseInput(data)
     if (!input) return apiError(400, 'invalid_body')
-    const created = await expenses.createExpense(db, room, actor, input, session, intent)
+    const id = request.headers.get('Idempotency-Key')
+    if (!validId(id)) return apiError(400, 'invalid_operation_id')
+    // expenseInput has already normalized the description and sorted distinct consumers.
+    const hash = await hashSecret(JSON.stringify([input.description, input.amount, input.payerId, input.consumerIds]))
+    const created = await expenses.createExpense(db, room, actor, input, session, intent, { id, hash })
     if (created) return receipt(expenses.expenseView(created), 201)
+    const original = await expenses.recoverExpense(db, room, actor, id, session, intent)
+    if (original) {
+      if (original.operation_hash !== hash) return apiError(409, 'expense_operation_conflict')
+      if (original.deleted_at !== null) return apiError(409, 'expense_deleted')
+      return receipt(expenses.expenseView(original))
+    }
     const current = await roomAccess(db, room, session).first<Membership>()
     if (!current) return apiError(404, 'room_not_found')
     return apiError(409, current.closed_at !== null ? 'room_closed' : 'membership_changed')
@@ -148,7 +164,7 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
     if (mismatch) return mismatch
     const db = env.DB
     if (!validId(route.room)) return apiError(404, 'room_not_found')
-    const protocol = financialProtocolError(request)
+    const protocol = financialProtocolError(request, request.method === 'POST' ? expenseCreateProtocol : undefined)
     if (request.method === 'GET' && route.action === 'expenses' && !protocol) {
       if (url.searchParams.get('include') === 'active') {
         const personal = url.searchParams.get('personal')
@@ -182,7 +198,7 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
     if (protocol) return protocol
     if (route.action === 'expense' && !validId(route.id)) return apiError(404, 'expense_not_found')
     if (request.method !== 'GET') {
-      if (member.closed_at !== null) return apiError(409, 'room_closed')
+      if (member.closed_at !== null && request.method !== 'POST') return apiError(409, 'room_closed')
       return await mutateExpense(request, db, route, member, session)
     }
     if (route.action !== 'expense') return apiError(404, 'expense_not_found')

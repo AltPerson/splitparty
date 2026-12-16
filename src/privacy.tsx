@@ -35,6 +35,8 @@ export function PrivacyNotice({ onClose }: { onClose: () => void }) {
           'SplitParty uses a guest profile and an essential session cookie for passwordless access')} <code>__Host-splitparty</code>{' '}
           {copy('із захистом Secure, HttpOnly та SameSite=Lax. Браузер зберігає вибрану мову та тимчасовий стан перегляду підрахунку.',
             'with Secure, HttpOnly, and SameSite=Lax. The browser also stores your language preference and temporary calculation review state.')}</p>
+        <p>{copy('Щоб безпечно повторити збереження витрати, вкладка тимчасово зберігає її опис, суму, ідентифікатори платника й учасників та технічні дані спроби. Запис прибирається після підтвердження, скидання спроби або завершення сесії вкладки.',
+          'To retry a save safely, the tab temporarily stores the expense description, amount, payer and participant IDs, and request details. The entry is cleared when the save is confirmed, the attempt is discarded, or the tab session ends.')}</p>
       </section>
       <section>
         <h3>{copy('Де обробляються дані', 'Where data is processed')}</h3>

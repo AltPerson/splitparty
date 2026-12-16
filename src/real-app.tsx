@@ -1,3 +1,4 @@
+import { clearAttempt, clearOtherAttempts } from './expense-attempt'
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -1199,6 +1200,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   }, [guest, id, expiresAt])
   useEffect(() => {
     if (!guest || !fatal) return
+    clearAttempt(guest, id)
     const prefix = roomKey(guest, id)
     const filter = { queryKey: prefix, predicate: (entry: { queryKey: readonly unknown[] }) => entry.queryKey.length > prefix.length }
     void queryClient.cancelQueries(filter)
@@ -1308,6 +1310,9 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   const [codeDraft, setCodeDraft] = useState<JoinDraft>()
   const [codeSessionLost, setCodeSessionLost] = useState(false)
   const guest = !recovering && session.isSuccess ? session.data : null
+  useEffect(() => {
+    if (session.isSuccess && !recovering) clearOtherAttempts(session.data)
+  }, [session.isSuccess, session.data, recovering])
   const [deletion, setDeletion] = useState<{ guest: string; id: string }>()
   const match = pathname.match(/^\/rooms\/([^/]+)(\/settlements)?$/)
   const id = match?.[1]

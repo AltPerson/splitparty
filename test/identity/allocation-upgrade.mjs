@@ -152,7 +152,7 @@ export function prepareAllocationUpgrade(directory) {
   execute(`UPDATE payments SET cancelled_at=8 WHERE id='${paid}'`)
   apply(readdirSync(join(repository, 'migrations')).filter(name => name.endsWith('.sql') && name > '0018_calculator_lifecycle.sql').sort())
   const [oldExpenses,...oldHistory] = beforeCalculator
-  assert.deepEqual(currentHistory(),[oldExpenses.map(expense=>({...expense,round_position:null})),...oldHistory])
+  assert.deepEqual(currentHistory(),[oldExpenses.map(expense=>({...expense,round_position:null,operation_id:null,operation_hash:null})),...oldHistory])
   assert.deepEqual(execute('SELECT * FROM room_cleanup')[0].results, [])
   assert.deepEqual(execute('PRAGMA foreign_key_check')[0].results, [])
   assert.deepEqual(execute("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('payments','payment_audit','payment_balance_versions')")[0].results, [])

@@ -22,14 +22,14 @@ export function roomDayUsed(resetAt: number | null) {
   })
 }
 
-export function financialProtocolError(request: Request) {
-  if (request.headers.get(financialProtocolHeader) !== financialProtocol) {
-    return apiError(409, 'financial_client_update_required', { [financialProtocolHeader]: financialProtocol })
+export function financialProtocolError(request: Request, protocol = financialProtocol) {
+  if (request.headers.get(financialProtocolHeader) !== protocol) {
+    return apiError(409, 'financial_client_update_required', { [financialProtocolHeader]: protocol })
   }
 }
 
-export function financialReply(body: object, status = 200) {
-  return Response.json(body, { status, headers: { ...privateHeaders, [financialProtocolHeader]: financialProtocol } })
+export function financialReply(body: object, status = 200, protocol = financialProtocol) {
+  return Response.json(body, { status, headers: { ...privateHeaders, [financialProtocolHeader]: protocol } })
 }
 
 export function expectedGuestError(request: Request, actor: string) {

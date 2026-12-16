@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { require, startRuntime } from './runtime.mjs'
+import { financeHeaders, require, startRuntime } from './runtime.mjs'
 
 const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const baselineAssets = process.argv[2]
@@ -23,7 +23,7 @@ async function until(predicate, label) {
 
 async function call(actor, path, method = 'GET', data, headers = {}) {
   const response = await actor.context.request.fetch(runtime.origin + path, {
-    method, headers: { Origin: runtime.origin, 'X-SplitParty-Finance': 'expense-allocation-v4',
+    method, headers: { Origin: runtime.origin, ...financeHeaders(method, path),
       ...(actor.guest ? { 'X-Expected-Guest-Id': actor.guest } : {}), ...headers },
     ...(data === undefined ? {} : { data }),
   })

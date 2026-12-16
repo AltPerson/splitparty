@@ -1,4 +1,5 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
+import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { resolve, join, extname, sep } from 'node:path'
@@ -8,6 +9,13 @@ import { Buffer } from 'node:buffer'
 
 export const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 export const require = createRequire(join(source, 'package.json'))
+
+// Each fixture call represents a new purchase unless the test overrides the key.
+export function financeHeaders(method, path) {
+  return method === 'POST' && path.endsWith('/expenses')
+    ? { [financialProtocolHeader]: expenseCreateProtocol, 'Idempotency-Key': globalThis.crypto.randomUUID() }
+    : { [financialProtocolHeader]: financialProtocol }
+}
 
 export async function startRuntime(assets = join(source, 'dist/client')) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
