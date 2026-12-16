@@ -37,7 +37,7 @@ export interface ListedMembership extends Membership {
 }
 
 interface Profile { id: string; displayName: string }
-export interface RoomDetails { finalizedCount?: number; room: Membership; participants: (Profile & { claimed: boolean
+export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: (Profile & { claimed: boolean
   membershipState?: 'active' | 'left' | 'kicked'; membershipVersion?: number
   returnGranted?: boolean; canRevokeReturn?: boolean; canRemove?: boolean
 })[] }
@@ -284,7 +284,8 @@ const validRoomViewer = ({ room, participants }: RoomDetails) =>
   participants.some(({ id, claimed }) => id === room.participantId && claimed)
 
 const details = (value: unknown): value is RoomDetails =>
-  record(value) && membership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount)) && Array.isArray(value.participants)
+  record(value) && membership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
+  && (value.hasPending === undefined || typeof value.hasPending === 'boolean') && Array.isArray(value.participants)
   && value.participants.every((item: unknown) => record(item) && typeof item.claimed === 'boolean'
     && (item.membershipState === undefined || item.membershipState === 'active' ||
       item.claimed && (item.membershipState === 'left' || item.membershipState === 'kicked'))

@@ -903,7 +903,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   const readingPeople = useRef(false)
   const active = room.closedAt === null
   const canRename = active && room.nameRevision !== undefined && room.membershipVersion !== undefined
-  const settled = data.finalizedCount > 0 && !data.expenseLoadError && data.pending.length === 0
+  const settled = data.finalizedCount > 0 && (data.expenseLoadError ? data.hasPending === false : data.pending.length === 0)
   const canInvite = active && !readError && data.finalizedCount === 0
   const canAddProfile = canInvite && participants.length < retainedRoomProfileLimit
   const expiresAt = (room.createdAt + roomLifetimeSeconds) * 1000

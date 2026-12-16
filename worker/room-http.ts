@@ -197,7 +197,8 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         case 'detail': {
           const { results } = await rooms.roomDetails(db, route.id, session, url.searchParams.get('include') === 'finalizedCount')
           if (!results.length) return apiError(404, 'room_not_found')
-          return reply({ ...roomDetailsView(results), finalizedCount: results[0].finalized_count })
+          return reply({ ...roomDetailsView(results), finalizedCount: results[0].finalized_count,
+            ...(results[0].has_pending !== undefined && { hasPending: Boolean(results[0].has_pending) }) })
         }
         case 'invitation': {
           const invite = await rooms.memberInvitation(db, route.id, session)

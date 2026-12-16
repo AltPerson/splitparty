@@ -141,8 +141,9 @@ export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM 
     ))`
 
 // Only for display. Invitations and profile creation still lock at the first seal.
-const settlementComplete = `${sealedRound} AND NOT EXISTS (SELECT 1 FROM expenses
+const hasPending = `EXISTS (SELECT 1 FROM expenses
   WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
+const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
 
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
@@ -161,7 +162,7 @@ export const freeProfileRemovable = `r.closed_at IS NULL AND roster.guest_id IS 
 export const finalizedExpenseCount = 'coalesce((SELECT finalized_count FROM calculation_versions WHERE room_id=?1), (SELECT count(*) FROM expenses WHERE room_id=?1 AND settlement_round_id IS NOT NULL))'
 
 export function roomDetailsQuery(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
-  return db.prepare(`SELECT ${membershipColumns}, ${includeFinalizedCount ? finalizedExpenseCount + ' AS finalized_count,' : ''}
+  return db.prepare(`SELECT ${membershipColumns}, ${includeFinalizedCount ? `${finalizedExpenseCount} AS finalized_count, ${hasPending} AS has_pending,` : ''}
       r.sync_revision, r.expense_additions, r.expense_edits, roster.id AS profile_id, roster.display_name,
       roster.guest_id IS NOT NULL AS claimed, roster.membership_state AS profile_state, roster.membership_version AS profile_version,
       roster.return_granted_by IS NOT NULL AS return_granted,
@@ -172,7 +173,7 @@ export function roomDetailsQuery(db: D1Database, id: string, session: Session, i
     .bind(id, session.guestId, ...sessionBindings(session))
 }
 
-export type RoomDetailRow = Membership & Profile & { finalized_count?: number; return_granted: number; sync_revision: number; expense_additions: number; expense_edits: number }
+export type RoomDetailRow = Membership & Profile & { finalized_count?: number; has_pending?: number; return_granted: number; sync_revision: number; expense_additions: number; expense_edits: number }
 
 export function roomDetails(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
   return roomDetailsQuery(db, id, session, includeFinalizedCount).all<RoomDetailRow>()
