@@ -1,6 +1,6 @@
 // Seed a disposable database with prepareAllocationUpgrade before starting the Worker.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const contexts = await Promise.all([390, 1440].map(width =>
     page.context().browser().newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })))
@@ -13,9 +13,8 @@ async (page) => {
       await context.addCookies([{ name: 'splitparty-dev', value: (index === 0 ? 'A' : 'B').repeat(43), url: base }])
       return context.newPage()
     }))
-    const finance = { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4' }
     const write = async (tab, path, data, method = 'POST', status = 201, extra = {}) => {
-      const response = await tab.request.fetch(base + path, { method, data, headers: { ...finance, ...extra } })
+      const response = await tab.request.fetch(base + path, { method, data, headers: { ...await financeHeaders(tab, base, path, method), ...extra } })
       expect(response.status() === status, method + ' returned ' + response.status() + ' at ' + path)
       return response.json()
     }

@@ -1,6 +1,6 @@
 // Run from an artifact directory with node_modules linked to the repository's installed dependencies.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
@@ -200,7 +200,8 @@ async (page) => {
     const freeProfile = info.participants.find((person) => person.displayName === 'Іра')
     const headers = { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4',
       'X-Membership-Version': String(info.room.membershipVersion), 'X-Roster-Version': String(info.room.rosterVersion) }
-    const saved = await receiver.request.post(base + root + '/expenses', { headers,
+    const saved = await receiver.request.post(base + root + '/expenses', {
+      headers: await financeHeaders(receiver, base, root + '/expenses', 'POST'),
       data: { description: 'Чай', payerId: info.room.participantId, consumerIds: [info.room.participantId, freeProfile.id], amount: 10000 } })
     check(saved.status() === 201, 'Could not create a disposable expense for profile invitation')
     const { expense } = await saved.json()

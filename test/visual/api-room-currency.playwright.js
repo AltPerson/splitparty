@@ -1,11 +1,11 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
-async (page) => {
+async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
   const check = (condition, message) => { if (!condition) throw new Error(message) }
-  const api = (context, path, method = 'GET', data) => context.request.fetch(origin + path, {
-    method, data, headers: { Origin: origin, 'X-SplitParty-Finance': 'expense-allocation-v4' },
+  const api = async (context, path, method = 'GET', data) => context.request.fetch(origin + path, {
+    method, data, headers: await financeHeaders(context, origin, path, method),
   })
   const fresh = async () => {
     const context = await browser.newContext({ locale: 'uk-UA', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })

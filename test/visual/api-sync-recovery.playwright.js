@@ -1,6 +1,6 @@
 // Run against a built app with a disposable local Worker and D1.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
@@ -11,19 +11,15 @@ async (page) => {
   const button = (scope, name) => role(scope, 'button', name)
   const dialog = (scope, name) => role(scope, 'dialog', name)
   const field = (scope, name) => role(scope, 'textbox', name)
-  const marker = (tab, prefix) => tab.evaluate((prefix) =>
-    Object.entries(globalThis.sessionStorage).find(([key]) => key.startsWith('splitparty:' + prefix + '-review:'))?.[1], prefix)
+  const marker = (tab, name) => tab.evaluate((name) => {
+    const prefix = name === 'settlement' ? 'splitparty:settlement-review:' : 'splitparty:expense-create-v5:'
+    const raw = Object.entries(globalThis.sessionStorage).find(([key]) => key.startsWith(prefix))?.[1]
+    return name === 'settlement' || !raw ? raw : JSON.parse(raw).operationId
+  }, name)
   const roomLink = (tab) => tab.getByRole('link', { name: /^Увійти до кімнати:/ })
   const request = async (tab, path, status, method = 'GET', data, headers = {}) => {
-    if (method === 'POST' && path.endsWith('/expenses')) {
-      const { guestId } = await (await tab.request.get(base + '/api/session')).json()
-      const { room } = await (await tab.request.get(base + path.slice(0,-9))).json()
-      headers = { 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': globalThis.crypto.randomUUID(),
-        'X-Expected-Guest-Id': guestId, 'X-Membership-Version': String(room.membershipVersion),
-        'X-Roster-Version': String(room.rosterVersion), ...headers }
-    }
     const result = await tab.request.fetch(base + path, {
-      method, data, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...headers },
+      method, data, headers: { ...await financeHeaders(tab, base, path, method), ...headers },
     })
     check(result.status() === status, method + ' ' + path + ' returned ' + result.status())
     return result.json()

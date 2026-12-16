@@ -1,6 +1,6 @@
 // Run against a real disposable Worker/D1. Route failures occur after real writes.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const contexts = []
   const check = (value, message) => { if (!value) throw new Error(message) }
@@ -9,14 +9,7 @@ async (page) => {
   const field = (tab, name) => role(tab, 'textbox', name)
   const dialog = (tab, name) => role(tab, 'dialog', name)
   const api = async (tab, path, method = 'GET', data, headers = {}) => {
-    if (method === 'POST' && path.endsWith('/expenses')) {
-      const { guestId } = await (await tab.request.get(base + '/api/session')).json()
-      const { room } = await (await tab.request.get(base + path.slice(0,-9))).json()
-      headers = { 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': globalThis.crypto.randomUUID(),
-        'X-Expected-Guest-Id': guestId, 'X-Membership-Version': String(room.membershipVersion),
-        'X-Roster-Version': String(room.rosterVersion), ...headers }
-    }
-    return tab.request.fetch(base + path, { method, data, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base, ...headers } })
+    return tab.request.fetch(base + path, { method, data, headers: { ...await financeHeaders(tab, base, path, method), ...headers } })
   }
   const json = async (tab, path, expected, method, data) => {
     const response = await api(tab, path, method, data)

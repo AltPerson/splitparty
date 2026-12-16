@@ -1,6 +1,6 @@
 // Run against a disposable local beta Worker with four available room creations.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by Playwright CLI
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
   if (new globalThis.URL(origin).hostname !== '127.0.0.1') throw new Error('Use a disposable local Worker')
   const assert = (condition, message) => { if (!condition) throw new Error(message) }
@@ -12,7 +12,7 @@ async (page) => {
     await member.routeWebSocket('**/api/rooms/*/live', () => {})
     const request = async (context, path, method, data, intent = {}) => {
       const response = await context.request.fetch(origin + path, { method, data,
-        headers: { Origin: origin, 'X-SplitParty-Finance': 'expense-allocation-v4', ...intent } })
+        headers: { ...await financeHeaders(context, origin, path, method), ...intent } })
       assert(response.ok(), method + ' ' + path + ' ' + await response.text())
       return response.json()
     }
@@ -32,7 +32,7 @@ async (page) => {
       if (code === 'beta_edit_limit') {
         let item = await add()
         const fields = { description:'Чернетка учасника', amount:750, payerId:info.participantId, consumerIds:[joined.participantId] }
-        await request(member,expenses,'POST',fields,intent)
+        await request(member,expenses,'POST',fields)
         const editOwner = async amount => {
           item = (await request(owner,expenses+'/'+item.id,'PATCH',{...fields,description:'Покупка',amount,expectedRevision:item.revision},intent)).expense
         }

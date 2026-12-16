@@ -1,12 +1,12 @@
 // Run against a disposable local Worker and D1. Response loss happens after the real Worker writes.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: true })
-  const api = (tab, path, method = 'GET', data) => tab.request.fetch(base + path, { method, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base }, data })
+  const api = async (tab, path, method = 'GET', data) => tab.request.fetch(base + path, { method, headers: await financeHeaders(tab, base, path, method), data })
   const newTab = async () => {
     const context = await browser.newContext({ viewport: { width: 320, height: 680 }, reducedMotion: 'reduce' })
     context.setDefaultTimeout(12_000)

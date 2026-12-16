@@ -1084,13 +1084,15 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   const mounted = useMounted()
   const [leavingGuest, setLeavingGuest] = useState<string>()
   // A live membership update can remove the room shell before the leave response arrives.
-  function beginLeave(actor: string) {
+  function beginLeave(actor: string, departing: Membership) {
     const sameGuest = guestSession.feedbackScope(actor)
     const href = window.location.href
     setLeavingGuest(actor)
     return (unfinished?: boolean) => {
       if (!mounted.current) return
       setLeavingGuest(undefined)
+      const current = queryClient.getQueryData<RoomDetails>(roomKey(actor, id))
+      if (current && !sameRoomViewer(departing, current.room)) return
       if (unfinished !== undefined && sameGuest() && window.location.href === href) {
         navigate(unfinished ? financePath(id) : '/', true)
       }
@@ -1150,7 +1152,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
         let data: RoomOverview = await (canUseReceipt ? Promise.resolve(supplied.snapshot) : read()).catch(async failure => {
           // Keep an accessible room usable if only its financial read is unavailable.
           if (previous || signal.aborted || !(failure instanceof ApiError) ||
-              !(failure.status >= 500 || failure.code === 'financial_client_update_required' || failure.code === 'invalid_financial_protocol')) throw failure
+              !(canRetryRead(failure) || failure.code === 'financial_client_update_required' || failure.code === 'invalid_financial_protocol')) throw failure
           const details = await api.room(actor, id, signal, true)
           if (details.finalizedCount === undefined) throw failure
           return { ...details, pending: [], finalizedCount: details.finalizedCount, expenseLoadError: failure }
@@ -1189,6 +1191,11 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   const limitedUntil = useRateLimitDeadline(guest ? query.error : sessionError)
   const showLoadingPrompt = useLoadingPromptDelay(loading)
   const fatal = query.error instanceof ApiError && ([401, 403, 404].includes(query.error.status) || query.error.code === 'identity_changed')
+  // Block all denials, but only an application-confirmed loss of access invalidates a pending save.
+  const lostAccess = query.error instanceof ApiError && (
+    (query.error.status === 404 && query.error.code === 'room_not_found') ||
+    (query.error.status === 401 && query.error.code === 'session_required') ||
+    query.error.code === 'identity_changed')
   const sync = useRoomSync(guest, id, Boolean(guest && query.data && !fatal && !sessionPending && refreshOnWake))
   const expiresAt = query.data ? query.data.room.createdAt + roomLifetimeSeconds : undefined
   useEffect(() => {
@@ -1200,7 +1207,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   }, [guest, id, expiresAt])
   useEffect(() => {
     if (!guest || !fatal) return
-    clearAttempt(guest, id)
+    if (lostAccess) clearAttempt(guest, id)
     const prefix = roomKey(guest, id)
     const filter = { queryKey: prefix, predicate: (entry: { queryKey: readonly unknown[] }) => entry.queryKey.length > prefix.length }
     void queryClient.cancelQueries(filter)
@@ -1208,7 +1215,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
     queryClient.setQueryData<RoomDetails | null>(prefix, null)
     void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
     void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
-  }, [guest, id, fatal])
+  }, [guest, id, fatal, lostAccess])
   if (guest && leavingGuest === guest && (fatal || !query.data)) {
     return <><RealHeader room /><RoomSkeleton /><p className="sr-only" role="status">{copy("Виходимо з кімнати…", "Leaving the room…")}</p></>
   }
@@ -1229,7 +1236,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   }
   return <RoomShell key={historyScope(guest, query.data)} guest={guest} data={query.data} readError={query.error === historyFailure.current ? undefined : query.error} historyError={query.error} fetching={query.isFetching} transfer={transfer}
     sync={sync}
-    leaveControl={<LifecycleControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest)} />}
+    leaveControl={<LifecycleControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
     navigate={navigate}
     personal={{
       data: query.data.personal,

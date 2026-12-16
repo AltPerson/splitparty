@@ -1,6 +1,6 @@
 // Run on built preview with a disposable, migrated local D1 database.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes this expression.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const context = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: true })
   context.setDefaultTimeout(12_000)
@@ -14,7 +14,7 @@ async (page) => {
   const post = async (path, status, data, actor = context) => {
     const reply = await actor.request.post(base + path, {
       data,
-      headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4', ...(guest && { 'X-Expected-Guest-Id': guest }) },
+      headers: { ...await financeHeaders(actor, base, path, 'POST'), ...(guest && { 'X-Expected-Guest-Id': guest }) },
     })
     check(reply.status() === status, path + ' returned ' + reply.status())
     return reply.json()

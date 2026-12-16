@@ -1,6 +1,6 @@
 // Measure only browser traffic; fixture API writes use the context request client.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async page => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const start = new globalThis.URL(page.url())
   if (start.hostname !== '127.0.0.1') throw new Error('Use a disposable local Worker')
   const expenseLimit = 50
@@ -26,7 +26,7 @@ async page => {
       }))
     })
     const api=async (path,method='GET',data) => {
-      const response=await context.request.fetch(origin+path,{method,data,headers:{Origin:origin,'X-SplitParty-Finance':'expense-allocation-v4'}})
+      const response=await context.request.fetch(origin+path,{method,data,headers: await financeHeaders(context, origin, path, method)})
       check(response.ok(),method+' '+path+' returned '+response.status())
       return response.json()
     }

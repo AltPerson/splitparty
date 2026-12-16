@@ -26,7 +26,8 @@ async function test(en) {
   const {room} = await post('/api/rooms',{name:'Recovery',displayName:'Owner'})
   const root = '/api/rooms/'+room.id
   const url = origin+root+'/expenses'
-  const storageKey = 'splitparty:expense-create-review:'+guestId+':'+room.id
+  const storageKey = 'splitparty:expense-create-v5:'+guestId+':'+room.id
+  const legacyKey = 'splitparty:expense-create-review:'+guestId+':'+room.id
   const { id: peer } = await post(root+'/participants',{displayName:'Peer'})
   if (!en) {
     const insert = db.prepare(`INSERT INTO expenses
@@ -85,7 +86,7 @@ async function test(en) {
     const storage = globalThis.Storage.prototype
     const write = storage.setItem
     storage.setItem = function(key,value) {
-      if (key.startsWith('splitparty:expense-create-review:')) throw new Error('quota')
+      if (key.startsWith('splitparty:expense-create-v5:')) throw new Error('quota')
       write.call(this,key,value)
     }
   })
@@ -131,7 +132,7 @@ async function test(en) {
     await page.reload() // remove the storage fault before seeding legacy entries
     await add.waitFor()
     for (const marker of ['1','{']) {
-      await page.evaluate(([key,value])=>globalThis.sessionStorage.setItem(key,value),[storageKey,marker])
+      await page.evaluate(([key,value])=>globalThis.sessionStorage.setItem(key,value),[marker==='1'?legacyKey:storageKey,marker])
       await page.reload()
       await check.click()
       await page.getByText(/Save details are unavailable/).waitFor()
@@ -160,7 +161,7 @@ async function testLeave() {
   const page = await guest.newPage()
   page.setDefaultTimeout(8000)
   const root = origin+'/api/rooms/'+room.id
-  const key = 'splitparty:expense-create-review:'+guestId+':'+room.id
+  const key = 'splitparty:expense-create-v5:'+guestId+':'+room.id
   await page.route(root+'/expenses',route=>route.request().method()==='POST' ? route.abort() : route.continue())
   await page.route(root+'/membership',route=>route.abort())
   await page.goto(origin+'/rooms/'+room.id)

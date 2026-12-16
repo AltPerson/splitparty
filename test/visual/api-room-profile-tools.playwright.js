@@ -1,6 +1,6 @@
 // Run against a disposable local Worker with all D1 migrations.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
@@ -16,7 +16,7 @@ async (page) => {
   }
   async function post(tab, path, data, status = 200) {
     const response = await tab.request.post(base + path, {
-      data, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4' },
+      data, headers: await financeHeaders(tab, base, path, 'POST'),
     })
     check(response.status() === status, path + ' returned ' + response.status())
     return response.json()
@@ -121,14 +121,9 @@ async (page) => {
       await leave.waitFor()
       await leave.getByText('Перевіряємо твої розрахунки…').waitFor({ state: 'hidden' })
       check(await role(leave, 'button', 'Вийти').isEnabled(), 'Leave preview finished before the expense was added')
-      const read = await owner.request.get(base + path)
-      const current = (await read.json()).room
-      const expense = await owner.request.post(base + path + '/expenses', {
-        data: { description: 'Витрата додана перед виходом', amount: 100, payerId: room.participantId, consumerIds: [participantId] },
-        headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4',
-          'X-Membership-Version': String(current.membershipVersion), 'X-Roster-Version': String(current.rosterVersion) },
-      })
-      check(expense.status() === 201, 'A different member added a pending expense')
+      await post(owner, path + '/expenses', {
+        description: 'Витрата додана перед виходом', amount: 100, payerId: room.participantId, consumerIds: [participantId],
+      }, 201)
       const releaseLeave = width === 320 ? await holdLeaveReceipt(member, path) : undefined
       try {
         await role(leave, 'button', 'Вийти').click()

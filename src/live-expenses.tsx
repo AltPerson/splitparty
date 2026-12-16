@@ -197,9 +197,9 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     return () => finishSave(finish, 'roundSaved', 'roundReadFailed', failed)
   }
 
-  function saveAttempt(attempt?: ExpenseAttempt) {
-    if (attempt) setMemoryOnly(!rememberAttempt(guest, room.id, attempt))
-    else clearAttempt(guest, room.id)
+  function saveAttempt(attempt?: ExpenseAttempt | 'unknown') {
+    if (typeof attempt === 'object') setMemoryOnly(!rememberAttempt(guest, room.id, attempt))
+    else if (!attempt) clearAttempt(guest, room.id)
     setPendingCreate(attempt)
   }
 
@@ -331,7 +331,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   createLimit?: string; overviewError: unknown
   removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
   closeEditor: () => void; refreshRoom: RefreshRoom; refreshExpenses: () => Promise<RoomExpense[]>
-  pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: (attempt?: ExpenseAttempt) => void
+  pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: (attempt?: ExpenseAttempt | 'unknown') => void
   finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
 }) {
   const money = useRoomMoney()
@@ -465,11 +465,12 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
             'expense_operation_conflict', 'membership_changed', 'room_closed', 'beta_finalized'].includes(code)
           if (invalid || (!retry && failure instanceof ApiError && !isAmbiguousWrite(failure) &&
             ['invalid_body', 'invalid_participants', 'expense_limit_reached', 'beta_add_limit'].includes(code))) {
-            saveAttempt()
+            // A changed roster prevents retry, but cannot disprove a prior commit.
+            saveAttempt(retry && code === 'membership_changed' ? 'unknown' : undefined)
           } else {
             const incompatible = code === 'invalid_financial_protocol' || code === 'financial_client_update_required'
             setUpgradeRequired(incompatible)
-            setError(incompatible && isMemoryOnly(guest, room.id)
+            setError(incompatible
               ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
               : apiMessage(failure))
             return
@@ -487,7 +488,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         } else {
           const message = apiMessage(failure)
           if (retry && failure instanceof ApiError && failure.code === 'membership_changed') {
-            setStopped(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
+            setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
               'Room membership changed. The purchase may already be saved. Check the expense list.'))
             await Promise.allSettled([refreshRoom()])
           } else if (failure instanceof ApiError && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(failure.code)) {
@@ -610,16 +611,14 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           <p><bdi>{attempt.input.description}</bdi> · <strong className="money">{money(attempt.input.amount)}</strong></p>
           {memoryOnly && <p role="alert">{copy('Не перезавантажуй сторінку. Спроба зберігається лише в пам’яті.',
             'Keep this page open. The attempt is only available in memory.')}</p>}
-          {upgradeRequired && !memoryOnly ? <button className="button soft" type="button" onClick={() => window.location.reload()}>
-            {copy('Перезавантажити сторінку', 'Reload page')}</button> :
-            <button className="button primary" type="button" disabled={busy} aria-busy={busy || undefined}
-              onClick={() => mutate(attempt.input, closeAfter)}>{copy('Повторити збереження', 'Retry save')}</button>}
+          <button className="button primary" type="button" disabled={busy} aria-busy={busy || undefined}
+            onClick={() => mutate(attempt.input, closeAfter)}>{copy('Повторити збереження', 'Retry save')}</button>
         </> : <p role="status">{copy('Дані спроби недоступні. Перед новою покупкою перевір список витрат.',
           'Save details are unavailable. Check the expense list before starting a new purchase.')}</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
         <p>{copy('Починай нову покупку лише для іншої витрати. Попередня могла зберегтися.',
           'Only start a new purchase for a separate expense. The previous one may already be saved.')}</p>
-        <button className="button soft" type="button" disabled={busy || upgradeRequired} onClick={() => {
+        <button className="button soft" type="button" disabled={busy || upgradeRequired || Boolean(overviewError)} onClick={() => {
           if (lock.current) return
           saveAttempt()
           setError('')

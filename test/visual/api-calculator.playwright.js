@@ -1,6 +1,6 @@
 // Run against a built Worker with disposable local D1.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
   const check = (truth, message) => { if (!truth) throw new Error(message) }
   check(new globalThis.URL(origin).hostname === '127.0.0.1', 'Use a dedicated local Worker')
@@ -9,7 +9,7 @@ async (page) => {
   const member = await browser.newContext({ viewport: { width: 320, height: 780 }, reducedMotion: 'reduce' })
   const api = async (context, path, status, method = 'GET', data) => {
     const response = await context.request.fetch(origin + path, {
-      method, data, headers: { Origin: origin, 'X-SplitParty-Finance': 'expense-allocation-v4' },
+      method, data, headers: await financeHeaders(context, origin, path, method),
     })
     check(response.status() === status, method + ' ' + path + ' ' + response.status() + ' ' + await response.text())
     return response.json()

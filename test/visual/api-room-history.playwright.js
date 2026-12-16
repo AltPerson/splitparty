@@ -1,6 +1,6 @@
 // Real Worker + disposable D1; independent owner and member sessions.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async page => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const { origin, hostname } = new globalThis.URL(page.url())
   if (hostname !== '127.0.0.1') throw new Error('Use the disposable local Worker')
   const browser = page.context().browser()
@@ -9,7 +9,7 @@ async page => {
   const check = (ok, reason) => { if (!ok) throw new Error(reason) }
   const call = async (actor, path, method = 'GET', data, headers = {}) => {
     const response = await actor.request.fetch(origin+path, {method, data,
-      headers:{Origin:origin,'X-SplitParty-Finance':'expense-allocation-v4', ...headers}})
+      headers: { ...await financeHeaders(actor, origin, path, method), ...headers }})
     if (!response.ok()) throw new Error(method+' '+path+' '+response.status()+' '+await response.text())
     return response.json()
   }

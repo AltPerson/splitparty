@@ -1,6 +1,6 @@
 // Measure the browser's invitation and leave reads on a disposable Worker.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes this scenario.
-async page => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const start = new globalThis.URL(page.url())
   const base = start.origin
   if (start.hostname !== '127.0.0.1') throw new Error('Use a local Worker')
@@ -15,7 +15,7 @@ async page => {
     return tab
   }
   async function api(tab, path, status, method = 'GET', data) {
-    const res = await tab.request.fetch(base + path, { method, data, headers: { Origin: base, 'X-SplitParty-Finance': 'expense-allocation-v4' } })
+    const res = await tab.request.fetch(base + path, { method, data, headers: await financeHeaders(tab, base, path, method) })
     if (res.status() !== status) throw new Error(method + ' ' + path + ' returned ' + res.status())
     return res.json()
   }

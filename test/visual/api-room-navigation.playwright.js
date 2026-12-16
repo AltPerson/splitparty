@@ -1,13 +1,13 @@
 // Run on a disposable local Worker and D1.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
-async (page) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
+async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
   const check = (condition, reason) => { if (!condition) throw new Error(reason) }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: typeof name === 'string' })
   const request = async (tab, path, status, method = 'GET', data) => {
-    const response = await tab.request.fetch(base + path, { method, headers: { 'X-SplitParty-Finance': 'expense-allocation-v4', Origin: base }, data })
+    const response = await tab.request.fetch(base + path, { method, headers: await financeHeaders(tab, base, path, method), data })
     check(response.status() === status, path + ' returned ' + response.status())
     return response.json()
   }

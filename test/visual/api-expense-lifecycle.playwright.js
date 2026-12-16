@@ -1,6 +1,6 @@
 // Run against the disposable metered browser Worker.
-// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI scenario
-async page => {
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
   if (!origin.startsWith('http://127.0.0.1:')) throw new Error('Expected a disposable local Worker')
   const browser = page.context().browser()
@@ -11,7 +11,7 @@ async page => {
     const member = await browser.newContext()
     const former = scenario==='impact' ? await browser.newContext() : undefined
     const api = async (actor,path,method='GET',data,headers={}) => {
-      const res = await actor.request.fetch(origin+path,{method,data,headers:{Origin:origin,'X-SplitParty-Finance':'expense-allocation-v4',...headers}})
+      const res = await actor.request.fetch(origin+path,{method,data,headers: { ...await financeHeaders(actor, origin, path, method), ...headers }})
       check(res.ok(),method+' '+path+' '+res.status())
       return res.json()
     }
