@@ -171,20 +171,23 @@ export async function testAdmission({ create, send, expectResponse }, limit) {
   const responses = await Promise.all([make(first, 'Admission 1'), make(second, 'Admission 2')])
   assert.deepEqual(responses.map(({ status }) => status).sort(), [201, 429])
 
+  const { room } = await responses.find(response => response.ok).json()
+  const nextMidnight = new Date(room.createdAt * 1000)
+  nextMidnight.setUTCHours(24, 0, 0, 0)
   const availability = await expectResponse('/api/rooms/availability', 200)
   assert.equal(availability.headers.get('Set-Cookie'), null)
   const { available, resetAt } = await availability.json()
   assert.equal(available, false)
+  assert.equal(resetAt, nextMidnight.getTime() / 1000)
   const winner = responses[0].ok ? first : second
   const loser = responses.find(response => !response.ok)
   for (const denial of [loser, await make(winner, 'Both limits exhausted')]) {
     assert.equal(denial.status, 429)
     assert.deepEqual(await denial.json(), { error: { code: 'room_creation_budget' } })
-    assert.equal(denial.headers.get('Retry-After'), new Date(resetAt * 1000).toUTCString())
+    assert.equal(denial.headers.get('Retry-After'), nextMidnight.toUTCString())
   }
   assert.equal((await counter()).at(-1).successful_creations, limit)
 
-  const { room } = await responses.find(response => response.ok).json()
   await expectResponse('/api/rooms/' + room.id + '/delete', 200, { method: 'POST', cookie: winner.cookie })
   assert.equal((await counter()).at(-1).successful_creations, limit)
   await expectResponse('/__fixture', 204, { method: 'POST', data: { action: 'capacity-previous-day' } })

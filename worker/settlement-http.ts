@@ -3,7 +3,7 @@ import { expenseView } from './expense-store'
 import { authenticatedSession } from './guest-http'
 import type { GuestEnv } from './guest-http'
 import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
-import { financialIntent, invitationSessionIsLive, roomAccess } from './room-store'
+import { financialIntent, isSessionLive, roomAccess } from './room-store'
 import type { FinancialMembership, Session } from './room-store'
 import * as settlements from './settlement-store'
 
@@ -79,7 +79,7 @@ async function prepareRound(
   }
   const round = await settlements.finalizeRound(db, room, session, member.participant_id, selection, balances, intent)
   if (round) return reply({ round: settlements.roundView(round) }, 201)
-  return await invitationSessionIsLive(db, session) ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
+  return await isSessionLive(db, session) ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
 }
 
 export async function handleSettlement(request: Request, url: URL, route: Route, env?: GuestEnv) {

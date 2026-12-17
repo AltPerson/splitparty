@@ -3,7 +3,6 @@ import type { ParticipantName } from '../domain/room-names'
 import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { apiError } from './http-security'
-import { defaultRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
 import { activeSession } from './retention-policy'
 
@@ -13,7 +12,7 @@ export type Membership = Room & { participant_id: string; is_organizer: number; 
 type Profile = { profile_id: string; display_name: string; claimed: number; profile_state: string; profile_version: number; can_revoke: number; can_remove: number }
 type Joined = { id: string; room_id: string }
 type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
-type Invitation = { token: string; join_code: string }
+export type Invitation = { token: string; join_code: string }
 export type InvitationCredential = { kind: 'token' | 'code'; value: string }
 type ReturnTarget = InvitationCredential | { kind: 'roomId'; value: string }
 export type Session = { guestId: string; hash: string }
@@ -23,8 +22,8 @@ export type FinancialMembership = Membership & { lifecycle_changed: number }
 export const liveSession = `SELECT 1 FROM guest_sessions WHERE token_hash = ? AND guest_id = ? AND ${activeSession('guest_sessions')}`
 export const sessionBindings = (session: Session) => [session.hash, session.guestId] as const
 
-export function invitationSessionIsLive(db: D1Database, session: Session) {
-  return db.prepare(liveSession).bind(...sessionBindings(session)).first()
+export async function isSessionLive(db: D1Database, session: Session) {
+  return Boolean(await db.prepare(liveSession).bind(...sessionBindings(session)).first())
 }
 
 const membershipColumns = `r.id, r.name, r.currency, r.name_revision, r.created_at, r.closed_at,
@@ -83,7 +82,7 @@ function openInvitation(credential: InvitationCredential) {
     WHERE i.${column} = ? AND r.closed_at IS NULL AND ${liveRoom} AND EXISTS (${liveSession})`
 }
 
-async function withRoomCode<T>(write: (code: string) => Promise<T>) {
+export async function withRoomCode<T>(write: (code: string) => Promise<T>) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await write(generateRoomCode())
@@ -92,52 +91,6 @@ async function withRoomCode<T>(write: (code: string) => Promise<T>) {
         || !error.message.includes('UNIQUE constraint failed: room_invitations.join_code')) throw error
     }
   }
-}
-
-export function isRoomCreationCooldown(error: unknown) {
-  return error instanceof Error && error.message.includes('room_day_used')
-}
-
-export async function createRoom(
-  db: D1Database, session: Session, name: string, profile: ParticipantName, token: string, dailyLimit: number | null,
-  currency: RoomCurrency = defaultRoomCurrency,
-): Promise<(Membership & Invitation) | null> {
-  const id = crypto.randomUUID()
-  const participant = crypto.randomUUID()
-  const saved = await withRoomCode(async (code) => {
-    const [room] = await db.batch<{ created_at: number }>([
-      db.prepare(`INSERT INTO rooms (id, organizer_guest_id, name, currency, created_at)
-        SELECT ?, ?, ?, ?, unixepoch() WHERE EXISTS (${liveSession})
-          AND (? IS NULL OR coalesce((SELECT successful_creations FROM room_creation_days
-            WHERE utc_day = unixepoch() / 86400), 0) < ?)
-        RETURNING created_at`)
-        .bind(id, session.guestId, name, currency, ...sessionBindings(session), dailyLimit, dailyLimit),
-      db.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
-        SELECT ?, id, ?, ?, ?, created_at, created_at FROM rooms WHERE id = ?`)
-        .bind(participant, session.guestId, profile.display, profile.normalized, id),
-      db.prepare(`INSERT INTO room_invitations (room_id, token, join_code)
-        SELECT id, ?2, ?3 FROM rooms WHERE id = ?1`).bind(id, token, code),
-    ])
-    return room.results[0] ? { code, createdAt: room.results[0].created_at } : null
-  })
-  if (!saved) return null
-  return { id, name, currency, name_revision: 0, created_at: saved.createdAt, closed_at: null, is_organizer: 1, participant_id: participant,
-    membership_state: 'active', membership_version: 0, roster_version: 1, can_delete: 1, first_used_at: null, token, join_code: saved.code }
-}
-
-export async function roomAllowance(db: D1Database, session: Session) {
-  const result = await db.prepare(`SELECT (SELECT expires_at FROM room_creator_cooldowns
-    WHERE guest_id = ? AND expires_at > unixepoch()) AS resetAt
-    WHERE EXISTS (${liveSession})`).bind(session.guestId,...sessionBindings(session)).first<{ resetAt: number | null }>()
-  return result && { resetAt: result.resetAt, limit: 1, remaining: result.resetAt === null ? 1 : 0 }
-}
-
-export async function creationAvailability(db: D1Database, limit: number | null) {
-  const state = await db.prepare(`SELECT unixepoch() AS now, coalesce((SELECT successful_creations
-    FROM room_creation_days WHERE utc_day=unixepoch()/86400),0) AS used`).first<{ now: number; used: number }>()
-  if (!state) throw new Error('Missing room creation state')
-  return { available: limit === null || state.used < limit, resetAt: (Math.floor(state.now / 86400) + 1) * 86400,
-    ...(limit === null ? {} : { limit, remaining: Math.max(0, limit - state.used) }) }
 }
 
 export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM (
