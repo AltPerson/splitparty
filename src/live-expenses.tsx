@@ -519,7 +519,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     const apiError = failure instanceof ApiError ? failure : undefined
     const code = apiError?.code
     const deleting = request.kind === 'delete'
-    if (request.kind === 'create' || request.kind === 'retry') {
+    const changingExisting = request.kind === 'edit' || deleting
+    if (!changingExisting) {
       const outcome = attemptAfterFailure(failure, request.kind)
       if (outcome === 'keep' || outcome === 'upgrade') {
         setUpgradeRequired(outcome === 'upgrade')
@@ -539,14 +540,14 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       setImpact({ data: apiError.impact, change: request, finish: impact?.finish ?? closeAfter })
       return
     }
-    if (initial && apiError?.status === 409 && code === 'expense_deleted') {
+    if (changingExisting && apiError?.status === 409 && code === 'expense_deleted') {
       closingAfterWrite.current = true
       closeAfter(() => finish(deleting ? 'expenseAlreadyDeleted' : 'expenseEditDeleted'))
       void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
       return
     }
     setImpact(undefined)
-    if (initial && apiError?.status === 0 && code === 'network_failure') {
+    if (changingExisting && apiError?.status === 0 && code === 'network_failure') {
       // Keep reviewedExpense even if sync observes the first write before retry.
       setUnconfirmed(deleting ? 'delete' : 'save')
       return
@@ -554,10 +555,10 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     if (isAmbiguousWrite(failure)) {
       await checkReview(copy('Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.',
         'Could not confirm the result. Review the current details before trying again.'))
-    } else if (code === 'stale_expense_revision' && initial) {
+    } else if (changingExisting && code === 'stale_expense_revision') {
       await checkReview(copy('Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.',
         'This expense has been updated. Review the current details before trying again.'))
-    } else if (code === 'membership_changed' && initial) {
+    } else if (changingExisting && code === 'membership_changed') {
       await checkReview(apiMessage(failure))
     } else {
       const message = apiMessage(failure)
@@ -566,7 +567,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
       } else if (code && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(code)) {
         if (code === 'beta_edit_limit') setEditLimitRefused(true)
-        else if (initial) setError(message)
+        else if (changingExisting) setError(message)
         // The refreshed overview also tells us when a slot becomes available again.
         await Promise.allSettled([refreshEditor()])
       } else {
