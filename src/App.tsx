@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import { generateRoomCode } from '../domain/room-codes'
-import { participantName } from '../domain/room-names'
+import { newParticipantName, participantName } from '../domain/room-names'
 import { newAllocationPolicy, personalTransfers } from '../domain/settlement'
 import { demoCalculationPairs, demoExpenseInEnglish, fixtureRoom, money, participantCount, roomFinance, self, settlementExamplesRoom } from './demo'
 import type { DemoExpense, DemoPerson, DemoRoom } from './demo'
 import { CalculationPreview, ExpenseBreakdown, ExpenseForm, ExpenseHistory, Expenses } from './expenses'
 import { Entry, Participants } from './participants'
+import type { CreateRoomInput } from './participants'
 import { InvitationContent, Landing } from './room-entry'
 import { CalculationResults } from './calculations'
 import { Icon, LoadingPrompt, PurchaseIcon, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
 import { useNotifications } from './notifications'
 import { defaultRoomCurrency } from '../domain/room-currency'
-import type { RoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
 
 const previewViews = [
@@ -132,12 +132,14 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
   useEffect(() => {
     if (route.mode === 'walkthrough' && route.subsection === 'start') setWalkthroughRoom(null)
   }, [route])
+  const navigationMessage = missingInvite
+    ? copy('Запрошення недоступне. Створи кімнату й відкрий його в цій самій вкладці.', 'Invitation unavailable. Create a room and open the invitation in the same tab.')
+    : copy('Не вдалося відкрити кімнату.', 'Could not open the room.')
   useEffect(() => {
     if (!missingInvite && !failed) return
-    onNavigationFailure(missingInvite ? copy("Запрошення недоступне. Створи кімнату й відкрий його в цій самій вкладці.", "Invitation unavailable. Create a room and open the invitation in the same tab.") :
-      copy("Не вдалося відкрити кімнату.", "Could not open the room."))
+    onNavigationFailure(navigationMessage)
     setRoute(currentView())
-  }, [missingInvite, failed, onNavigationFailure])
+  }, [missingInvite, failed, navigationMessage, onNavigationFailure])
 
   useLayoutEffect(() => {
     if ((start || join || walkthrough || route.mode === 'home') && !route.opensCalculations) {
@@ -166,7 +168,7 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
     return member
   }
 
-  function createRoom(name: string, displayName: string, currency: RoomCurrency) {
+  function createRoom({ name, displayName, currency }: CreateRoomInput) {
     const organizer: DemoPerson = { id: self, name: displayName, role: 'Організатор', claimed: true }
     const prepared: DemoPerson = { id: 'sofia', name: 'Софія', role: 'Вільний профіль', claimed: false }
     setWalkthroughRoom({ name, currency, viewer: self, expenses: [],
@@ -229,7 +231,8 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
         ? <LoadingPrompt title={copy("Відкриваємо кімнату", "Opening room")} status={copy("Завантажуємо кімнату…", "Loading room…")}
           icon="lock" actionLabel={copy("До кімнати", "Back to room")} cancel={() => { window.location.hash = '#expenses' }} />
         : <p className="sr-only" role="status">{copy("Відкриваємо кімнату…", "Opening room…")}</p>}</> :
-      start ? <Entry key="create" join={false} onCreate={createRoom} /> : join ?
+      start ? <Entry key="create" join={false} parseRoomName={value => newParticipantName(value)?.display}
+        onCreate={createRoom} /> : join ?
       <Entry key="join" join room={room} onJoin={joinRoom} /> :
       <main className={`workspace${roomVisible ? ' workspace-room' : ''}`} id="main" tabIndex={-1}>
         {route.mode === 'preview' ? <section className="surface panel preview-index">

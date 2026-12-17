@@ -13,6 +13,7 @@ import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { Entry } from './participants'
+import type { CreateRoomInput } from './participants'
 import { JoinPreview, JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
@@ -201,13 +202,9 @@ function useEntryReconciliation(match: (room: Membership) => boolean, navigate: 
   const [checking, setChecking] = useState<'manual' | 'automatic'>()
   const [found, setFound] = useState<{ room: Membership; current: () => boolean }>()
   const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
-  const [retryAt, setRetryAt] = useState(0)
+  const [retry, setRetry] = useState<{ at: number; message: string }>()
   const checkInFlight = useRef(false)
-  const mounted = useRef(false)
-  useLayoutEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
+  const mounted = useMounted()
 
   function routeScope() {
     const href = location.href
@@ -215,10 +212,13 @@ function useEntryReconciliation(match: (room: Membership) => boolean, navigate: 
   }
 
   useEffect(() => {
-    if (!retryAt) return
-    const timeout = window.setTimeout(() => { setRetryAt(0); setNote({ text: copy("Можеш спробувати ще раз.", "You can try again.") }) }, Math.max(0, retryAt - Date.now()))
+    if (!retry) return
+    const timeout = window.setTimeout(() => {
+      setRetry(undefined)
+      setNote({ text: retry.message })
+    }, Math.max(0, retry.at - Date.now()))
     return () => window.clearTimeout(timeout)
-  }, [retryAt])
+  }, [retry])
 
   async function reconcile(guest: string, manual = false) {
     const sameRoute = routeScope()
@@ -243,7 +243,10 @@ function useEntryReconciliation(match: (room: Membership) => boolean, navigate: 
   }
 
   function limit(error: ApiError) {
-    setRetryAt(error.retryAt ?? Date.now() + 60_000)
+    setRetry({
+      at: error.retryAt ?? Date.now() + 60_000,
+      message: copy('Можеш спробувати ще раз.', 'You can try again.'),
+    })
     setNote({ text: apiMessage(error) })
   }
 
@@ -255,7 +258,7 @@ function useEntryReconciliation(match: (room: Membership) => boolean, navigate: 
     routeScope,
     showExisting: (room: Membership, current: () => boolean) => setFound({ room, current }),
     props: {
-      blocked: Boolean(canCheck || foundRoom || retryAt),
+      blocked: Boolean(canCheck || foundRoom || retry),
       followUp: <>
         {note && !checking && (note.current?.() ?? true) && <p role="status">{note.text}</p>}
         {foundRoom && foundRoom.id !== linkedRoomId && <a className="button soft" href={roomPath(foundRoom.id)} onClick={(event) => {
@@ -400,6 +403,16 @@ function RoomCreationLimits({ guest, allowance, availability }: {
   </div>
 }
 
+function isActiveOwnedRoom(room: Membership) {
+  return room.isOrganizer && room.closedAt === null
+}
+
+function invalidateAfterCreation(guest: string) {
+  void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
+  void queryClient.invalidateQueries({ queryKey: allowanceKey(guest) })
+  void queryClient.invalidateQueries({ queryKey: creationAvailabilityKey })
+}
+
 function CreateRoom({ navigate, currentGuest, activeOwned, allowance, availability, creationUnavailable }: {
   navigate: Navigate; currentGuest: string | null | undefined
   activeOwned?: ListedMembership; allowance: ReturnType<typeof useRoomAllowance>
@@ -411,57 +424,66 @@ function CreateRoom({ navigate, currentGuest, activeOwned, allowance, availabili
   useEffect(() => {
     if (currentGuest) void refetchAllowance()
   }, [currentGuest, refetchAllowance])
-  const reconciliation = useEntryReconciliation((room) => room.isOrganizer && room.closedAt === null, navigate, activeOwned?.id)
+  const reconciliation = useEntryReconciliation(isActiveOwnedRoom, navigate, activeOwned?.id)
+  // Binding a new session must not render before the parent observes its guest ID.
   const previousActor = useRef<string | null>(null)
   const lost = previousActor.current !== null && currentGuest !== undefined && previousActor.current !== currentGuest
-  return <Entry join={false} onClose={() => navigate('/', true)}
-    intro={activeOwned && <p>{copy("У тебе вже є відкрита кімната.", "You already have an open room.")}
-        {' '}<a href={roomPath(activeOwned.id)} onClick={(event) => {
-          event.preventDefault()
-          navigate(roomPath(activeOwned.id), true)
-        }}>{copy("Відкрити кімнату ·", "Open room ·")} {activeOwned.name}</a></p>}
-    blocked={lost || Boolean(activeOwned) || reconciliation.props.blocked || Boolean(creationUnavailable)}
-    followUp={lost ? <p role="status">{apiMessage(identityChanged)}</p> : !activeOwned && creationUnavailable
-      ? <p role="status">{creationUnavailable}</p> : reconciliation.props.followUp}
-    onCreate={async (name, displayName, currency) => {
-      let actor: string
-      const sameRoute = reconciliation.routeScope()
-      let current = sameRoute
-      try {
-        actor = previousActor.current ?? await guestSession.ensure()
-        const sameGuest = guestSession.feedbackScope(actor)
-        current = () => sameRoute() && sameGuest()
-        if (!current()) return
-        previousActor.current = actor
-        const active = (await readMemberships(actor)).find((room) => room.isOrganizer && room.closedAt === null)
-        if (!current()) return
-        if (active) {
-          reconciliation.showExisting(active, current)
-          return apiMessage(new ApiError(409, 'active_room_exists'))
-        }
-      } catch (error) {
-        if (current() && error instanceof ApiError && error.status === 429) reconciliation.limit(error)
-        return current() ? apiMessage(error) : undefined
+
+  async function handleCreate({ name, displayName, currency }: CreateRoomInput) {
+    const sameRoute = reconciliation.routeScope()
+    let current = sameRoute
+    let actor: string
+    try {
+      actor = previousActor.current ?? await guestSession.ensure()
+      const sameGuest = guestSession.feedbackScope(actor)
+      current = () => sameRoute() && sameGuest()
+      if (!current()) return
+      previousActor.current = actor
+
+      const active = (await readMemberships(actor)).find(isActiveOwnedRoom)
+      if (!current()) return
+      if (active) {
+        reconciliation.showExisting(active, current)
+        return apiMessage(new ApiError(409, 'active_room_exists'))
       }
-      try {
-        const { room } = await guestSession.scoped(actor, (guest) => api.createRoom(guest, name, displayName, currency))
-        void queryClient.invalidateQueries({ queryKey: roomsKey(actor) })
-        void queryClient.invalidateQueries({ queryKey: allowanceKey(actor) })
-        void queryClient.invalidateQueries({ queryKey: creationAvailabilityKey })
-        if (current()) navigate(roomPath(room.id), true)
-      } catch (error) {
-        if (!current()) return
-        if (error instanceof ApiError && error.code === 'room_creation_budget') void availability.refetch()
-        if (error instanceof ApiError && error.code === 'room_day_used') {
+    } catch (error) {
+      if (!current()) return
+      if (error instanceof ApiError && error.status === 429) reconciliation.limit(error)
+      return apiMessage(error)
+    }
+
+    try {
+      const { room } = await guestSession.scoped(actor, guest => api.createRoom(guest, name, displayName, currency))
+      invalidateAfterCreation(actor)
+      if (current()) navigate(roomPath(room.id), true)
+    } catch (error) {
+      if (!current()) return
+      if (error instanceof ApiError) {
+        if (error.code === 'room_creation_budget') void availability.refetch()
+        if (error.code === 'room_day_used') {
           void allowance.refetch()
           void queryClient.invalidateQueries({ queryKey: roomsKey(actor) })
         }
-        if (error instanceof ApiError && (error.code === 'active_room_exists' || isAmbiguousWrite(error))) {
+        if (error.code === 'active_room_exists' || isAmbiguousWrite(error)) {
           await reconciliation.reconcile(actor)
         }
-        if (current()) return apiMessage(error)
       }
-    }} />
+      if (current()) return apiMessage(error)
+    }
+  }
+
+  let followUp = reconciliation.props.followUp
+  if (lost) followUp = <p role="status">{apiMessage(identityChanged)}</p>
+  else if (!activeOwned && creationUnavailable) followUp = <p role="status">{creationUnavailable}</p>
+
+  return <Entry join={false} parseRoomName={newRoomLabel} onCreate={handleCreate} onClose={() => navigate('/', true)}
+    blocked={lost || Boolean(activeOwned) || reconciliation.props.blocked || Boolean(creationUnavailable)}
+    followUp={followUp}
+    intro={activeOwned && <p>{copy('У тебе вже є відкрита кімната.', 'You already have an open room.')}
+      {' '}<a href={roomPath(activeOwned.id)} onClick={event => {
+        event.preventDefault()
+        navigate(roomPath(activeOwned.id), true)
+      }}>{copy('Відкрити кімнату ·', 'Open room ·')} {activeOwned.name}</a></p>} />
 }
 
 function JoinRoom({ draft, navigate, background, reportFailure }: {
@@ -1364,7 +1386,7 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
 
   const allowanceActor = !recovering && session.isSuccess ? session.data : undefined
   const allowance=useRoomAllowance(hasLanding?allowanceActor:undefined)
-  const activeOwned=roomsVerified ? memberships.data.rooms.find((room)=>room.isOrganizer&&room.closedAt===null) : undefined
+  const activeOwned = roomsVerified ? memberships.data.rooms.find(isActiveOwnedRoom) : undefined
   const canCreate = recovering || session.isSuccess && (!guest || roomsVerified) && !activeOwned
   const availability = useRoomCreationAvailability(!recovering && (creatingRoom || pathname === '/' && canCreate))
   const creationUnavailable = allowance.data?.remaining === 0

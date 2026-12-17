@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useCopy } from './language'
 import { ParticipantNameField } from './participant-name-field'
 import type { FormEvent, ReactNode } from "react";
-import { newParticipantName, newRoomLabel } from "../domain/room-names";
+import { newParticipantName } from '../domain/room-names'
 import { art, people } from "./demo";
 import type { DemoPerson } from "./demo";
 import { Person, Sheet } from "./ui";
@@ -49,78 +49,69 @@ export function Participants({
   );
 }
 
-type EntryResult = string | void | Promise<string | void>;
+export type CreateRoomInput = { name: string; displayName: string; currency: RoomCurrency }
+type EntryResult = string | void | Promise<string | void>
 type EntryProps = {
-  onClose?: () => void;
-  blocked?: boolean;
-  followUp?: ReactNode;
-  intro?: ReactNode;
+  onClose?: () => void
+  blocked?: boolean
+  followUp?: ReactNode
+  intro?: ReactNode
 } & (
   | {
-      join: true;
-      room: { name: string; roster: DemoPerson[] };
-      onJoin: (
-        identity: { id: string } | { name: string },
-      ) => EntryResult;
+      join: true
+      room: { name: string; roster: DemoPerson[] }
+      onJoin: (identity: { id: string } | { name: string }) => EntryResult
     }
-  | { join: false; onCreate: (roomName: string, name: string, currency: RoomCurrency) => EntryResult }
-);
+  | {
+      join: false
+      parseRoomName: (value: string) => string | undefined
+      onCreate: (input: CreateRoomInput) => EntryResult
+    }
+)
 
 export function Entry(props: EntryProps) {
-  const currencyId = useId();
+  const currencyId = useId()
   const copy = useCopy()
-  const [choice, setChoice] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submitting = useRef(false);
-  const { join, onClose } = props;
-  const available = props.join
-    ? props.room.roster.filter(({ claimed }) => !claimed)
-    : [];
-  const validChoice = choice === "new" || available.some(({ id }) => id === choice);
+  const [choice, setChoice] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
+  const { join, onClose } = props
+  const available = props.join ? props.room.roster.filter(({ claimed }) => !claimed) : []
+  const validChoice = choice === 'new' || available.some(({ id }) => id === choice)
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting.current || props.blocked) return;
-    const data = new FormData(event.currentTarget);
-    if (props.join && !validChoice) return;
-    submitting.current = true;
-    setBusy(true);
-    setError("");
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current || props.blocked || (props.join && !validChoice)) return
+    const data = new FormData(event.currentTarget)
+    submitting.current = true
+    setBusy(true)
+    setError('')
     try {
-      if (props.join && choice !== "new") {
-        setError(await props.onJoin({ id: choice }) ?? "");
-        return;
+      if (props.join && choice !== 'new') {
+        setError(await props.onJoin({ id: choice }) ?? '')
+        return
       }
-      const name = newParticipantName(String(data.get("name") ?? ""));
-      if (!name) {
-        setError(copy("Введи ім’я до 80 символів.", "Enter a name of up to 80 characters."));
-        return;
-      }
+      const participant = newParticipantName(String(data.get('name') ?? ''))
+      if (!participant) return setError(copy('Введи ім’я до 80 символів.', 'Enter a name of up to 80 characters.'))
       if (props.join) {
-        setError(await props.onJoin({ name: name.display }) ?? "");
-        return;
+        setError(await props.onJoin({ name: participant.display }) ?? '')
+        return
       }
-      const roomName = String(data.get("room") ?? "");
-      const title = onClose ? newRoomLabel(roomName) : newParticipantName(roomName)?.display;
-      if (!title) {
-        setError(copy("Введи назву кімнати до 80 символів.", "Enter a room name of up to 80 characters."));
-        return;
-      }
-      const currency = data.get("currency");
-      if (!isRoomCurrency(currency)) {
-        setError(copy("Обери валюту кімнати.", "Choose a room currency."));
-        return;
-      }
-      setError(await props.onCreate(title, name.display, currency) ?? "");
+
+      const name = props.parseRoomName(String(data.get('room') ?? ''))
+      if (!name) return setError(copy('Введи назву кімнати до 80 символів.', 'Enter a room name of up to 80 characters.'))
+      const currency = data.get('currency')
+      if (!isRoomCurrency(currency)) return setError(copy('Обери валюту кімнати.', 'Choose a room currency.'))
+      setError(await props.onCreate({ name, displayName: participant.display, currency }) ?? '')
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      submitting.current = false
+      setBusy(false)
     }
   }
   const title = join ? copy("Приєднатися до кімнати", "Join a room") : copy("Створити кімнату", "Create a room");
   const form = (cancel?: () => void) => (
-    <form className={cancel ? "form-stack" : "surface panel form-stack"} onSubmit={submit}>
+    <form className={cancel ? 'form-stack' : 'surface panel form-stack'} onSubmit={handleSubmit}>
       {props.intro}
       {join ? (
         <fieldset className="party-group" disabled={busy}>
