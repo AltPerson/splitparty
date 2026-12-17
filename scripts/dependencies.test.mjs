@@ -1,18 +1,23 @@
-import { relative, resolve, sep } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import ts from 'typescript'
 import { expect, it } from 'vitest'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const options = { moduleResolution: ts.ModuleResolutionKind.Bundler }
-const localName = file => relative(root, file).split(sep).join('/')
+const localName = (dir, file) => relative(dir, file).split(sep).join('/')
 
-function importsOf(file, source) {
+function importsOf(file, source, dir = root) {
   const edges = []
   function add(specifier, typeOnly = false) {
     if (!specifier || !ts.isStringLiteralLike(specifier) || !specifier.text.startsWith('.')) return
-    const target = ts.resolveModuleName(specifier.text, file, options, ts.sys).resolvedModule
-    if (target) edges.push({ to: localName(target.resolvedFileName), typeOnly })
+    const [path] = specifier.text.split(/[?#]/, 1)
+    // Vite also tries .mts for extensionless files and directory indexes.
+    const target = ts.resolveModuleName(path, file, options, ts.sys).resolvedModule?.resolvedFileName
+      ?? [resolve(dirname(file), path + '.mts'), resolve(dirname(file), path, 'index.mts')].find(ts.sys.fileExists)
+    if (target) edges.push({ to: localName(dir, target), typeOnly })
   }
   function visit(node) {
     if (ts.isImportDeclaration(node)) add(node.moduleSpecifier, node.importClause?.isTypeOnly)
@@ -26,6 +31,13 @@ function importsOf(file, source) {
   }
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest))
   return edges
+}
+
+function productionGraph(dir) {
+  const files = ts.sys.readDirectory(dir, ['.ts', '.tsx', '.mts', '.cts'], ['**/.wrangler/**', '**/node_modules/**'],
+    ['src', 'worker', 'domain'])
+    .filter(file => !/\.(test|spec)\.(tsx?|[mc]ts)$/.test(file))
+  return new Map(files.map(file => [localName(dir, file), importsOf(file, ts.sys.readFile(file), dir)]))
 }
 
 function cyclicEdges(graph) {
@@ -74,6 +86,45 @@ it('allows shared rules and lazy preview loading but rejects imports across runt
   ])
 })
 
+it('checks Vite requests and imports from .mts and .cts files during production discovery', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'splitparty-dependencies-'))
+  try {
+    for (const area of ['src', 'worker/tools', 'domain']) mkdirSync(join(dir, area), { recursive: true })
+    writeFileSync(join(dir, 'src/main.tsx'), `
+      import './style.css'
+      import '../domain/shared'
+      const preview = () => import('./App')
+      import Probe from '../worker/probe.ts?worker'
+      import source from '../worker/policy.ts?raw'
+      import text from '../worker/bare?raw'
+      const tools = () => import('../worker/tools?worker')
+      import './client.mjs'
+      import './legacy.cjs'
+    `)
+    for (const file of ['src/style.css', 'src/App.tsx', 'domain/shared.ts',
+      'worker/probe.ts', 'worker/policy.ts', 'worker/bare.mts', 'worker/tools/index.mts']) {
+      writeFileSync(join(dir, file), '')
+    }
+    for (const file of ['client.mts', 'legacy.cts', 'client.test.mts', 'legacy.spec.cts']) {
+      writeFileSync(join(dir, 'src', file), "import '../worker/policy'")
+    }
+    const graph = productionGraph(dir)
+    expect(crossedBoundaries(graph).sort()).toEqual([
+      'src/client.mts → worker/policy.ts',
+      'src/legacy.cts → worker/policy.ts',
+      'src/main.tsx → worker/bare.mts',
+      'src/main.tsx → worker/policy.ts',
+      'src/main.tsx → worker/probe.ts',
+      'src/main.tsx → worker/tools/index.mts',
+    ])
+    expect(graph.get('src/main.tsx').map(edge => edge.to)).toEqual(expect.arrayContaining([
+      'domain/shared.ts', 'src/App.tsx', 'src/client.mts', 'src/legacy.cts',
+    ]))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('detects cycles through a type re-export and a literal dynamic import', () => {
   const graph = new Map([
     ['src/main.tsx', importsOf(resolve(root, 'src/main.tsx'), `export type { App } from './App'`)],
@@ -86,10 +137,7 @@ it('detects cycles through a type re-export and a literal dynamic import', () =>
 })
 
 it('keeps production modules in their runtime or the shared domain and detects new cycles', () => {
-  const files = ts.sys.readDirectory(root, ['.ts', '.tsx'], ['**/.wrangler/**', '**/node_modules/**'],
-    ['src', 'worker', 'domain'])
-    .filter(file => !/\.(test|spec)\.tsx?$/.test(file))
-  const graph = new Map(files.map(file => [localName(file), importsOf(file, ts.sys.readFile(file))]))
+  const graph = productionGraph(root)
   expect(crossedBoundaries(graph)).toEqual([])
   // #46 tracks these pairs. Remove the corresponding edges when each cycle is broken.
   expect(cyclicEdges(graph)).toEqual(new Set([

@@ -50,8 +50,8 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ### Add an expense
 
-1. [ExpenseForm](src/expenses.tsx) collects the amount, payer and consumers. [LiveExpenseEditor](src/live-expenses.tsx) saves the reviewed input, actor, membership and roster versions and operation key in [the pending attempt](src/expense-attempt.ts). Guest and room scope the storage key. An explicit retry reuses that key. A second purchase gets a new one.
-2. [api.createExpense](src/api.ts) sends the [v5 create protocol](domain/financial-protocol.ts). [mutateExpense](worker/expense-http.ts) validates the input and intent. The guarded [insert](worker/expense-store.ts) and its triggers commit before the optional overview read. [0041](migrations/0041_expense_operations.sql) scopes the key to room and creator.
+1. [ExpenseForm](src/expenses.tsx) collects the amount, payer and consumers. [LiveExpenseEditor](src/live-expenses.tsx) saves the reviewed input, participant ID, membership and roster versions and a fresh `operationId` in [the pending attempt](src/expense-attempt.ts). The storage key stays the same for a given guest and room.
+2. [api.createExpense](src/api.ts) sends the saved `operationId` as the [v5](domain/financial-protocol.ts) `Idempotency-Key`. An explicit retry reuses that ID. A separate purchase gets a new ID. [mutateExpense](worker/expense-http.ts) validates the input and intent. The guarded [insert](worker/expense-store.ts) and its triggers commit before the optional overview read. [0041](migrations/0041_expense_operations.sql) enforces uniqueness per room and creator.
 3. A new purchase returns 201. A skipped insert requires an authorized lookup before a matching replay can return 200. A failed overview read can leave `overview: null` on an acknowledged write. Preserve the distinct recovery paths for uncertain saves and failed refreshes. See [attempts](src/expense-attempt.test.ts) and [browser failures](test/visual/api-expenses-failures.playwright.js).
 
 ## Realtime and scheduled work
