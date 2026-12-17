@@ -1,0 +1,75 @@
+# Running SplitParty tests
+
+Start at the repository root with [Node and npm ci](../README.md#run-locally). Use disposable local data and keep reports outside the checkout. [Test discovery](../CONTRIBUTING.md#test-discovery) covers Vitest and the two TypeScript projects. On Node 22.13–22.17, add `--experimental-strip-types` after `node` for scripts that load TypeScript, including through helpers.
+
+## Build and smoke
+
+[CI](../.github/workflows/ci.yml) runs typecheck, lint and unit tests before these checks. [Release](../scripts/public-release.test.mjs) and [migration](../scripts/public-migrations.test.mjs) tests exercise guards offline.
+
+| Check | Setup |
+| --- | --- |
+| Worker and client | `npm run build`, then `bash scripts/smoke-worker.sh`. The [script](../scripts/smoke-worker.sh) starts Vite preview on loopback port 4173, checks HTTP responses and stops its child on exit. Check that the port is free first. |
+| Public invitations | In a fresh shell set `CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=wrangler.public.example.jsonc` and `SPLITPARTY_PUBLIC_ORIGIN=https://app.splitparty.workers.dev` for both `npm run build` and `bash scripts/smoke-worker.sh --public`. Requests go to local preview. |
+| Browser runs | Rebuild without the public settings. Point `SPLITPARTY_PLAYWRIGHT_PACKAGE` at an installed Playwright package directory with Chromium available. For the language preview group, set `VITE_LANGUAGE_PREVIEW=1` before building. Restore a normal build afterward. |
+
+## Identity and local D1
+
+Run `node test/identity/run.mjs` with **one mode per invocation**. Check that its loopback ports are free. The [runner](identity/run.mjs) currently accepts a matching migration list from `/__ready` even when another process owns the port. It can ignore a typo or select just one of two requested modes. Check which suites actually ran.
+
+| Mode | Ports | What runs |
+| --- | --- | --- |
+| No arguments | 8793, 8794 | Migration replay, HTTP and HTTPS cookie policy, session and recovery races, [profile access](identity/profile-access.mjs), [rooms](identity/rooms.mjs), [expenses](identity/expenses.mjs), [settlements](identity/settlements.mjs), calculator, lifecycle, capacity and admission |
+| `--credential-cleanup-only` | 8798 | [Credential retention and cleanup](identity/credential-cleanup.ts) |
+| `--guest-retention-only` | 8797 | Session rotation and [orphan cleanup](identity/guest-retention.ts) |
+| `--legacy-upgrade-only` | 8793 | Settlement upgrade, [calculator cutover](identity/calculator-cutover.mjs) and [populated allocation upgrade](identity/allocation-upgrade.mjs) |
+| `--lifecycle-only`, `--calculator-only` or `--capacity-only` | 8798 | [Lifecycle](identity/lifecycle.mjs), [calculator](identity/calculator.mjs) or [capacity and admission](identity/capacity.mjs) respectively |
+| `--attempt-output=FILE` | 8795 | Attempt limits and UTC cohorts. Supply a new JSON path. |
+
+CI runs the default suite and each retention mode separately. [Wrangler](identity/wrangler.jsonc) serves [the test Worker](identity/worker.ts). The runner stops its child before removing temporary D1 state. Add cases to the relevant suite and use its existing request helpers. For a new purchase, `send` adds the v5 protocol, guest and roster context and an operation key. Preserve explicit headers for replay and negative cases.
+
+Add `--direct` to use [local workerd](identity/direct-runtime.mjs) without binding the listed ports. This tests cookie decisions on HTTP and HTTPS URLs but skips CLI startup and the TLS handshake. The populated legacy upgrade requires Wrangler and rejects `--direct`.
+
+### Standalone checks
+
+Run `node test/identity/<name>.mjs` separately.
+
+| Name | Proof |
+| --- | --- |
+| [settlement-roster-race](identity/settlement-roster-race.mjs) | Holds the settlement selection while the roster changes, then checks rejection and refreshed retry. Optional JSON path. |
+| [settlement-position](identity/settlement-position.mjs) | Upgrades historical rooms with 101 and 150 expenses and checks ordering, rollback and competing finalizers. |
+| [capacity-plans](identity/capacity-plans.mjs) and [reference-backfill](identity/reference-backfill.mjs) | Compare SQLite plans across migration 0016 and check the 0025 backfill respectively. Pass an output path to the backfill check. |
+
+## Visual scenarios
+
+Run `node test/visual/run.mjs api-settlement-conflicts` after a normal build, or omit the name for all scenarios. [run.mjs](visual/run.mjs) selects exact filename stems, removes duplicates and runs them in filename order. An unknown name rejects the whole selection. Match `VITE_LANGUAGE_PREVIEW` at build and run time for the language and legal checks.
+
+- Add a `<name>.playwright.js` expression accepting `(page, financeHeaders)`. The [finance helper](visual/finance.mjs) supplies request headers. An `api-` prefix opens `/`. Other names open `/#preview`.
+- Each scenario gets its own D1 state, Wrangler and browser. Most use the identity Worker. [Allocation upgrade](visual/api-allocation-upgrade.playwright.js) and [security hardening](visual/api-security-hardening.playwright.js) use the built Worker with populated fixtures. The QR and profile-access cases load jsQR from their output directories.
+- Read `results.json` in the printed directory. A failed case sets a nonzero exit code and later cases still run. The five-minute timer covers the scenario body. Setup and cleanup can take longer. If Windows keeps state locked, check for `cleanup-pending.json`.
+- The report currently drops returned measurements, including [interaction states](visual/interaction-states.playwright.js). An uncaught browser error can leave a passing result. Check page errors separately from Node unhandled rejections.
+
+## Realtime
+
+Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Its `close()` stops sockets, the proxy and Miniflare. Call it in teardown. A startup failure before the runtime is returned can skip disposal.
+
+| Environment | Entry points under [test/realtime](realtime) |
+| --- | --- |
+| Local API, no client build | `api` checks HTTP upgrade rejections, delivery and costs. Run it again with `SPLITPARTY_FIVE_ROOMS=1` to replace the normal workload with capacity checks. `closing` covers retained sockets, capacity refusals after a successful upgrade and hibernation. Check meter coverage and reported limitations even on a pass. |
+| DOM, no client build | `dom` needs jsdom or `SPLITPARTY_DOM_PACKAGE` pointing to that package. **Currently blocked** during mount. The [in-memory bundle](realtime/dom.mjs) leaves `import.meta.env` undefined when [language setup](../src/language.tsx) reads `VITE_LANGUAGE_PREVIEW`. |
+| Normal build and Chromium | `browser`, `activity`, `draft-roster`, `expense-departure-create`, `expense-departure-edit`. Run draft-roster without alternate assets to include the [picker fixture](realtime/expense-picker-component.mjs). |
+| Headed browser | `focus` uses native Edge or `SPLITPARTY_BROWSER_EXECUTABLE`. For a separate manual hidden-tab check, set `SPLITPARTY_MANUAL=1` on `browser` and follow its prompts. |
+| Language preview build and Chromium | `expense-departure-mobile`, `expense-leave`, `expense-offline`, `expense-recovery`, `expense-reload`, `room-layout`, `rounding`. Set `SHOTS` to an existing directory for layout or rounding screenshots. |
+
+For `api`, `closing`, `dom` and `browser`, the optional first argument is a JSON path. For `activity`, `draft-roster` and the three `expense-departure-*` scripts it selects alternate client assets with the current Worker.
+
+For [paired rollback](realtime/expense-reload.mjs), build both the current client and a separate [5a51104](https://github.com/AltPerson/splitparty/tree/5a51104aa39667fad99e826e6c1489ab3b5b2686) checkout with `VITE_LANGUAGE_PREVIEW=1`. Set `SPLITPARTY_V4_SOURCE` to the absolute path of that checkout outside this tree. That check swaps Worker and client while keeping the origin and D1.
+
+## Historical probes
+
+Match the source revision, fixture and measurement window before comparing costs. Keep setup purchases outside measured requests. Script names below are relative to [test/identity](identity).
+
+- **Room budgets.** `run.mjs --budget-output=FILE` uses 8799 or 8797 with `--small-fixtures`. [capacity.mjs](identity/capacity.mjs) owns fixture selection, refresh strategy and cadence. With `--small-fixtures`, the current Worker fails the historical edit diagnostic count. Adding `--coordinated` reaches a stale session-write expectation. [capacity-model.mjs](identity/capacity-model.mjs) consumes small, boundary and attempt traces. `pass3-results.py` and `pass4-results.py` expect matched 11-fixture traces from `--all-fixtures --selection-sizes` across burst, paused and split cadences.
+- **References.** `run.mjs --reference-output=FILE` uses 8845. Its 100-purchase setup stops at purchase 51 with `409 expense_limit_reached`. `--baseline` changes the read and `--edit-probes` adds edit cases. Both reference and budget modes accept `--without-reference-index` and a port override via `SPLITPARTY_BENCHMARK_PORT`.
+- **Lifecycle.** `node test/identity/beta-lifecycle.mjs . FILE access` runs the current [final-room checks](identity/final-room-access.mjs) from a clean checkout. The historical `ordinary`, `boundary`, `matched`, `deletion` and [guards](identity/beta-budget-checks.mjs) paths still use v4 purchase setup. Boundary runs with viewers bundle [lifecycle-worker.ts](realtime/lifecycle-worker.ts) for live connections. [free-only-report.py](identity/free-only-report.py) needs archived traces and matching source hashes.
+- **HTTP comparisons.** `history-meter.mjs`, `expense-noop-probe.mjs`, `freshness-probe.mjs`, `quota-profile.mjs`, `reference-matrix.mjs` and `free-profile-sync-cost.mjs` depend on historical purchase behavior. The [metered browser fixture](identity/metered-browser.mjs) starts Wrangler on a supplied port with its own D1 and a copy of the built client. Stop that instance yourself. Both this fixture and `free-profile-sync-cost.mjs` leave temporary state behind. After their processes exit, clean up only the directories created by your run.
+- **Schema experiments.** `calculation-matrix.mjs` and `profile-access-compat.mjs` compare source variants. `reference-alternatives.mjs`, `reference-maintenance.mjs` and `capacity-reference-probe.py` exercise alternate reference layouts. `allowance-layout-spike.mjs`, `audit-layout-spike.mjs` and `session-layout-spike.mjs` compare earlier schemas.
