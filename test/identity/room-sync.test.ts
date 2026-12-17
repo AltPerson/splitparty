@@ -110,10 +110,12 @@ async function makeFixture(through = Infinity) {
       VALUES (?, ?, ?, ?, ?, unixepoch(), unixepoch())`).run(id, room, guest, name, name.toLowerCase())
     return { id }
   }
+  function ownerExpenseScope() {
+    return { room: room.id, actor: room.participant_id, session: owner, intent: intent() }
+  }
   async function addExpense(fields = input) {
     const result = await createExpense(db, {
-      room: room.id, actor: room.participant_id, session: owner, intent: intent(),
-      input: fields, operationId: crypto.randomUUID(), operationHash: 'a'.repeat(64),
+      ...ownerExpenseScope(), input: fields, operationId: crypto.randomUUID(), operationHash: 'a'.repeat(64),
     })
     if (result.kind !== 'created') throw new Error(`Fixture expense failed: ${result.kind}`)
     return result.expense
@@ -130,7 +132,7 @@ async function makeFixture(through = Infinity) {
   // Record only the statements attempted by the scenario, excluding fixture setup.
   executedSql.length = 0
   return {
-    hooks, executedSql, seedRoom, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession,
+    hooks, executedSql, seedRoom, ownerExpenseScope, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession,
     later, outsider, invitation, input, revision, roster, intent,
     get now() { return now },
     advance: (seconds: number) => { now += seconds },
@@ -238,19 +240,27 @@ it('advances only committed expense changes, preserving no-op, stale-revision an
   const before = f.revision()
   const expense = await f.addExpense()
   expect(f.revision()).toBe(before + 1)
-  const unchanged = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
-    f.owner, f.intent(), f.input)
+  const unchanged = await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: expense.id, expectedRevision: 1,
+    kind: 'edit', input: f.input,
+  })
   expect(unchanged).toMatchObject({ kind: 'unchanged', expense: { id: expense.id, revision: 1 } })
   expect(f.revision()).toBe(before + 1)
-  const updated = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
-    f.owner, f.intent(), { ...f.input, amount: 15_000 })
+  const updated = await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: expense.id, expectedRevision: 1,
+    kind: 'edit', input: { ...f.input, amount: 15_000 },
+  })
   expect(updated).toMatchObject({ kind: 'applied', expense: { id: expense.id, revision: 2 } })
   expect(f.revision()).toBe(before + 2)
-  const stale = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
-    f.owner, f.intent(), { ...f.input, amount: 16_000 })
+  const stale = await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: expense.id, expectedRevision: 1,
+    kind: 'edit', input: { ...f.input, amount: 16_000 },
+  })
   expect(stale).toMatchObject({ kind: 'rejected', current: { id: expense.id, revision: 2 } })
   expect(f.revision()).toBe(before + 2)
-  await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 2, f.owner, f.intent())
+  await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: expense.id, expectedRevision: 2, kind: 'delete',
+  })
   expect(f.revision()).toBe(before + 3)
 
   f.sqlite.exec('BEGIN')
@@ -381,8 +391,13 @@ it('backfills a retained edited and deleted expense on upgrade', async () => {
   const f = await makeFixture(34)
   try {
     const item = (await f.legacyExpense())!
-    await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent(),{...f.input,amount:15000})
-    await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,2,f.owner,f.intent())
+    await changeExpense(f.db, {
+      ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1,
+      kind: 'edit', input: { ...f.input, amount: 15_000 },
+    })
+    await changeExpense(f.db, {
+      ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 2, kind: 'delete',
+    })
     const previous = f.revision()
     f.sqlite.exec(readFileSync('migrations/0035_room_expense_sync.sql','utf8'))
     expect(f.revision()).toBe(previous)
@@ -411,7 +426,9 @@ it('restricts single-step expense reuse to the authorized current viewer and a c
   expect(await read(base)).toMatchObject({ viewer:f.member.id, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
   expect(await read(base-1)).toBeNull()
   expect(await readExpenseChange(f.db,f.room.id,f.outsider,base)).toBeNull()
-  await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent())
+  await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1, kind: 'delete',
+  })
   expect(await read(base+1)).toMatchObject({change:{id:item.id,deletedAt:f.now},expenseUsage:{additions:1,edits:0}})
   await addUnclaimed(f.db,f.room.id,f.owner,{display:'Reserved',normalized:'reserved'},f.now,0)
   const start = f.revision()
@@ -439,10 +456,15 @@ it('reuses one expense revision only when every cached free-profile permission s
   expect(await read(base,'01')).toMatchObject({change:{id:item.id}})
   expect(await read(base,'10')).toBeNull()
   expect(await readExpenseChange(f.db,f.room.id,f.outsider,base,'01')).toBeNull()
-  await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent(),{...input,amount:18300})
+  await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1,
+    kind: 'edit', input: { ...input, amount: 18_300 },
+  })
   expect(await read(base+1,'01')).toMatchObject({change:{id:item.id,amount:18300}})
   expect(await read(base,'01')).toBeNull()
-  await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,2,f.owner,f.intent())
+  await changeExpense(f.db, {
+    ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 2, kind: 'delete',
+  })
   expect(await read(base+2,'01')).toBeNull()
   expect(await read(base+2,'11')).toMatchObject({change:{id:item.id,deletedAt:f.now}})
   f.advance(86400)
@@ -551,13 +573,29 @@ it('upgrades populated 0040, accepts legacy inserts and protects the original op
        allocation_policy,?,? FROM expenses WHERE id=?`)
     expect(() => insert.run(crypto.randomUUID(),null,original.operation_hash,item.id)).toThrow(/CHECK/)
     expect(() => insert.run(crypto.randomUUID(),crypto.randomUUID(),null,item.id)).toThrow(/CHECK/)
-    await changeExpense(f.db,f.room.id,item.id,f.room.participant_id,1,f.owner,f.intent())
+    await changeExpense(f.db, {
+      ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1, kind: 'delete',
+    })
     f.sqlite.exec('PRAGMA recursive_triggers=OFF')
     expect(() => insert.run(crypto.randomUUID(),original.operation_id,original.operation_hash,item.id))
       .toThrow(/expense_replacement_forbidden/)
     expect(pair()).toEqual(original)
     expect(f.sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   } finally { f.sqlite.close() }
+})
+
+it('rejects a PATCH with only a revision without deleting or signaling the expense', async () => {
+  const { id } = await fixture.addExpense()
+  const { detail, notify } = expenseRequests()
+  const before = fixture.revision()
+
+  const response = await detail(id, 'PATCH', { expectedRevision: 1 })
+  expect(response.status).toBe(400)
+  expect(await response.json()).toEqual({ error: { code: 'invalid_body' } })
+  expect(fixture.revision()).toBe(before)
+  expect(fixture.sqlite.prepare('SELECT revision, deleted_at FROM expenses WHERE id=?').get(id))
+    .toEqual({ revision: 1, deleted_at: null })
+  expect(notify).not.toHaveBeenCalled()
 })
 
 it('signals applied edits, canonical no-ops and deletion, but skips reads and refused edits', async () => {
@@ -602,8 +640,11 @@ it('returns the receipt while the notification is pending and schedules nothing 
   const created = await post({ waitUntil })
   expect(created.status).toBe(201)
   expect(waitUntil).toHaveBeenCalledOnce()
+  const scheduled = waitUntil.mock.calls[0][0]
+  const pending = Symbol('pending')
+  expect(await Promise.race([scheduled, pending])).toBe(pending)
   finish(new Response(null, { status: 204 }))
-  await waitUntil.mock.calls[0][0]
+  await scheduled
 
   const replay = await post({ waitUntil })
   expect(replay.status).toBe(200)

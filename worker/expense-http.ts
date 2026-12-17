@@ -106,16 +106,20 @@ async function mutateExpense(write: ExpenseWrite) {
   const { participant_id: actor } = member
   const expectedRevision = data.expectedRevision
   if (!positiveInteger(expectedRevision)) return apiError(400, 'invalid_body')
-  let input: expenses.ExpenseInput | undefined
   const { impactDigest: confirmed } = data
   if (confirmed !== undefined && (typeof confirmed !== 'string' || !/^[a-f0-9]{64}$/.test(confirmed))) return apiError(400, 'invalid_body')
   const keys = ['expectedRevision', ...(confirmed ? ['impactDigest'] : [])]
+  let change: expenses.ExpenseChange
   if (request.method === 'PATCH') {
-    input = expenseInput(data)
+    const input = expenseInput(data)
     if (!input || !exactKeys(data, ...keys, ...expenseFields)) return apiError(400, 'invalid_body')
-  } else if (!exactKeys(data, ...keys)) {
-    return apiError(400, 'invalid_body')
+    change = { kind: 'edit', input }
+  } else {
+    if (request.method !== 'DELETE' || !exactKeys(data, ...keys)) return apiError(400, 'invalid_body')
+    change = { kind: 'delete' }
   }
+
+  const { input } = change
   const { results: roster } = await expenseImpactRoster(db, room, session)
   if (!roster.length) return apiError(404, 'room_not_found')
   if (roster[0].roster_version !== intent.rosterVersion) return apiError(409, 'membership_changed')
@@ -164,7 +168,9 @@ async function mutateExpense(write: ExpenseWrite) {
   } else if (confirmed && snapshot?.revision === expectedRevision && snapshot.deletedAt === null && snapshot.settlementRoundId === null) {
     return apiError(409, 'membership_changed')
   }
-  const result = await expenses.changeExpense(db, room, route.id, actor, expectedRevision, session, intent, input)
+  const result = await expenses.changeExpense(db, {
+    room, expenseId: route.id, actor, expectedRevision, session, intent, ...change,
+  })
   if (result.kind !== 'rejected') {
     // A canonical no-op still signals the room. The Durable Object suppresses unchanged revisions.
     const response = await expenseReceipt(write, expenses.expenseRecoveryView(result.expense), 200)
