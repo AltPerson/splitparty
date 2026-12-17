@@ -33,10 +33,12 @@ async function makeFixture(through = Infinity) {
       'INSERT INTO guest_retention_cutover VALUES (1,unixepoch())')
   }
   const hooks: { beforeFirst?: (sql: string) => Promise<void> } = {}
+  const executedSql: string[] = []
   class Statement {
     constructor(readonly sql: string, readonly values: SQLInputValue[] = []) {}
     bind(...values: SQLInputValue[]) { return new Statement(this.sql, values) }
     execute() {
+      executedSql.push(this.sql)
       const results = sqlite.prepare(this.sql).all(...this.values)
       const changes = Number(sqlite.prepare('SELECT changes() AS n').get()?.n)
       return { results, success: true, meta: { changes } }
@@ -113,9 +115,11 @@ async function makeFixture(through = Infinity) {
         room.participant_id, room.participant_id, newAllocationPolicy)
     return { id, amount: input.amount }
   }
+  // Record only the statements attempted by the scenario, excluding fixture setup.
+  executedSql.length = 0
   return {
-    hooks, seedRoom, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession, later, outsider,
-    invitation, input, revision, roster, intent,
+    hooks, executedSql, seedRoom, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession,
+    later, outsider, invitation, input, revision, roster, intent,
     get now() { return now },
     advance: (seconds: number) => { now += seconds },
   }
@@ -135,25 +139,52 @@ function requestRoom(session: Session, dailyLimit: number) {
   })
 }
 
-it('returns the committed receipt without a follow-up read', async () => {
-  fixture.hooks.beforeFirst = async () => { throw new Error('Unexpected read after creation') }
+const roomInsert = expect.stringMatching(/^INSERT INTO rooms\b/)
+const creationStatements = [
+  roomInsert,
+  expect.stringMatching(/^INSERT INTO participants\b/),
+  expect.stringMatching(/^INSERT INTO room_invitations\b/),
+]
+
+it('returns the committed receipt using only the three creation writes', async () => {
   const response = await requestRoom(fixture.outsider, 5)
+  expect(fixture.executedSql).toEqual(creationStatements)
   expect(response.status).toBe(201)
   expect(await response.json()).toMatchObject({
     room: { name: 'Another room', currency: 'UAH', createdAt: fixture.now, isOrganizer: true },
   })
 })
 
+it.each(['trigger', 'legacy unique index'])('returns 409 directly for an active owner via the %s', async guard => {
+  const { sqlite, owner } = fixture
+  sqlite.prepare('DELETE FROM room_creator_cooldowns WHERE guest_id=?').run(owner.guestId)
+  if (guard === 'legacy unique index') {
+    sqlite.exec(`DROP TRIGGER active_owned_room_limit;
+      CREATE UNIQUE INDEX one_active_created_room ON rooms (organizer_guest_id)
+      WHERE closed_at IS NULL AND deleted_at IS NULL`)
+  }
+
+  const response = await requestRoom(owner, 5)
+  expect(fixture.executedSql).toEqual([roomInsert])
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: { code: 'active_room_exists' } })
+})
+
+it('propagates an unknown invitation failure to the room error boundary without rereading', async () => {
+  fixture.sqlite.exec(`CREATE TRIGGER fail_invitation BEFORE INSERT ON room_invitations
+    BEGIN SELECT RAISE(ABORT, 'fixture invitation failure'); END`)
+  await expect(requestRoom(fixture.outsider, 5)).rejects.toThrow('fixture invitation failure')
+  expect(fixture.executedSql).toEqual(creationStatements)
+})
+
 // The fixture owner just created the only room. A limit of one also exhausts shared capacity.
 it('keeps the personal 429 if the cooldown ends before the allowance read', async () => {
   const { hooks, sqlite, owner } = fixture
-  const reads: string[] = []
-  hooks.beforeFirst = async sql => {
-    reads.push(sql)
+  hooks.beforeFirst = async () => {
     sqlite.prepare('UPDATE room_creator_cooldowns SET expires_at=unixepoch() WHERE guest_id=?').run(owner.guestId)
   }
   const response = await requestRoom(owner, 5)
-  expect(reads).toEqual([expect.stringContaining('room_creator_cooldowns')])
+  expect(fixture.executedSql).toEqual([roomInsert, expect.stringContaining('room_creator_cooldowns')])
   expect(response.status).toBe(429)
   expect(await response.json()).toEqual({ error: { code: 'room_day_used' } })
   expect(response.headers.get('Retry-After')).toBe('0')
@@ -161,24 +192,22 @@ it('keeps the personal 429 if the cooldown ends before the allowance read', asyn
 
 it('keeps the shared 429 if capacity resets after the session recheck', async () => {
   const { hooks, sqlite } = fixture
-  const reads: string[] = []
   hooks.beforeFirst = async sql => {
-    reads.push(sql)
     if (sql.includes('room_creation_days')) sqlite.exec('DELETE FROM room_creation_days')
   }
   const response = await requestRoom(fixture.owner, 1)
-  expect(reads).toEqual([expect.stringContaining('guest_sessions'), expect.stringContaining('room_creation_days')])
+  expect(fixture.executedSql).toEqual([
+    ...creationStatements, expect.stringContaining('guest_sessions'), expect.stringContaining('room_creation_days'),
+  ])
   expect(response.status).toBe(429)
   expect(await response.json()).toEqual({ error: { code: 'room_creation_budget' } })
   expect(response.headers.get('Retry-After')).toBe('0')
 })
 
 it('returns 401 without reading shared capacity if the session expired before the insert', async () => {
-  const reads: string[] = []
   fixture.advance(3600)
-  fixture.hooks.beforeFirst = async sql => { reads.push(sql) }
   const response = await requestRoom(fixture.outsider, 5)
-  expect(reads).toEqual([expect.stringContaining('guest_sessions')])
+  expect(fixture.executedSql).toEqual([...creationStatements, expect.stringContaining('guest_sessions')])
   expect(fixture.sqlite.prepare('SELECT id FROM rooms').all()).toEqual([{ id: fixture.room.id }])
   expect(response.status).toBe(401)
   expect(await response.json()).toEqual({ error: { code: 'session_required' } })
@@ -187,6 +216,7 @@ it('returns 401 without reading shared capacity if the session expired before th
 it('returns 401 if the guest loses access between a cooldown rejection and the allowance read', async () => {
   fixture.hooks.beforeFirst = async () => { fixture.advance(3600) }
   const response = await requestRoom(fixture.owner, 5)
+  expect(fixture.executedSql).toEqual([roomInsert, expect.stringContaining('room_creator_cooldowns')])
   expect(response.status).toBe(401)
   expect(await response.json()).toEqual({ error: { code: 'session_required' } })
 })

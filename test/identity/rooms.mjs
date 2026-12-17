@@ -116,13 +116,16 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
 
   const forcedCode = { 'X-Test-Room-Code': alphaCode.replace('-', '') }
   const createBeta = post(otherOwner, { name: '  Other   room  ', displayName: 'Organizer', currency: 'EUR' })
+  const beforeCollisions = await creationCount()
   await expectError(rooms, 500, 'room_operation_failed', {
     ...createBeta, headers: { ...forcedCode, 'X-Test-Room-Code-Collisions': '4' },
   })
   assert.deepEqual(await state(), persisted, 'Exhausted code collisions left partial rows')
+  assert.equal(await creationCount(), beforeCollisions, 'Exhausted code collisions spent shared capacity')
   const second = await json(rooms, 201, {
     ...createBeta, headers: { ...forcedCode, 'X-Test-Room-Code-Collisions': '3' },
   })
+  assert.equal(await creationCount(), beforeCollisions + 1, 'Only the successful attempt should count')
   assert.match(second.joinCode, codePattern)
   assert.notEqual(second.joinCode, alphaCode)
   const beta = second.room

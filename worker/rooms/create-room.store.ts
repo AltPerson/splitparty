@@ -16,6 +16,7 @@ export type CreateRoomInput = {
 type CreateRoomResult =
   | { kind: 'created'; room: Membership & Invitation }
   | { kind: 'personal_limit' }
+  | { kind: 'owner_conflict' }
   | { kind: 'not_inserted' }
 
 export async function createRoom(db: D1Database, input: CreateRoomInput): Promise<CreateRoomResult> {
@@ -54,7 +55,12 @@ export async function createRoom(db: D1Database, input: CreateRoomInput): Promis
   try {
     return await withRoomCode(insert)
   } catch (error) {
-    if (error instanceof Error && error.message.includes('room_day_used')) return { kind: 'personal_limit' }
+    if (!(error instanceof Error)) throw error
+    const { message } = error
+    if (message.includes('room_day_used')) return { kind: 'personal_limit' }
+    if (message.includes('active_room_exists') || message.includes('UNIQUE constraint failed: rooms.organizer_guest_id')) {
+      return { kind: 'owner_conflict' }
+    }
     throw error
   }
 }

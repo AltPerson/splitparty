@@ -39,6 +39,8 @@ export async function handleCreateRoom({ db, session, url, data, dailyLimit }: C
   switch (result.kind) {
     case 'created':
       return reply({ room: roomView(result.room), ...invitationView(url, result.room) }, 201)
+    case 'owner_conflict':
+      return apiError(409, 'active_room_exists')
     case 'personal_limit': {
       const allowance = await roomAllowance(db, session)
       if (!allowance) return apiError(401, 'session_required')
