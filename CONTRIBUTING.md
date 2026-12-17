@@ -2,6 +2,78 @@
 
 Work on the application from `master`. Start with [the local setup](README.md#run-locally) and [working agreements](AGENTS.md). Run commands from the repository root after `npm ci`. Use disposable local data.
 
+## Find a screen
+
+[index.html](index.html) loads [main.tsx](src/main.tsx). `Routes` handles location changes, history and navigation feedback. For a live page follow [RealApp](src/real-app.tsx) into the named component below. Check the examples with `node test/visual/run.mjs <name>`.
+
+| Location or action | Follow the data | Example check |
+| --- | --- | --- |
+| `/` and `/#my-rooms` | [Landing](src/room-entry.tsx) → `Memberships`, `FormerRooms` and `RoomCreationLimits`. Session verification gates the room list. Global availability and the guest’s daily allowance are separate reads. | `api-beta-room-daily-creation` |
+| `/create` | [Entry](src/participants.tsx) → `CreateRoom`. The form reads the selected [currency](domain/room-currency.ts) and validates the [names](domain/room-names.ts). | `api-room-entry-network` |
+| `/join` and `/#return-<id>` | `JoinRoom` accepts a guest-scoped code draft or a preview from `LinkEntry`. Ordinary joins use [JoinPreview](src/join-preview.tsx). Returning members get a separate confirmation. `ProfileInvitationEntry` handles profile links. | `api-invitation-preview` |
+| `/rooms/:id` | `RealRoom` reads the active snapshot. `RoomShell` composes [expenses](src/live-expenses.tsx), [people and membership actions](src/room-management.tsx), rename, delete and `RoomInvitation` with [QR sharing](src/share-qr.tsx). | `api-room-management` |
+| Expense editor and history | [LiveExpenseEditor](src/live-expenses.tsx) opens [ExpenseForm](src/expenses.tsx). [LiveSettlementDialog and LiveSettlementHistory](src/live-settlements.tsx) own selection, confirmation and round detail. | `api-expense-optimization`, `api-settlement-conflicts` |
+| `/#calculations-<id>` and `/rooms/:id/settlements` | [LiveCalculations](src/live-calculations.tsx) opens over the landing page. The in-room view uses the combined room snapshot. Both use [calculation views](src/calculations.tsx). | `api-calculation-reuse` |
+| `/recover` and `/connect` | [RecoveryDialog and RecoveryPrompt](src/recovery.tsx) issue or redeem access. The prompt covers an inert landing page. Keep secrets in the fragment. [Status checks](src/recovery-session-status.ts) detect a transferred session. | `api-profile-access`, `api-recovery-session-status` |
+| `/#guide`, `/#privacy`, `/#terms` | [Guide](src/guide.tsx), [privacy](src/privacy.tsx) and [terms](src/terms.tsx) load on demand. A direct link replaces the screen. Opening from the footer preserves the underlying page. | `api-legal-notices` |
+| `/#preview` | `demoModes` in [main.tsx](src/main.tsx) selects [App](src/App.tsx) on the root path. Follow `#walkthrough/start`, `#welcome`, `#join`, `#participants`, `#expenses`, `#examples/debts` and the closed, empty, recovery, loading and error examples. [demo.ts](src/demo.ts) supplies fixtures. `App` owns local edits and saves new expenses only in walkthrough mode. | `product-walkthrough` |
+
+[Language](src/language.tsx), [sheets and icons](src/ui.tsx) and [notifications](src/notifications.tsx) span screens. Start with the stylesheet imports in [main.tsx](src/main.tsx) before changing layout. Exercise `api-room-layout`, `api-sheet-swipe`, `api-text-scaling` and `interaction-states`.
+
+## From the client to D1
+
+[guest-session.ts](src/guest-session.ts) owns guest-scoped keys and rejects late results across recovery, abort or identity changes. [api.ts](src/api.ts) owns the HTTP transport, response validation and `ApiError`. [RealRoom](src/real-app.tsx) uses `olderRoomSnapshot` and [sameRoomViewer](src/api.ts) to avoid applying stale receipts or sharing history across memberships.
+
+[Local](wrangler.jsonc) and [staging](wrangler.staging.example.jsonc) send API requests to [worker/index.ts](worker/index.ts). [Public](wrangler.public.example.jsonc) runs [worker/public.ts](worker/public.ts) first. It handles transport headers, assets and localized `/join` previews, then delegates API requests and scheduled events. See [public entry tests](worker/public.test.ts) and the [localized invitation smoke check](test/README.md#build-and-smoke).
+
+In the table, paths are relative to `/api`. `R` stands for `/rooms/:id`. Follow each handler through [request guards](worker/http-security.ts) and [session resolution](worker/guest-http.ts) to the store. Check renewal per caller. A status read, an explicit activity and an admission write have different effects.
+
+| Routes | Handler → storage | Proof |
+| --- | --- | --- |
+| `GET /health` and unknown paths | [dispatch](worker/index.ts) returns health, method errors or 404. | [Worker](worker/index.test.ts) |
+| `GET/POST/DELETE /session`, `GET /session/status`, `POST/DELETE /recovery`, `POST /recovery/redeem` | [guest-http](worker/guest-http.ts) → [guest-store](worker/guest-store.ts) and [session rotation](worker/session-rotation.ts) | [Identity](test/identity/run.mjs) |
+| `GET/POST/DELETE /profile-access`, `POST /profile-access/preview` and `/profile-access/redeem`, `GET /profile-access/status` | Same guest handler and store. [Access rules](domain/profile-access.ts) define purposes and receivers. | [Profile access](test/identity/profile-access.mjs) |
+| `GET/POST /rooms`, `GET /rooms/:id`, `GET /rooms/availability`, `/rooms/allowance` and `/rooms/former` | [room-http](worker/room-http.ts) → [room-store](worker/room-store.ts). Availability precedes authentication. Former rooms come from [calculation-store](worker/calculation-store.ts). | [Rooms](test/identity/rooms.mjs), [capacity](test/identity/capacity.mjs) |
+| `POST /invitations/preview`, `/invitations/join`, `/invitations/restore`, `GET R/invitation`, `POST R/profile-invitation` | Room handler and store → [code throttling](worker/room-code-rate-limit.ts) and [preview policy](domain/invitation-preview.ts) | [Invitations](test/visual/api-invitation-preview.playwright.js) |
+| `POST R/participants`, `R/membership`, `R/remove-profile`, `R/rename-profile`, `R/rename` and `GET/POST R/delete` | Room handler and store. Delete can return 202 while [cleanup](worker/room-cleanup.ts) is pending. | [Lifecycle](test/identity/lifecycle.mjs) |
+| `GET/POST R/expenses` and `GET/PATCH/DELETE R/expenses/:id` | [expense-http](worker/expense-http.ts) → [expense-store](worker/expense-store.ts). `activeExpenseSnapshot` batches the active list with room details and optional history and personal data. | [Expenses](test/identity/expenses.mjs), [history reuse](src/history-cache.test.ts) |
+| `GET/POST R/settlements`, `GET R/settlements/pending`, `POST R/settlements/preview` and `GET R/settlements/:id` | [settlement-http](worker/settlement-http.ts) → [settlement-store](worker/settlement-store.ts). Preview is a read. Finalization rechecks selection and organizer authority after the first batch. | [Settlements](test/identity/settlements.mjs), [race](test/identity/settlement-roster-race.mjs) |
+| `GET R/calculations` | [calculation-http](worker/calculation-http.ts) → [calculation-store](worker/calculation-store.ts) and [allocation](domain/settlement.ts). Former members retain scoped reads. `balances`, `summary`, `personal`, `payments` and `payment-history` return 410. | [Calculator](test/identity/calculator.mjs) |
+
+The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` currently have only [contract-test callers](src/api.test.ts). Their Worker routes remain externally callable. The [guest handler](worker/guest-http.ts) also calls a separate `revokeAccess` store function.
+
+### Create a room
+
+1. `submit` in [Entry](src/participants.tsx) locks submission and validates the names and currency. [CreateRoom](src/real-app.tsx) ensures a session and checks existing memberships. [api.createRoom](src/api.ts) sends the room name, display name and currency and checks the membership and invitation receipt.
+2. [handleRoom](worker/room-http.ts) validates the request. [createRoom](worker/room-store.ts) checks session and daily capacity inside the insert. Room, organizer and invitation commit as one D1 batch. `withRoomCode` retries join-code collisions. The [personal cooldown](migrations/0031_local_beta_room_creation_cooldown.sql) also applies.
+3. On success, invalidate memberships, allowance and availability. Only the current guest on the same page gets redirected. After a lost response, `useEntryReconciliation` shares the membership reread with join. This costs a read but avoids a blind second POST. See [lost receipts](test/visual/api-room-entry-network.playwright.js) and [stale reads](test/visual/api-membership-refresh-race.playwright.js).
+
+### Add an expense
+
+1. [ExpenseForm](src/expenses.tsx) collects the amount, payer and consumers. [LiveExpenseEditor](src/live-expenses.tsx) saves the reviewed input, participant ID, membership and roster versions and a fresh `operationId` in [the pending attempt](src/expense-attempt.ts). The storage key stays the same for a given guest and room.
+2. [api.createExpense](src/api.ts) sends the saved `operationId` as the [v5](domain/financial-protocol.ts) `Idempotency-Key`. An explicit retry reuses that ID. A separate purchase gets a new ID. [mutateExpense](worker/expense-http.ts) validates the input and intent. The guarded [insert](worker/expense-store.ts) and its triggers commit before the optional overview read. [0041](migrations/0041_expense_operations.sql) enforces uniqueness per room and creator.
+3. A new purchase returns 201. A skipped insert requires an authorized lookup before a matching replay can return 200. A failed overview read can leave `overview: null` on an acknowledged write. Preserve the distinct recovery paths for uncertain saves and failed refreshes. See [attempts](src/expense-attempt.test.ts) and [browser failures](test/visual/api-expenses-failures.playwright.js).
+
+## Realtime and scheduled work
+
+- [Room sync](worker/room-sync.ts) handles `GET /api/rooms/:id/live` before regular dispatch. It validates the WebSocket origin and guest, then connects to the per-room Durable Object. [Subscriber checks](worker/room-sync-store.ts) reauthorize without renewal. Fan-out precedes checkpointing. After loading the checkpoint, the alarm rearms before D1 reconciliation so it can repair missed signals. See [Worker](worker/room-sync.test.ts), [D1](test/identity/room-sync.test.ts) and [socket tests](test/realtime/api.mjs).
+- `notifyRoomAfterResponse` signals successful room changes. Join and restore take the room ID from the receipt. An expense-create replay skips the signal. An accepted no-op edit still calls the Durable Object. An unchanged revision produces no `changed` event. Notification failure cannot undo a write. Follow [the client controller](src/room-sync.ts) → [refreshRoomViews](src/use-room-sync.tsx) → [activity](src/room-activity.ts). Exercise `api-sync-recovery`.
+- Every five minutes [scheduled](worker/index.ts) awaits [room cleanup](worker/room-cleanup.ts), then [credential cleanup](worker/credential-cleanup.ts) and [orphan cleanup](worker/guest-cleanup.ts). A room cleanup exception stops this run. The latter two failures are caught separately. See the [retention runs](test/README.md#identity-and-local-d1) and [expiry policy](worker/retention-policy.ts).
+
+## Changing dependencies
+
+Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
+
+[Dependency tests](scripts/dependencies.test.mjs) check relative TypeScript imports, re-exports and literal dynamic imports. Remove the corresponding test entries when breaking these cycles.
+
+| Existing cycle | What to separate |
+| --- | --- |
+| [ui](src/ui.tsx) ↔ [notifications](src/notifications.tsx) | Both directions load at runtime. `Sheet` registers with notifications, which imports `Icon`. |
+| [real-app](src/real-app.tsx) ↔ [recovery](src/recovery.tsx) | Recovery imports `ReportFailure` as a type only. |
+| [expense-store](worker/expense-store.ts) ↔ [settlement-store](worker/settlement-store.ts) | Expenses use round queries and projections. Settlements import only the `ExpenseRow` type from expenses. |
+
+The live entry loads [demo.ts](src/demo.ts) through shared formatting, people and art imports even though [App.tsx](src/App.tsx) is lazy. Check the built entry as well as the import graph when separating these paths.
+
 ## Test discovery
 
 | Check | What it tells you |
