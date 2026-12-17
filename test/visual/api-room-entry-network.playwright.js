@@ -8,6 +8,7 @@ async (page) => {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: true })
   const rooms = base + '/api/rooms'
+  const guestName = 'Мая'
 
   async function loseWriteResponse(route) {
     const committed = await route.fetch()
@@ -91,6 +92,57 @@ async (page) => {
     check(reads === 3 && writes === 0 && await submit.isDisabled(), 'A fresh preflight finds the room and prevents a second creation')
   }
 
+  async function checkWrongRoomOnRestore(tab) {
+    const roomPath = new globalThis.URL(tab.url()).pathname
+    const detail = base + '/api' + roomPath
+    const { room } = await (await tab.request.get(detail)).json()
+    const left = await tab.request.post(detail + '/membership', {
+      headers: { Origin: base },
+      data: { action: 'leave', actorVersion: room.membershipVersion, rosterVersion: room.rosterVersion },
+    })
+    check(left.status() === 200, 'The joined participant leaves before returning')
+
+    const returnUrl = base + '/#return-' + room.id
+    const [before] = await Promise.all([tab.waitForResponse(rooms), tab.goto(returnUrl)])
+    check(before.ok() && !(await before.json()).rooms.some(item => item.id === room.id),
+      'The active room list excludes the departed participant’s room')
+    const guestId = before.request().headers()['x-expected-guest-id']
+    const restore = role(tab, 'button', 'Повернутися як ' + guestName)
+    let restores = 0
+    await tab.route(base + '/api/invitations/restore', async route => {
+      restores++
+      check(guestId && route.request().headers()['x-expected-guest-id'] === guestId,
+        'Restore belongs to the guest who opened the return screen')
+      const response = await route.fetch()
+      const receipt = await response.json()
+      check(response.status() === 200 && receipt.roomId === room.id && receipt.participantId === room.participantId,
+        'The Worker restores the original participant')
+      // Keep a valid receipt shape so only the comparison with the preview can reject it.
+      await route.fulfill({ response, json: { ...receipt, roomId: globalThis.crypto.randomUUID() } })
+    })
+
+    const [read] = await Promise.all([
+      tab.waitForRequest(request => restores > 0 && request.url() === rooms && request.method() === 'GET'),
+      restore.click(),
+    ])
+    const after = await read.response()
+    check(after?.ok() && read.headers()['x-expected-guest-id'] === guestId,
+      'Recovery reads the same guest’s memberships')
+    const memberships = (await after.json()).rooms
+    check(memberships.some(item => item.id === room.id && item.participantId === room.participantId),
+      'The membership read finds the restored participant')
+    check(tab.url() === returnUrl, 'A mismatched receipt cannot redirect the guest')
+
+    const open = role(tab, 'link', 'Відкрити кімнату · ' + room.name)
+    await open.waitFor()
+    await restore.and(tab.locator('button:not([aria-busy])')).waitFor()
+    check(await restore.isDisabled(), 'Restore stays disabled after recovery finishes')
+    check(await open.getAttribute('href') === roomPath, 'The recovery link targets the original room')
+    await open.click()
+    await tab.getByRole('heading', { level: 1, name: room.name, exact: true }).waitFor()
+    check(tab.url() === base + roomPath && restores === 1, 'Opening the original room never replays restore')
+  }
+
   async function checkLateSuccessAfterBack(tab) {
     const name = 'Кімната після повернення'
     await tab.goto(base)
@@ -125,6 +177,8 @@ async (page) => {
   try {
     const owner = await ownerContext.newPage()
     const guest = await guestContext.newPage()
+    let guestErrors = 0
+    guest.on('pageerror', () => { guestErrors++ })
     await checkBackDuringSessionCreation(page)
     await checkPreflight(page)
 
@@ -168,15 +222,19 @@ async (page) => {
     await role(guest, 'button', 'Приєднатися до кімнати').click()
     const createProfile = role(guest, 'radio', 'Створити свій профіль')
     if (await createProfile.count()) await createProfile.check()
-    await role(guest, 'textbox', 'Як тебе називати?').fill('Мая')
+    await role(guest, 'textbox', 'Як тебе називати?').fill(guestName)
     await role(guest, 'button', 'Приєднатися').click()
     await role(guest, 'link', resume).waitFor()
     check(joins === 1, 'The lost join response produced one membership and no client replay')
     await role(guest, 'link', resume).click()
     await role(guest, 'heading', 'Кімната після збою').waitFor()
     check(new globalThis.URL(guest.url()).pathname === new globalThis.URL(owner.url()).pathname, 'Membership reconciliation opens the same real room')
+    await checkWrongRoomOnRestore(guest)
+    check(joins === 1, 'Restore recovery never falls back to a new join')
     await checkLateSuccessAfterBack(guest)
-    return { preflight: true, createRequestLost: true, createResponseLost: true, joinResponseLost: true, lateSuccess: true, mutationReplays: 0 }
+    check(guestErrors === 0, 'The guest page raised no uncaught errors')
+    return { preflight: true, createRequestLost: true, createResponseLost: true, joinResponseLost: true,
+      wrongRoomOnRestore: true, lateSuccess: true, mutationReplays: 0 }
   } finally {
     await Promise.all([ownerContext.close(), guestContext.close()])
   }
