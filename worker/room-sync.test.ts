@@ -310,13 +310,22 @@ describe('room socket boundary', () => {
     expect(forwarded).toHaveLength(1)
   })
 
-  it('keeps a committed HTTP response successful even if binding lookup or notify fails', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const response = Response.json({ expense: { id: 'saved' } }, { status: 201 })
-    const request = new Request(`https://example.test/api/rooms/${room}/expenses`, { method: 'POST' })
-    const broken = { ...env, ROOM_SYNC: { idFromName: () => { throw new Error('binding failed') } } } as unknown as GuestEnv
-    expect(await notifyRoomAfterResponse(request, response, broken)).toBe(response)
-    expect(response.status).toBe(201)
+  it('preserves the receipt when the context refuses the notification task', async () => {
+    const response = Response.json({ round: { id: 'saved' } }, { status: 201 })
+    const request = new Request(`https://example.test/api/rooms/${room}/settlements`, { method: 'POST' })
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }))
+    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => ({ fetch }) } } as unknown as GuestEnv
+    let scheduled: Promise<unknown> | undefined
+    const ctx = {
+      waitUntil(task: Promise<unknown>) {
+        scheduled = task
+        throw new Error('Context disposed')
+      },
+    }
+    expect(await notifyRoomAfterResponse(request, response, configured, ctx)).toBe(response)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(scheduled).toBeInstanceOf(Promise)
+    await scheduled
   })
 
   it('excludes read-only previews, GET requests and refused writes from notifications', async () => {
@@ -325,8 +334,8 @@ describe('room socket boundary', () => {
     const cases = [
       { path: `/api/rooms/${room}/settlements/preview`, method: 'POST', status: 200 },
       { path: '/api/invitations/preview', method: 'POST', status: 200 },
-      { path: `/api/rooms/${room}/expenses`, method: 'GET', status: 200 },
-      { path: `/api/rooms/${room}/expenses`, method: 'POST', status: 409 },
+      { path: `/api/rooms/${room}/settlements`, method: 'GET', status: 200 },
+      { path: `/api/rooms/${room}/settlements`, method: 'POST', status: 409 },
     ]
     for (const { path, method, status } of cases) {
       await notifyRoomAfterResponse(new Request(`https://example.test${path}`, { method }), new Response(null, { status }), configured)

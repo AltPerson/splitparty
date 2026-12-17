@@ -77,9 +77,9 @@ async function handleCreateExpense(write: ExpenseWrite, data: Record<string, unk
   })
   switch (result.kind) {
     case 'created':
-      return expenseReceipt(write, expenses.expenseView(result.expense), 201)
+      return { response: await expenseReceipt(write, expenses.expenseView(result.expense), 201), roomToNotify: room }
     case 'replayed':
-      return expenseReceipt(write, expenses.expenseView(result.expense), 200)
+      return { response: await expenseReceipt(write, expenses.expenseView(result.expense), 200), roomToNotify: null }
     case 'conflict':
       return apiError(409, 'expense_operation_conflict')
     case 'deleted':
@@ -106,16 +106,20 @@ async function mutateExpense(write: ExpenseWrite) {
   const { participant_id: actor } = member
   const expectedRevision = data.expectedRevision
   if (!positiveInteger(expectedRevision)) return apiError(400, 'invalid_body')
-  let input: expenses.ExpenseInput | undefined
   const { impactDigest: confirmed } = data
   if (confirmed !== undefined && (typeof confirmed !== 'string' || !/^[a-f0-9]{64}$/.test(confirmed))) return apiError(400, 'invalid_body')
   const keys = ['expectedRevision', ...(confirmed ? ['impactDigest'] : [])]
+  let change: expenses.ExpenseChange
   if (request.method === 'PATCH') {
-    input = expenseInput(data)
+    const input = expenseInput(data)
     if (!input || !exactKeys(data, ...keys, ...expenseFields)) return apiError(400, 'invalid_body')
-  } else if (!exactKeys(data, ...keys)) {
-    return apiError(400, 'invalid_body')
+    change = { kind: 'edit', input }
+  } else {
+    if (request.method !== 'DELETE' || !exactKeys(data, ...keys)) return apiError(400, 'invalid_body')
+    change = { kind: 'delete' }
   }
+
+  const { input } = change
   const { results: roster } = await expenseImpactRoster(db, room, session)
   if (!roster.length) return apiError(404, 'room_not_found')
   if (roster[0].roster_version !== intent.rosterVersion) return apiError(409, 'membership_changed')
@@ -164,8 +168,15 @@ async function mutateExpense(write: ExpenseWrite) {
   } else if (confirmed && snapshot?.revision === expectedRevision && snapshot.deletedAt === null && snapshot.settlementRoundId === null) {
     return apiError(409, 'membership_changed')
   }
-  const { changed, current } = await expenses.changeExpense(db, room, route.id, actor, expectedRevision, session, intent, input)
-  if (changed) return expenseReceipt(write, expenses.expenseRecoveryView(changed), 200)
+  const result = await expenses.changeExpense(db, {
+    room, expenseId: route.id, actor, expectedRevision, session, intent, ...change,
+  })
+  if (result.kind !== 'rejected') {
+    // A canonical no-op still signals the room. The Durable Object suppresses unchanged revisions.
+    const response = await expenseReceipt(write, expenses.expenseRecoveryView(result.expense), 200)
+    return { response, roomToNotify: room }
+  }
+  const { current } = result
   if (!current) return apiError(404, 'expense_not_found')
   if (current.creator_id !== actor) return apiError(403, 'expense_creator_required')
   if (current.closed_at !== null) return apiError(409, 'room_closed')
@@ -174,7 +185,9 @@ async function mutateExpense(write: ExpenseWrite) {
   return apiError(409, current.revision === expectedRevision ? 'membership_changed' : 'stale_expense_revision')
 }
 
-export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: GuestEnv) {
+type ExpenseResult = Response | { response: Response; roomToNotify: string | null }
+
+export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: GuestEnv): Promise<ExpenseResult> {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')

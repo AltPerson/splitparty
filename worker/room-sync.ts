@@ -266,20 +266,27 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
   } catch { return apiError(503, 'sync_unavailable') }
 }
 
-/** Notification failure is independent of the committed HTTP result. A room alarm repairs missed signals. */
-export async function notifyRoomAfterResponse(request: Request, response: Response, env?: GuestEnv, ctx?: ExecutionContext) {
+export type NotificationContext = Pick<ExecutionContext, 'waitUntil'>
+
+// Room and settlement actions still identify their target from the request or invitation receipt.
+export async function notifyRoomAfterResponse(request: Request, response: Response, env?: GuestEnv, ctx?: NotificationContext) {
   if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
   const path = new URL(request.url).pathname
-  if (request.method === 'POST' && response.status === 200 && path.endsWith('/expenses')) return response
-  let room = path.match(/^\/api\/rooms\/([^/]+)\/(?:expenses(?:\/[^/]+)?|settlements|participants|delete|membership|remove-profile|rename-profile|rename)$/)?.[1]
+  let room = path.match(/^\/api\/rooms\/([^/]+)\/(?:settlements|participants|delete|membership|remove-profile|rename-profile|rename)$/)?.[1]
   if (path === '/api/invitations/join' || path === '/api/invitations/restore') {
     try {
       const body: unknown = await response.clone().json()
       if (isRecord(body) && validId(body.roomId)) room = body.roomId
     } catch { /* A failed receipt read cannot turn a successful mutation into a failure. */ }
   }
-  if (!validId(room)) return response
-  const namespace = env.ROOM_SYNC
+  if (validId(room)) await notifyRoom(room, env, ctx)
+  return response
+}
+
+/** Notification failure is independent of the committed HTTP result. A room alarm repairs missed signals. */
+export async function notifyRoom(room: string, env?: GuestEnv, ctx?: NotificationContext) {
+  const namespace = env?.ROOM_SYNC
+  if (!namespace) return
   const notify = (async () => {
     const result = await namespace.get(namespace.idFromName(room)).fetch(new Request(`${internalOrigin}/notify`, {
       method: 'POST', headers: { [roomHeader]: room },
@@ -293,5 +300,4 @@ export async function notifyRoomAfterResponse(request: Request, response: Respon
     if (ctx) ctx.waitUntil(notify)
     else await notify
   } catch { /* A disposed execution context also cannot change the committed response. */ }
-  return response
 }

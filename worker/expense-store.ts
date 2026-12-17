@@ -139,17 +139,34 @@ export function readExpense(db: D1Database, room: string, id: string, session: S
     .bind(room, id, ...scope.values).first<ExpenseRow>()
 }
 
-export async function changeExpense(
-  db: D1Database, room: string, id: string, actor: string, expectedRevision: number,
-  session: Session, intent: MemberIntent, input?: ExpenseInput,
-) {
+export type ExpenseChange =
+  | { kind: 'edit'; input: ExpenseInput }
+  | { kind: 'delete'; input?: never }
+
+type ChangeExpenseInput = ExpenseChange & {
+  room: string
+  expenseId: string
+  actor: string
+  expectedRevision: number
+  session: Session
+  intent: MemberIntent
+}
+
+type ChangeExpenseResult =
+  | { kind: 'applied'; expense: ExpenseRow }
+  | { kind: 'unchanged'; expense: ExpenseRow }
+  | { kind: 'rejected'; current: (ExpenseRow & { closed_at: number | null }) | undefined }
+
+export async function changeExpense(db: D1Database, change: ChangeExpenseInput): Promise<ChangeExpenseResult> {
+  const { room, expenseId, actor, expectedRevision, session, intent, kind, input } = change
   const scope = membershipScope(room, session, { intent })
   const details = membershipScope(room, session)
-  const edit = input
-    ? ['description = ?, amount = ?, payer_id = ?, consumer_ids = ?', input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds)] as const
-    : ['deleted_at = MAX(unixepoch(), updated_at)'] as const
-  const [assignments, ...values] = edit
-  const different = input ? 'AND (description<>?1 OR amount<>?2 OR payer_id<>?3 OR json(consumer_ids)<>?4)' : ''
+  const deleting = kind === 'delete'
+  const [assignments, ...values] = deleting
+    ? ['deleted_at = MAX(unixepoch(), updated_at)'] as const
+    : ['description = ?, amount = ?, payer_id = ?, consumer_ids = ?',
+      input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds)] as const
+  const different = deleting ? '' : 'AND (description<>?1 OR amount<>?2 OR payer_id<>?3 OR json(consumer_ids)<>?4)'
   const results = await db.batch<ExpenseRow & { closed_at: number | null; can_edit?: number }>([
     db.prepare(`UPDATE expenses SET ${assignments}, updated_at = MAX(unixepoch(), updated_at),
         last_actor_id = ?, revision = revision + 1
@@ -157,16 +174,20 @@ export async function changeExpense(
         AND creator_id = ?
         AND EXISTS (SELECT 1 FROM rooms WHERE id = expenses.room_id AND closed_at IS NULL)
         AND ? = (${scope.sql}) ${different} RETURNING *`)
-      .bind(...values, actor, room, id, expectedRevision, actor, actor, ...scope.values),
-    db.prepare(`SELECT e.*, r.closed_at ${input ? `, EXISTS (${scope.sql}) AS can_edit` : ''} FROM expenses AS e JOIN rooms AS r ON r.id = e.room_id
+      .bind(...values, actor, room, expenseId, expectedRevision, actor, actor, ...scope.values),
+    db.prepare(`SELECT e.*, r.closed_at ${deleting ? '' : `, EXISTS (${scope.sql}) AS can_edit`} FROM expenses AS e JOIN rooms AS r ON r.id = e.room_id
       WHERE e.room_id = ? AND e.id = ? AND EXISTS (${details.sql})
-      LIMIT CASE changes() WHEN 0 THEN 1 ELSE 0 END`).bind(...(input ? scope.values : []), room, id, ...details.values),
+      LIMIT CASE changes() WHEN 0 THEN 1 ELSE 0 END`).bind(...(deleting ? [] : scope.values), room, expenseId, ...details.values),
   ])
+  const applied = results[0].results[0]
+  if (applied) return { kind: 'applied', expense: applied }
+
   const current = results[1].results[0]
   // A matched, writable revision skipped by UPDATE has identical canonical fields.
-  const unchanged = input && current?.can_edit && current.creator_id === actor && current.closed_at === null &&
+  const unchanged = !deleting && current?.can_edit && current.creator_id === actor && current.closed_at === null &&
     current.deleted_at === null && current.settlement_round_id === null && current.revision === expectedRevision &&
     current.description === input.description && current.amount === input.amount && current.payer_id === input.payerId &&
     JSON.stringify(JSON.parse(current.consumer_ids)) === JSON.stringify(input.consumerIds)
-  return { changed: results[0].results[0] ?? (unchanged ? current : undefined), current }
+  if (unchanged) return { kind: 'unchanged', expense: current }
+  return { kind: 'rejected', current }
 }
