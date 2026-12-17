@@ -422,7 +422,7 @@ export function expenseResponse(roomId: string, expected: { id: string } | { all
     const matches = 'id' in expected
       ? expense.id === expected.id
       : expense.allocationPolicy === expected.allocationPolicy
-    return matches && consistentPolicies([expense])
+    return matches && checkAndRememberPolicies([expense])
   }
 }
 
@@ -438,7 +438,7 @@ const expenseRecoveryResponse = (roomId: string, id: string) =>
 
 // IDs are database-wide and never reused. Retain only immutable policy facts across this tab's financial reads.
 const knownPolicies = new Map<string, AllocationPolicy>()
-function consistentPolicies(expenses: readonly RoomExpense[]) {
+function checkAndRememberPolicies(expenses: readonly RoomExpense[]) {
   if (expenses.some(({ id, allocationPolicy }) => knownPolicies.has(id) && knownPolicies.get(id) !== allocationPolicy)) return false
   for (const { id, allocationPolicy } of expenses) knownPolicies.set(id, allocationPolicy)
   return true
@@ -453,7 +453,7 @@ function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot
       timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) &&
       value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
     // Pre-beta rooms held up to 150 expenses. Today's quotas only constrain new writes.
-    && value.finalizedCount + value.expenses.length <= 150 && consistentPolicies(value.expenses)
+    && value.finalizedCount + value.expenses.length <= 150 && checkAndRememberPolicies(value.expenses)
 }
 
 export function asOverview(snapshot: ActiveSnapshot): RoomOverview {
@@ -569,7 +569,7 @@ function settlementRound(value: unknown, roomId: string): value is SettlementRou
 
 function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string, count: number): boolean {
   if (!Array.isArray(rounds) || rounds.length > count || !rounds.every(round => settlementRound(round, roomId)) ||
-      !roomExpenses(finalized, roomId) || finalized.length !== count || !consistentPolicies(finalized)) return false
+      !roomExpenses(finalized, roomId) || finalized.length !== count || !checkAndRememberPolicies(finalized)) return false
   const sizes = new Map<string, number>()
   for (const item of finalized) {
     if (item.deletedAt !== null || item.settlementRoundId === null) return false
@@ -612,7 +612,7 @@ function settlementDetail(value: unknown, roomId: string, id: string): value is 
     value.round.expenseCount !== value.expenses.length ||
     value.expenses.some(({ settlementRoundId, deletedAt }) => settlementRoundId !== id || deletedAt !== null) ||
     !sameSettlementSelection(value.selection, value.expenses.map(({ id, revision }) => ({ expenseId: id, expectedRevision: revision })))) return false
-  return matchesExpenseBalances(value.expenses, value.balances) && consistentPolicies(value.expenses)
+  return matchesExpenseBalances(value.expenses, value.balances) && checkAndRememberPolicies(value.expenses)
 }
 
 const settlementsPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/settlements` as const
@@ -784,7 +784,7 @@ export const api = {
     request('/api/profile-access/status', accessStatus, { guest, credentialId, signal, timeoutMs: 5_000 }),
   expenses: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
-      record(value) && roomExpenses(value.expenses, roomId) && consistentPolicies(value.expenses), { guest, signal }),
+      record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal }),
   roomOverview: readRoomOverview,
   roomHistory: readRoomHistory,
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
@@ -805,7 +805,7 @@ export const api = {
     request(`${settlementsPath(roomId)}/pending`, (value): value is { expenses: RoomExpense[] } =>
       record(value) && roomExpenses(value.expenses, roomId) &&
       value.expenses.every(({ deletedAt, settlementRoundId }) => deletedAt === null && settlementRoundId === null) &&
-      consistentPolicies(value.expenses), { guest, signal }),
+      checkAndRememberPolicies(value.expenses), { guest, signal }),
   previewSettlement: (guest: string, roomId: string, selection: readonly SettlementSelection[], signal?: AbortSignal, intent?: RoomIntent) =>
     request(`${settlementsPath(roomId)}/preview`, (value): value is SettlementPreview =>
       record(value) && settlementSelection(value.selection) && sameSettlementSelection(selection, value.selection) &&
