@@ -81,8 +81,14 @@ export function PreviewJoinForm({ room, onJoin }: {
     ...available.map(({ id, name }) => ({ id, label: copy(`Це я — ${name}`, `That’s me — ${name}`) })),
     { id: 'new', label: copy('Мого імені немає', 'My name isn’t listed') },
   ]
-  return <EntryForm title={copy('Приєднатися', 'Join')} roomName={room.name}
-    blocked={!validChoice} needsName={needsName} submit={submit}>
+  return <EntryForm
+    title={copy('Приєднатися до кімнати', 'Join a room')}
+    submitLabel={copy('Приєднатися', 'Join')}
+    roomName={room.name}
+    blocked={!validChoice}
+    needsName={needsName}
+    submit={submit}
+  >
     {(busy, clearError) => <fieldset className="party-group" disabled={busy}>
       <legend>{copy('Як тебе записати?', 'How should we list you?')}</legend>
       {available.length === 0 && <p className="muted">
@@ -99,8 +105,11 @@ export function PreviewJoinForm({ room, onJoin }: {
   </EntryForm>
 }
 
-function EntryForm({ title, submit, children, blocked, followUp, onClose, roomName, needsName = true }: EntryFeedback & {
+function EntryForm({
+  title, submitLabel = title, submit, children, blocked, followUp, onClose, roomName, needsName = true,
+}: EntryFeedback & {
   title: string
+  submitLabel?: string
   submit: (data: FormData) => EntryResult
   children: (busy: boolean, clearError: () => void) => ReactNode
   roomName?: string
@@ -134,7 +143,7 @@ function EntryForm({ title, submit, children, blocked, followUp, onClose, roomNa
       {needsName && <ParticipantNameField own name="name" autoComplete="nickname" maxLength={80} readOnly={busy} required />}
       {error && <p className="field-error" role="alert">{error}</p>}
       <button className="button primary" type="submit" aria-busy={busy || undefined} disabled={busy || blocked}>
-        {title}
+        {submitLabel}
       </button>
       {followUp}
       {cancel && <button className="button quiet" type="button" disabled={busy} onClick={cancel}>
