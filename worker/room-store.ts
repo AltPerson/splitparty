@@ -94,6 +94,10 @@ async function withRoomCode<T>(write: (code: string) => Promise<T>) {
   }
 }
 
+export function isRoomCreationCooldown(error: unknown) {
+  return error instanceof Error && error.message.includes('room_day_used')
+}
+
 export async function createRoom(
   db: D1Database, session: Session, name: string, profile: ParticipantName, token: string, dailyLimit: number | null,
   currency: RoomCurrency = defaultRoomCurrency,

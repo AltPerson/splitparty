@@ -4,7 +4,7 @@ import type { SessionPolicy } from './guest-store'
 import { legacyRecoverySeconds, sessionAbsoluteSeconds, sessionIdleSeconds } from './retention-policy'
 import { rotateGuestSession } from './session-rotation'
 import { accessPath, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
-import { apiError as error, exactKeys, expectedGuestError, isRecord, newSecret, privateHeaders, readBody, readJson,
+import { apiError as error, exactKeys, expectedGuestError, isRecord, newSecret, privateHeaders, readBody, readJson, reply,
   requestGuard, secretPattern, validId } from './http-security'
 
 export type GuestEnv = {
@@ -79,7 +79,6 @@ async function sessionHash(request: Request, secure: boolean) {
 
 const connectHash = (token: string) => hashSecret(`splitparty:profile-connect:v1:${token}`)
 const receiverProof = (token: string, hash: string) => hashSecret(`splitparty:access-receiver:v1:${token}:${hash}`)
-const reply = (data: object, status = 200) => Response.json(data, { status, headers: privateHeaders })
 
 async function profileAccess(request: Request, url: URL, path: GuestRoute, env: GuestEnv,
   hash: string | undefined, policy: SessionPolicy) {
