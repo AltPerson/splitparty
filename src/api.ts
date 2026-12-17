@@ -9,7 +9,7 @@ import { accessPath, accessStates, isAccessPurpose, isAccessReceiver } from '../
 import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
 import { calculateRoundBalances, isAllocationPolicy, newAllocationPolicy } from '../domain/settlement'
 import type { AllocationPolicy, Expense, ParticipantBalance, Transfer } from '../domain/settlement'
-import { defaultRoomCurrency, isRoomCurrency } from '../domain/room-currency'
+import { isRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -147,7 +147,7 @@ function timestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-function membership(value: unknown): value is Membership {
+export function isMembership(value: unknown): value is Membership {
   return record(value) && isId(value.id) && typeof value.name === 'string' && timestamp(value.createdAt)
     && (value.currency === undefined || isRoomCurrency(value.currency))
     && (value.closedAt === null || timestamp(value.closedAt)) && isId(value.participantId) && typeof value.isOrganizer === 'boolean'
@@ -166,7 +166,7 @@ function credentialUrl(value: unknown, path: '/join' | '/recover' | '/connect') 
     && invitationTokenPattern.test(url.hash.slice(1)) && !url.username && !url.password
 }
 
-function invitation(value: unknown): value is Invitation {
+export function isInvitation(value: unknown): value is Invitation {
   return record(value) && Boolean(normalizeRoomCode(value.joinCode)) && credentialUrl(value.invitationUrl, '/join')
 }
 
@@ -278,14 +278,14 @@ const listedMembership = (value: unknown): value is ListedMembership =>
   record(value) && (value.finalized === undefined || value.finalized === true) && timestamp(value.participantCount) && value.participantCount > 0 && Array.isArray(value.participantPreview)
   && value.participantPreview.length === Math.min(3, value.participantCount)
   && value.participantPreview.every((name: unknown) => typeof name === 'string' && name.length > 0)
-  && membership(value)
+  && isMembership(value)
 const memberships = (value: unknown): value is { rooms: ListedMembership[] } =>
   record(value) && Array.isArray(value.rooms) && value.rooms.every(listedMembership)
 const validRoomViewer = ({ room, participants }: RoomDetails) =>
   participants.some(({ id, claimed }) => id === room.participantId && claimed)
 
 const details = (value: unknown): value is RoomDetails =>
-  record(value) && membership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
+  record(value) && isMembership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
   && (value.hasPending === undefined || typeof value.hasPending === 'boolean') && Array.isArray(value.participants)
   && value.participants.every((item: unknown) => record(item) && typeof item.claimed === 'boolean'
     && (item.membershipState === undefined || item.membershipState === 'active' ||
@@ -293,8 +293,7 @@ const details = (value: unknown): value is RoomDetails =>
     && (item.membershipVersion === undefined || timestamp(item.membershipVersion))
     && [item.returnGranted, item.canRevokeReturn, item.canRemove].every((flag) => flag === undefined || typeof flag === 'boolean')
     && profile(item))
-const created = (value: unknown): value is { room: Membership } & Invitation =>
-  record(value) && membership(value.room) && invitation(value)
+
 function displayName(value: unknown): value is string {
   return typeof value === 'string' && roomLabel(value) === value
 }
@@ -684,7 +683,7 @@ export const api = {
   room: (guest: string, id: string, signal?: AbortSignal, includeFinalizedCount = false) =>
     request(`/api/rooms/${encodeURIComponent(id)}${includeFinalizedCount ? '?include=finalizedCount' : ''}`, details, { guest, signal }),
   invitation: (guest: string, id: string, signal?: AbortSignal) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/invitation`, invitation, { guest, signal }),
+    request(`/api/rooms/${encodeURIComponent(id)}/invitation`, isInvitation, { guest, signal }),
   issueProfileInvitation: (guest: string, room: string, participantId: string) =>
     request(`/api/rooms/${encodeURIComponent(room)}/profile-invitation`, (value): value is { invitationUrl: string } => {
       const url = record(value) && typeof value.invitationUrl === 'string' ? URL.parse(value.invitationUrl) : null
@@ -705,10 +704,6 @@ export const api = {
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
         timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
-  createRoom: (guest: string, name: string, displayName: string, currency: RoomCurrency = defaultRoomCurrency) =>
-    request('/api/rooms', (value): value is { room: Membership } & Invitation =>
-      created(value) && (value.room.currency ?? defaultRoomCurrency) === currency,
-    { guest, method: 'POST', body: { name, displayName, currency } }),
   preview: async (guest: string, credential: ReturnTarget, signal?: AbortSignal): Promise<InvitationPreview> => {
     const value = await request('/api/invitations/preview',
       (item): item is InvitationPreview | Pick<InvitationPreview, 'room' | 'returning' | 'rosterVersion'> =>

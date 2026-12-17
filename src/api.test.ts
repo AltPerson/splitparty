@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, appendInvitationPage, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
+import { createRoom } from './rooms/api/create-room'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
 
@@ -239,7 +240,7 @@ describe('same-origin API', () => {
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
       () => api.rooms(first), () => api.room(first, second), () => api.invitation(first, second),
-      () => api.createRoom(first, 'Trip', 'Organizer'), () => api.preview(first, credential),
+      () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => api.preview(first, credential),
       () => api.join(first, credential, { participantId: second }),
       () => api.addParticipant(first, second, 'Guest'),
       () => api.issueAccess(first, 'transfer'), () => api.revokeAccess(first, null), () => api.accessOptions(first),

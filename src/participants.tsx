@@ -7,7 +7,7 @@ import { art, people } from "./demo";
 import type { DemoPerson } from "./demo";
 import { Person, Sheet } from "./ui";
 import { defaultRoomCurrency, isRoomCurrency, roomCurrencies } from "../domain/room-currency";
-import type { RoomCurrency } from "../domain/room-currency";
+import type { CreateRoomRequest } from './rooms/api/create-room'
 
 export function Participants({
   roster = people,
@@ -49,7 +49,7 @@ export function Participants({
   );
 }
 
-export type CreateRoomInput = { name: string; displayName: string; currency: RoomCurrency }
+export type CreateRoomInput = Required<CreateRoomRequest>
 type EntryResult = string | void | Promise<string | void>
 type EntryProps = {
   onClose?: () => void
