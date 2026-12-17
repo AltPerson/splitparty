@@ -390,14 +390,17 @@ it('checks current session, identity, membership and expiry without renewing any
 it('backfills a retained edited and deleted expense on upgrade', async () => {
   const f = await makeFixture(34)
   try {
-    const item = (await f.legacyExpense())!
-    await changeExpense(f.db, {
+    const item = f.legacyExpense()
+    const edited = await changeExpense(f.db, {
       ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1,
       kind: 'edit', input: { ...f.input, amount: 15_000 },
     })
-    await changeExpense(f.db, {
+    expect(edited).toMatchObject({ kind: 'applied', expense: { id: item.id, amount: 15_000, revision: 2 } })
+    const deleted = await changeExpense(f.db, {
       ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 2, kind: 'delete',
     })
+    expect(deleted).toMatchObject({ kind: 'applied', expense: { id: item.id, revision: 3, deleted_at: f.now } })
+
     const previous = f.revision()
     f.sqlite.exec(readFileSync('migrations/0035_room_expense_sync.sql','utf8'))
     expect(f.revision()).toBe(previous)
@@ -573,9 +576,11 @@ it('upgrades populated 0040, accepts legacy inserts and protects the original op
        allocation_policy,?,? FROM expenses WHERE id=?`)
     expect(() => insert.run(crypto.randomUUID(),null,original.operation_hash,item.id)).toThrow(/CHECK/)
     expect(() => insert.run(crypto.randomUUID(),crypto.randomUUID(),null,item.id)).toThrow(/CHECK/)
-    await changeExpense(f.db, {
+    const deleted = await changeExpense(f.db, {
       ...f.ownerExpenseScope(), expenseId: item.id, expectedRevision: 1, kind: 'delete',
     })
+    expect(deleted).toMatchObject({ kind: 'applied', expense: { id: item.id, revision: 2, deleted_at: f.now } })
+
     f.sqlite.exec('PRAGMA recursive_triggers=OFF')
     expect(() => insert.run(crypto.randomUUID(),original.operation_id,original.operation_hash,item.id))
       .toThrow(/expense_replacement_forbidden/)
