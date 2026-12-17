@@ -41,12 +41,11 @@ export function CreateRoom({
     if (currentGuest) refetchAllowance()
   }, [currentGuest, refetchAllowance])
 
-  async function handleCreate(input: CreateRoomInput) {
+  async function preflight() {
     const sameRoute = entry.routeScope()
     let current = sameRoute
-    let actor: string
     try {
-      actor = submittedGuest.current ?? await guestSession.ensure()
+      const actor = submittedGuest.current ?? await guestSession.ensure()
       const sameGuest = guestSession.feedbackScope(actor)
       current = () => sameRoute() && sameGuest()
       if (!current()) return
@@ -54,16 +53,24 @@ export function CreateRoom({
 
       const existing = (await readMemberships(actor)).find(isActiveOwnedRoom)
       if (!current()) return
-      if (existing) {
-        entry.showExisting(existing, current)
-        return apiMessage(new ApiError(409, 'active_room_exists'))
-      }
+      if (!existing) return { actor, current }
+
+      entry.showExisting(existing, current)
+      return { message: apiMessage(new ApiError(409, 'active_room_exists')) }
     } catch (error) {
       if (!current()) return
-      if (error instanceof ApiError && error.status === 429) entry.limit(error)
-      return apiMessage(error)
+      const message = apiMessage(error)
+      if (error instanceof ApiError && error.status === 429) entry.limit(message, error.retryAt)
+      return { message }
     }
+  }
 
+  async function handleCreate(input: CreateRoomInput) {
+    const result = await preflight()
+    if (!result || 'message' in result) return result?.message
+
+    const { actor, current } = result
+    if (!current()) return
     try {
       const { room } = await guestSession.scoped(actor, guest => createRoom(guest, input))
       // A verified guest switch rejects the receipt. Leaving the route only cancels navigation.

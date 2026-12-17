@@ -368,7 +368,8 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
       if (current()) navigate(roomPath(result.roomId), true)
     } catch (error) {
       if (!current()) return
-      setMessage(apiMessage(error))
+      const errorMessage = apiMessage(error)
+      setMessage(errorMessage)
       if (error instanceof ApiError) {
         if (error.code === 'already_joined' || isAmbiguousWrite(error)) await reconciliation.reconcile(guest)
         if (error.code === 'profile_unavailable' || error.code === 'preview_changed') {
@@ -379,7 +380,7 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
         }
         if (['membership_changed', 'roster_full', 'profile_creation_finalized', 'invitation_or_profile_not_found'].includes(error.code)) await read()
         if (error.status === 404) clearRoster()
-        if (error.status === 429) reconciliation.limit(error)
+        if (error.status === 429) reconciliation.limit(errorMessage, error.retryAt)
         if (error.code === 'name_taken') {
           const conflicting = error.nameConflict
           if (conflicting?.claimed) setMessage(<>{copy("У кімнаті вже є", "The room already has")} <bdi>{conflicting.displayName}</bdi>{copy(". Додай прізвище або нікнейм, щоб вас можна було розрізнити.", ". Add a surname or nickname to tell you apart.")}</>)
