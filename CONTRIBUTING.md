@@ -44,10 +44,11 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ### Create a room
 
-1. `submit` in [Entry](src/participants.tsx) locks submission and validates the names and currency. [CreateRoom](src/real-app.tsx) ensures a session and checks existing memberships. [api.createRoom](src/api.ts) sends the room name, display name and currency and checks the membership and invitation receipt.
-2. [handleRoom](worker/room-http.ts) validates the request. [createRoom](worker/room-store.ts) checks session and daily capacity inside the insert. Room, organizer and invitation commit as one D1 batch. `withRoomCode` retries join-code collisions. The [personal cooldown](migrations/0031_local_beta_room_creation_cooldown.sql) also applies.
-3. On success, invalidate memberships, allowance and availability. Only the current guest on the same page gets redirected. If the guest changes before the receipt arrives, the form stays blocked and shows the session change.
-4. After a [lost response](test/visual/api-room-entry-network.playwright.js), `useEntryReconciliation` shares the membership reread with join. It cancels an older read before checking the list. [retryGuestRead](src/guest-session.ts) retries a 503 once. If that also fails, creation stays blocked. The manual check fetches the list again without repeating the POST. See [membership races](test/visual/api-membership-refresh-race.playwright.js).
+1. `handleSubmit` in [Entry](src/participants.tsx) locks submission and validates the names and currency. The live form supplies `newRoomLabel`. The [preview](src/App.tsx) uses the participant display name rules and creates a local room. [Test both forms](test/visual/api-room-create-names.playwright.js).
+2. `handleCreate` in [CreateRoom](src/real-app.tsx) checks the session and looks for an existing open room owned by the guest. [api.createRoom](src/api.ts) sends the room name, display name and currency and checks the membership and invitation receipt.
+3. [handleRoom](worker/room-http.ts) validates the request. [createRoom](worker/room-store.ts) checks session and daily capacity inside the insert. Room, organizer and invitation commit as one D1 batch. `withRoomCode` retries join-code collisions. The [personal cooldown](migrations/0031_local_beta_room_creation_cooldown.sql) also applies.
+4. On success, `invalidateAfterCreation` invalidates memberships, allowance and availability. Only the current guest on the same page gets redirected. If the guest changes before the receipt arrives, the form stays blocked and shows the session change.
+5. After a [lost response](test/visual/api-room-entry-network.playwright.js), `useEntryReconciliation` shares the membership reread with join. It cancels an older read before checking the list. [retryGuestRead](src/guest-session.ts) retries a 503 once. If that also fails, creation stays blocked. The manual check fetches the list again without repeating the POST. See [membership races](test/visual/api-membership-refresh-race.playwright.js).
 
 ### Add an expense
 
@@ -62,6 +63,8 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 - Every five minutes [scheduled](worker/index.ts) awaits [room cleanup](worker/room-cleanup.ts), then [credential cleanup](worker/credential-cleanup.ts) and [orphan cleanup](worker/guest-cleanup.ts). A room cleanup exception stops this run. The latter two failures are caught separately. See the [retention runs](test/README.md#identity-and-local-d1) and [expiry policy](worker/retention-policy.ts).
 
 ## Changing dependencies
+
+`npm run lint` checks the Rules of Hooks and effect dependencies in the three room entry modules. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
