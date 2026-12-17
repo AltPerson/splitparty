@@ -21,14 +21,16 @@ export function OpenRoomLink({ room, navigate, current, className }: {
   }}>{copy('Відкрити кімнату ·', 'Open room ·')} {room.name}</a>
 }
 
+type Recovery =
+  | { kind: 'automatic' | 'manual' | 'required'; guest: string; current: () => boolean }
+  | { kind: 'found'; room: Membership; current: () => boolean }
+
 export function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate, linkedRoomId?: string) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
-  const [mustCheck, setMustCheck] = useState<{ guest: string; current: () => boolean }>()
-  const [checking, setChecking] = useState<'manual' | 'automatic'>()
-  const [found, setFound] = useState<{ room: Membership; current: () => boolean }>()
+  const [recovery, setRecovery] = useState<Recovery>()
   const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
-  const [retry, setRetry] = useState<{ at: number; message: string }>()
+  const [cooldown, setCooldown] = useState<{ at: number; message: string }>()
   const checkInFlight = useRef(false)
   const mounted = useMounted()
 
@@ -38,13 +40,13 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
   }
 
   useEffect(() => {
-    if (!retry) return
+    if (!cooldown) return
     const timeout = window.setTimeout(() => {
-      setRetry(undefined)
-      setNote({ text: retry.message })
-    }, Math.max(0, retry.at - Date.now()))
+      setCooldown(undefined)
+      setNote({ text: cooldown.message })
+    }, Math.max(0, cooldown.at - Date.now()))
     return () => window.clearTimeout(timeout)
-  }, [retry])
+  }, [cooldown])
 
   async function reconcile(guest: string, mode: 'manual' | 'automatic' = 'automatic') {
     const sameRoute = routeScope()
@@ -52,13 +54,13 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
     const current = () => sameRoute() && sameGuest()
     if (checkInFlight.current || !current()) return
     checkInFlight.current = true
-    setChecking(mode)
-    setMustCheck({ guest, current })
+    setRecovery({ kind: mode, guest, current })
+    // Only a successful read can release the requirement to check before another write.
+    let next: Recovery | undefined = { kind: 'required', guest, current }
     try {
       const membership = (await readMemberships(guest)).find(match)
       if (!current()) return
-      setFound(membership && { room: membership, current })
-      setMustCheck(undefined)
+      next = membership && { kind: 'found', room: membership, current }
       setNote(membership ? undefined : {
         current,
         text: copy('Кімнати немає у твоєму списку. Можеш спробувати ще раз.', 'The room isn’t in your list. You can try again.'),
@@ -71,30 +73,30 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
       })
     } finally {
       checkInFlight.current = false
-      if (mounted.current) setChecking(undefined)
+      if (mounted.current) setRecovery(next)
     }
   }
 
   function limit(error: ApiError) {
-    setRetry({
+    setCooldown({
       at: error.retryAt ?? Date.now() + 60_000,
       message: copy('Можеш спробувати ще раз.', 'You can try again.'),
     })
     setNote({ text: apiMessage(error) })
   }
 
-  const visibleMatch = found?.current() ? found : undefined
-  const pendingCheck = mustCheck?.current() ? mustCheck : undefined
+  const visible = recovery?.current() ? recovery : undefined
+  const link = visible?.kind === 'found' && visible.room.id !== linkedRoomId ? visible : undefined
+  const retryCheck = visible?.kind === 'required' || visible?.kind === 'manual' ? visible : undefined
+  const checking = recovery?.kind === 'automatic' || recovery?.kind === 'manual'
   const showNote = note && !checking && (note.current?.() ?? true)
-  const showLink = visibleMatch && visibleMatch.room.id !== linkedRoomId
-  const showRetry = pendingCheck && checking !== 'automatic'
 
   const followUp = <>
     {showNote && <p role="status">{note.text}</p>}
-    {showLink && <OpenRoomLink room={visibleMatch.room} navigate={navigate} current={visibleMatch.current} className="button soft" />}
-    {showRetry && <button className="button soft" type="button" disabled={Boolean(checking)}
-      aria-busy={checking === 'manual' || undefined} onClick={() => {
-        if (pendingCheck.current()) void reconcile(pendingCheck.guest, 'manual')
+    {link && <OpenRoomLink room={link.room} navigate={navigate} current={link.current} className="button soft" />}
+    {retryCheck && <button className="button soft" type="button" disabled={checking}
+      aria-busy={checking || undefined} onClick={() => {
+        if (retryCheck.current()) void reconcile(retryCheck.guest, 'manual')
       }}>
       {copy('Перевірити мої кімнати', 'Check my rooms')}
     </button>}
@@ -104,8 +106,8 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
     reconcile,
     limit,
     routeScope,
-    showExisting: (room: Membership, current: () => boolean) => setFound({ room, current }),
-    blocked: Boolean(pendingCheck || visibleMatch || retry),
+    showExisting: (room: Membership, current: () => boolean) => setRecovery({ kind: 'found', room, current }),
+    blocked: Boolean(visible || cooldown),
     followUp,
   }
 }

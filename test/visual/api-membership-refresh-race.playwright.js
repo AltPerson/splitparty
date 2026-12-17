@@ -129,7 +129,7 @@ async (page) => {
           if (committed) {
             postWriteReads++
             if (blockReadBack) return route.fulfill({ status: 503, json: { error: { code: 'service_unavailable' } } })
-            if (!failRead && postWriteReads === 1) {
+            if (postWriteReads === (failRead ? 3 : 1)) {
               currentStarted()
               await heldCurrent
             }
@@ -159,7 +159,6 @@ async (page) => {
           await wake(actor)
           await finishedWake
           check(postWriteReads === 1, 'A subsequent wake shares the current membership fetch')
-          releaseCurrent()
         } else {
           const retry = role(actor, 'button', 'Перевірити мої кімнати')
           await retry.waitFor()
@@ -168,7 +167,12 @@ async (page) => {
             'A failed membership read blocks another write and offers a manual read retry')
           blockReadBack = false
           await retry.click()
+          await readingCurrent
+          check(await retry.isVisible() && await retry.isDisabled() && await retry.getAttribute('aria-busy') === 'true'
+            && await submit.isDisabled(),
+            'The manual check stays visible and busy and excludes another submission')
         }
+        releaseCurrent()
         const found = role(actor, 'link', 'Відкрити кімнату · ' + name)
         await found.waitFor()
         check(postWriteReads === (failRead ? 3 : 1), 'The manual check adds one membership read')
