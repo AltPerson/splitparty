@@ -71,9 +71,9 @@ export class TestRoomSync extends RoomSync {
 }
 
 export default {
-  async fetch(request: Request, env: GuestEnv, ctx: ExecutionContext) {
+  async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname
     if (path.endsWith('/live')) return realtime.fetch(request, env, ctx)
     return identity.fetch(request, env)
   },
-}
+} satisfies ExportedHandler<Env>
