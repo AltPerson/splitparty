@@ -7,10 +7,12 @@ async (page) => {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const role = (scope, kind, name) => scope.getByRole(kind, { name, exact: true })
   const roomList = base + '/api/rooms'
+  let pageErrors = 0
   const client = async () => {
     const context = await browser.newContext({ reducedMotion: 'reduce' })
     contexts.push(context)
     const tab = await context.newPage()
+    tab.on('pageerror', () => { pageErrors++ })
     const created = await tab.request.post(base + '/api/session', { headers: { Origin: base } })
     check(created.status() === 201, 'Seeded an independent guest session')
     return tab
@@ -23,8 +25,67 @@ async (page) => {
     }
     Reflect.deleteProperty(doc, 'visibilityState')
   })
+  const switchGuest = async (tab, replacement) => {
+    await tab.context().clearCookies()
+    await tab.context().addCookies(await replacement.context().cookies())
+    await wake(tab)
+  }
+
+  async function checkLateCreate() {
+    const [actor, replacement] = await Promise.all([client(), client()])
+    const { guestId } = await (await replacement.request.get(base + '/api/session')).json()
+    check(guestId, 'The replacement session is active')
+    const name = 'Кімната попереднього організатора'
+    await actor.goto(base + '/create')
+    const dialog = role(actor, 'dialog', 'Створити кімнату')
+    await role(dialog, 'textbox', 'Назва кімнати').fill(name)
+    await role(dialog, 'textbox', 'Як тебе називати?').fill('Іра')
+    const submit = role(dialog, 'button', 'Створити кімнату')
+    const committed = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    let writes = 0
+    await actor.route(roomList, async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      writes++
+      const receipt = await route.fetch()
+      committed.resolve(receipt.status())
+      await release.promise
+      await route.fulfill({ status: receipt.status(), json: await receipt.json() })
+    })
+    try {
+      // Dispatch twice before React can render the busy state.
+      await Promise.all([
+        actor.waitForRequest(r => r.url() === roomList && r.method() === 'POST', { timeout: 10_000 }),
+        dialog.locator('form').evaluate(form => {
+          form.requestSubmit()
+          form.requestSubmit()
+        }),
+      ])
+      check(await committed.promise === 201, 'The first guest created a real room before switching')
+      check(await submit.isDisabled() && await submit.getAttribute('aria-busy') === 'true',
+        'The create form stays locked while the receipt is in flight')
+      const [list] = await Promise.all([
+        actor.waitForResponse(r => r.url() === roomList && r.request().method() === 'GET' &&
+          r.request().headers()['x-expected-guest-id'] === guestId),
+        switchGuest(actor, replacement),
+      ])
+      check(list.status() === 200 && (await list.json()).rooms.length === 0, 'The page loaded the replacement guest’s empty list')
+      const changed = dialog.getByRole('status').filter({ hasText: 'Сесія змінилася' })
+      await changed.waitFor()
+      const delivered = actor.waitForResponse(r => r.url() === roomList && r.request().method() === 'POST')
+      release.resolve()
+      check((await delivered).status() === 201, 'The late receipt reached the original page')
+      await submit.and(dialog.locator('button:not([aria-busy])')).waitFor()
+      check(actor.url() === base + '/create' && await changed.isVisible() && await submit.isDisabled(),
+        'The late success cannot navigate, replace the changed-session notice or enable another write')
+      check(writes === 1, 'Two synchronous submits send only one create request')
+      check(await dialog.getByRole('alert').filter({ hasText: /\S/ }).count() === 0, 'No stale error is announced')
+      check(await actor.getByText(name).count() === 0, 'No room or recovery link from the original guest is shown')
+    } finally { release.resolve() }
+  }
+
   try {
-    for (const creating of [true, false]) {
+    async function checkLostReceipt({ creating, failRead }) {
       const actor = await client()
       const name = creating ? 'Кімната після створення' : 'Кімната після вступу'
       if (creating) {
@@ -53,7 +114,7 @@ async (page) => {
       let holdNext = true
       let writeCount = 0
       let postWriteReads = 0
-      let blockReadBack = !creating
+      let blockReadBack = failRead
       let committed = false
       const writeUrl = creating ? roomList : base + '/api/invitations/join'
       const dropWrite = async (route) => {
@@ -68,7 +129,7 @@ async (page) => {
           if (committed) {
             postWriteReads++
             if (blockReadBack) return route.fulfill({ status: 503, json: { error: { code: 'service_unavailable' } } })
-            if (creating && postWriteReads === 1) {
+            if (!failRead && postWriteReads === 1) {
               currentStarted()
               await heldCurrent
             }
@@ -90,8 +151,9 @@ async (page) => {
           actor.waitForEvent('requestfailed', (request) => request === oldRequest),
           actor.waitForEvent('requestfinished', (request) => request === oldRequest),
         ])
-        await role(actor, 'button', creating ? 'Створити кімнату' : 'Приєднатися').click()
-        if (creating) {
+        const submit = role(actor, 'button', creating ? 'Створити кімнату' : 'Приєднатися')
+        await submit.click()
+        if (!failRead) {
           await readingCurrent
           const finishedWake = actor.waitForResponse((response) => response.url() === roomList + '/former')
           await wake(actor)
@@ -101,13 +163,15 @@ async (page) => {
         } else {
           const retry = role(actor, 'button', 'Перевірити мої кімнати')
           await retry.waitFor()
-          check(await role(actor, 'button', 'Приєднатися').isDisabled() && writeCount === 1,
-            'A failed join read-back keeps the retry available and blocks another write')
+          // retryGuestRead retries the 503 once before the manual check is offered.
+          check(await submit.isDisabled() && writeCount === 1 && postWriteReads === 2,
+            'A failed membership read blocks another write and offers a manual read retry')
           blockReadBack = false
           await retry.click()
         }
         const found = role(actor, 'link', 'Відкрити кімнату · ' + name)
         await found.waitFor()
+        check(postWriteReads === (failRead ? 3 : 1), 'The manual check adds one membership read')
         const listed = actor.locator('main').getByText(name, { exact: true })
         await listed.waitFor({ state: 'attached' })
         release()
@@ -120,6 +184,9 @@ async (page) => {
       } finally { release(); releaseCurrent() }
     }
 
+    await checkLostReceipt({ creating: true, failRead: false })
+    await checkLostReceipt({ creating: false, failRead: true })
+    await checkLateCreate()
     const [host, original, replacement] = await Promise.all([client(), client(), client()])
     const created = await host.request.post(roomList, {
       headers: { Origin: base }, data: { name: 'Кімната попередньої сесії', displayName: 'Організатор' },
@@ -148,15 +215,17 @@ async (page) => {
     try {
       await role(original, 'button', 'Приєднатися').click()
       const oldRequest = await oldRead
-      await original.context().clearCookies()
-      await original.context().addCookies(await replacement.context().cookies())
-      await wake(original)
+      await switchGuest(original, replacement)
       await original.waitForURL(base + '/')
       release()
       await role(original, 'link', 'Створити кімнату').waitFor()
       check(oldRequest.failure() !== null && await original.getByRole('link', { name: /Кімната попередньої сесії/ }).count() === 0,
         'Old-session read-back is cancelled and cannot publish a link or room to the new session')
     } finally { release() }
-    return { createLostReceipt: 'PASS', joinLostReceipt: 'PASS', durableReadRetry: 'PASS', staleWakeCancellation: 'PASS', coalescedWake: 'PASS', identitySwitch: 'PASS' }
+    // The fifth creation uses the last daily slot. The preceding wake must still offer the create link.
+    await checkLostReceipt({ creating: true, failRead: true })
+    check(pageErrors === 0, 'No uncaught errors on the membership pages')
+    return { createLostReceipt: 'PASS', joinLostReceipt: 'PASS', durableReadRetry: 'PASS', staleWakeCancellation: 'PASS',
+      coalescedWake: 'PASS', identitySwitch: 'PASS', lateCreate: 'PASS', createReadRetry: 'PASS' }
   } finally { await Promise.all(contexts.map((context) => context.close())) }
 }

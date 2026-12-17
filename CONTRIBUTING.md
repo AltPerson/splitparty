@@ -46,7 +46,8 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 1. `submit` in [Entry](src/participants.tsx) locks submission and validates the names and currency. [CreateRoom](src/real-app.tsx) ensures a session and checks existing memberships. [api.createRoom](src/api.ts) sends the room name, display name and currency and checks the membership and invitation receipt.
 2. [handleRoom](worker/room-http.ts) validates the request. [createRoom](worker/room-store.ts) checks session and daily capacity inside the insert. Room, organizer and invitation commit as one D1 batch. `withRoomCode` retries join-code collisions. The [personal cooldown](migrations/0031_local_beta_room_creation_cooldown.sql) also applies.
-3. On success, invalidate memberships, allowance and availability. Only the current guest on the same page gets redirected. After a lost response, `useEntryReconciliation` shares the membership reread with join. This costs a read but avoids a blind second POST. See [lost receipts](test/visual/api-room-entry-network.playwright.js) and [stale reads](test/visual/api-membership-refresh-race.playwright.js).
+3. On success, invalidate memberships, allowance and availability. Only the current guest on the same page gets redirected. If the guest changes before the receipt arrives, the form stays blocked and shows the session change.
+4. After a [lost response](test/visual/api-room-entry-network.playwright.js), `useEntryReconciliation` shares the membership reread with join. It cancels an older read before checking the list. [retryGuestRead](src/guest-session.ts) retries a 503 once. If that also fails, creation stays blocked. The manual check fetches the list again without repeating the POST. See [membership races](test/visual/api-membership-refresh-race.playwright.js).
 
 ### Add an expense
 
