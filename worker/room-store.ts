@@ -2,7 +2,6 @@ import { generateRoomCode } from '../domain/room-codes'
 import type { ParticipantName } from '../domain/room-names'
 import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
-import { apiError } from './http-security'
 import type { RoomCurrency } from '../domain/room-currency'
 import { activeSession } from './retention-policy'
 
@@ -55,21 +54,6 @@ export function membershipScope(room: string, session: Session, options: { perso
     values: [room, session.guestId, ...sessionBindings(session),
       ...(options.intent ? [options.intent.actorVersion, options.intent.rosterVersion] : [])],
   }
-}
-
-export function financialIntent(request: Request, member: FinancialMembership): MemberIntent | Response {
-  const actor = request.headers.get('X-Membership-Version')
-  const roster = request.headers.get('X-Roster-Version')
-  if ([actor, roster].some((value) => value !== null && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))))) {
-    return apiError(400, 'invalid_body')
-  }
-  if (actor === null && roster === null && !member.lifecycle_changed && member.membership_version === 0) {
-    return { actorVersion: 0, rosterVersion: member.roster_version }
-  }
-  if (actor === null || roster === null || Number(actor) !== member.membership_version || Number(roster) !== member.roster_version) {
-    return apiError(409, 'membership_changed')
-  }
-  return { actorVersion: Number(actor), rosterVersion: Number(roster) }
 }
 
 export async function memberRows<T>(db: D1Database, scope: ReturnType<typeof membershipScope>, query: D1PreparedStatement) {

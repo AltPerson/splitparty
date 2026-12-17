@@ -84,24 +84,73 @@ export async function testExpenses({ create, expectResponse, expectError, send }
     const {id:unclaimed} = await json(room+'/participants',201,host,'POST',{displayName:'Guest'})
     const consumers = [ownerId,unclaimed].sort()
     const original = {description:'Other',amount:101,payerId:editorId,consumerIds:[...consumers].reverse()}
-    const version = (await json(room,200,editor)).room
-    const headers = { [financialProtocolHeader]: expenseCreateProtocol, 'Idempotency-Key':randomUUID(),
-      'X-Expected-Guest-Id':editor.guestId, 'X-Membership-Version':String(version.membershipVersion),
-      'X-Roster-Version':String(version.rosterVersion) }
-    const keyed = (data, overrides = {}) => ({ ...options(editor,'POST',data), finance:false, headers:{...headers,...overrides} })
-    for (const field of Object.keys(headers)) {
-      const request = keyed(original)
-      delete request.headers[field]
-      const response = await send(list,request)
-      assert.ok([400,409].includes(response.status),field)
+    const { membershipVersion, rosterVersion } = (await json(room, 200, editor)).room
+    const headers = {
+      [financialProtocolHeader]: expenseCreateProtocol,
+      'Idempotency-Key': randomUUID(),
+      'X-Expected-Guest-Id': editor.guestId,
+      'X-Membership-Version': String(membershipVersion),
+      'X-Roster-Version': String(rosterVersion),
     }
-    await expectError(list,400,'invalid_operation_id',keyed(original,{'Idempotency-Key':'invalid'}))
-    await expectError(list,409,'financial_client_update_required',keyed(original,{[financialProtocolHeader]:financialProtocol}))
-    await expectError(list,409,'membership_changed',keyed(original,{'X-Roster-Version':'999'}))
-    assert.deepEqual(await state(),empty)
+    const keyed = (data, overrides = {}) => ({
+      ...options(editor, 'POST', data), finance: false, headers: { ...headers, ...overrides },
+    })
+
+    async function checkCreateGuards() {
+      for (const [field, status, code] of [
+        [financialProtocolHeader, 409, 'financial_client_update_required'],
+        ['X-Expected-Guest-Id', 400, 'invalid_expected_guest'],
+        ['X-Membership-Version', 409, 'membership_changed'],
+        ['X-Roster-Version', 409, 'membership_changed'],
+        ['Idempotency-Key', 400, 'invalid_operation_id'],
+      ]) {
+        const request = keyed(original)
+        delete request.headers[field]
+        await expectError(list, status, code, request)
+      }
+
+      // A supplied guest ID is checked before room access. A missing ID is rejected after protocol negotiation.
+      const v4Headers = { [financialProtocolHeader]: financialProtocol }
+      await expectError(list, 409, 'financial_client_update_required', keyed(original, v4Headers))
+      await expectError(list, 409, 'identity_changed', keyed(original, { ...v4Headers, 'X-Expected-Guest-Id': owner.guestId }))
+
+      const withoutExpectedGuest = keyed(original, v4Headers)
+      delete withoutExpectedGuest.headers['X-Expected-Guest-Id']
+      await expectError(list, 404, 'room_not_found', { ...withoutExpectedGuest, cookie: outsider.cookie })
+      const upgrade = await expectResponse(list, 409, withoutExpectedGuest)
+      assert.equal(upgrade.headers.get(financialProtocolHeader), expenseCreateProtocol)
+      assert.deepEqual(await upgrade.json(), { error: { code: 'financial_client_update_required' } })
+
+      // v5 requires both versions even before the first membership change.
+      const missingVersions = keyed(original)
+      delete missingVersions.headers['X-Membership-Version']
+      delete missingVersions.headers['X-Roster-Version']
+      await expectError(list, 409, 'membership_changed', missingVersions)
+
+      const partial = keyed(original, { 'X-Membership-Version': 'bad' })
+      delete partial.headers['X-Roster-Version']
+      await expectError(list, 409, 'membership_changed', partial)
+      await expectError(list, 400, 'invalid_body', keyed(original, { 'X-Membership-Version': 'bad' }))
+      await expectError(list, 400, 'invalid_body', keyed(original, { 'X-Roster-Version': '9007199254740992' }))
+
+      const stale = { 'X-Roster-Version': String(rosterVersion + 1) }
+      await expectError(list, 409, 'membership_changed', keyed(original, stale))
+      // A stale version wins even before the Worker attempts to parse JSON.
+      await expectError(list, 409, 'membership_changed', {
+        ...keyed(undefined, { ...stale, 'Content-Type': 'application/json' }), body: '{',
+      })
+
+      await expectError(list, 400, 'invalid_body', keyed({}, { 'Idempotency-Key': 'invalid' }))
+      await expectError(list, 400, 'invalid_operation_id', keyed(original, { 'Idempotency-Key': 'invalid' }))
+    }
+
+    const before = await json(list + '?include=active', 200, editor)
+    await checkCreateGuards()
+    assert.deepEqual(await state(), empty)
+    assert.deepEqual(await json(list + '?include=active', 200, editor), before)
+
     const purchase = { ...original, description:'  Cafe\u0301  ', amount:12300 }
     const replay = keyed({ ...purchase, description:'Café', consumerIds:consumers })
-    const before = await json(list+'?include=active',200,editor)
     await withFault('expense-reference', async () => {
       await expectError(list,500,'expense_operation_failed',keyed(purchase))
       assert.deepEqual(await state(),empty)
@@ -138,7 +187,8 @@ export async function testExpenses({ create, expectResponse, expectError, send }
     assert.deepEqual(await (await expectResponse(list,200,replay)).json(),changed)
     await expectError(list,409,'expense_operation_conflict',keyed(original))
     await json(path,200,editor,'DELETE',{expectedRevision:2})
-    await expectError(list,409,'expense_deleted',replay)
+    await expectError(list, 409, 'expense_operation_conflict', keyed(original))
+    await expectError(list, 409, 'expense_deleted', replay)
     assert.deepEqual((await json(list,200,editor)).expenses,[])
     const independent = await json(list,201,editor,'POST',purchase)
     assert.notEqual(independent.expense.id,a.expense.id)
@@ -206,6 +256,10 @@ export async function testExpenses({ create, expectResponse, expectError, send }
 
   const edited = { description: 'Groceries', amount: 205, payerId: ownerId, consumerIds: [extra, editorId], expectedRevision: 1 }
   await error(detail, 403, 'expense_creator_required', owner, 'PATCH', edited)
+  // v4 validates a supplied version even when the other one is absent.
+  await expectError(detail, 400, 'invalid_body', {
+    ...options(editor, 'PATCH', edited), headers: { 'X-Membership-Version': 'bad' },
+  })
   const beforeEdit = await state()
   await withFault('expense-reference', async () => {
     await error(detail, 500, 'expense_operation_failed', editor, 'PATCH', edited)

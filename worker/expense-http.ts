@@ -1,11 +1,13 @@
-import { expenseCreateProtocol } from '../domain/financial-protocol'
+import { expenseCreateProtocol, financialProtocol } from '../domain/financial-protocol'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { expenseAllocation, expenseObligations } from '../domain/settlement'
 import { authenticatedSession, hashSecret, explicitReadActivity } from './guest-http'
 import type { GuestEnv } from './guest-http'
 import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
-import { expenseImpactRoster, financialIntent, roomAccess } from './room-store'
+import { readFinancialIntent } from './financial-intent'
+import type { FinancialProtocol } from './financial-intent'
+import { expenseImpactRoster, roomAccess } from './room-store'
 import type { FinancialMembership, Membership, Session } from './room-store'
 import * as expenses from './expense-store'
 import { roomDetailsView } from './rooms/room-views'
@@ -38,14 +40,18 @@ function expenseInput(data: Record<string, unknown>): expenses.ExpenseInput | un
   return { description: title, amount, payerId, consumerIds: [...consumerIds].sort() }
 }
 
-async function mutateExpense(request: Request, db: D1Database, route: ExpenseRoute, member: FinancialMembership, session: Session) {
+type ExpenseWrite = {
+  request: Request
+  db: D1Database
+  route: ExpenseRoute
+  member: FinancialMembership
+  session: Session
+  protocol: FinancialProtocol
+}
+
+async function mutateExpense({ request, db, route, member, session, protocol }: ExpenseWrite) {
   const { participant_id: actor } = member
-  const version = route.action === 'expenses' ? expenseCreateProtocol : undefined
-  if (version && !request.headers.has('X-Expected-Guest-Id')) return apiError(400, 'invalid_expected_guest')
-  if (version && (!request.headers.has('X-Membership-Version') || !request.headers.has('X-Roster-Version'))) {
-    return apiError(409, 'membership_changed')
-  }
-  const intent = financialIntent(request, member)
+  const intent = readFinancialIntent(request, member, protocol)
   if (intent instanceof Response) return intent
   const parsed = await readJson(request, bodyLimit)
   if (parsed instanceof Response) return parsed
@@ -53,13 +59,13 @@ async function mutateExpense(request: Request, db: D1Database, route: ExpenseRou
   if (!isRecord(data)) return apiError(400, 'invalid_body')
   const { room } = route
   async function receipt(expense: ReturnType<typeof expenses.expenseRecoveryView>, status = 200) {
-    if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, version)
+    if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, protocol)
     // The mutation has committed. Losing the subsequent read must never turn it into an uncertain write.
     try {
       const state = await expenses.activeExpenseSnapshot(db, room, session)
-      if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, version)
+      if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, protocol)
     } catch { /* The client can retry the authorized read. */ }
-    return reply({ expense, overview: null }, status, version)
+    return reply({ expense, overview: null }, status, protocol)
   }
   const fields = ['description', 'amount', 'payerId', 'consumerIds']
   if (route.action === 'expenses') {
@@ -164,8 +170,9 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
     if (mismatch) return mismatch
     const db = env.DB
     if (!validId(route.room)) return apiError(404, 'room_not_found')
-    const protocol = financialProtocolError(request, request.method === 'POST' ? expenseCreateProtocol : undefined)
-    if (request.method === 'GET' && route.action === 'expenses' && !protocol) {
+    const protocol = request.method === 'POST' ? expenseCreateProtocol : financialProtocol
+    const protocolError = financialProtocolError(request, protocol)
+    if (request.method === 'GET' && route.action === 'expenses' && !protocolError) {
       if (url.searchParams.get('include') === 'active') {
         const personal = url.searchParams.get('personal')
         if ((personal !== null && personal !== '1') || (!personal && url.searchParams.has('knownCalculation'))) return apiError(400,'invalid_body')
@@ -195,11 +202,11 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
     }
     const member = await roomAccess(db, route.room, session).first<FinancialMembership>()
     if (!member) return apiError(404, 'room_not_found')
-    if (protocol) return protocol
+    if (protocolError) return protocolError
     if (route.action === 'expense' && !validId(route.id)) return apiError(404, 'expense_not_found')
     if (request.method !== 'GET') {
       if (member.closed_at !== null && request.method !== 'POST') return apiError(409, 'room_closed')
-      return await mutateExpense(request, db, route, member, session)
+      return await mutateExpense({ request, db, route, member, session, protocol })
     }
     if (route.action !== 'expense') return apiError(404, 'expense_not_found')
     const expense = await expenses.readExpense(db, route.room, route.id, session)
