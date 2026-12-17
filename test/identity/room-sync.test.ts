@@ -1,9 +1,9 @@
 import { hashSecret } from '../../worker/guest-http'
-import { handleExpense } from '../../worker/expense-http'
+import worker from '../../worker/index'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
 import { changeExpense, createExpense, readExpenseChange } from '../../worker/expense-store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
@@ -438,41 +438,64 @@ it('reuses one expense revision only when every cached free-profile permission s
   expect(await read(base+2,'11')).toBeNull()
 })
 
-function purchaseRequest() {
+function purchaseRequest(roomSync?: DurableObjectNamespace) {
   const f = fixture
   const url = new URL('https://example.test/api/rooms/' + f.room.id + '/expenses')
   const headers = { Origin: url.origin, Cookie: '__Host-splitparty=' + 's'.repeat(43),
     'X-Expected-Guest-Id': f.owner.guestId, 'X-Membership-Version': '0', 'X-Roster-Version': String(f.roster()),
     'Content-Type': 'application/json', 'X-SplitParty-Finance': 'expense-create-v5', 'Idempotency-Key': crypto.randomUUID() }
-  return () => handleExpense(new Request(url, { headers, method: 'POST', body: JSON.stringify(f.input) }),
-    url, { action: 'expenses', room: f.room.id, allow: 'GET, POST' }, { DB: f.db })
+  return () => worker.fetch(new Request(url, { headers, method: 'POST', body: JSON.stringify(f.input) }),
+    { DB: f.db, ROOM_SYNC: roomSync })
 }
 
-it('counts an uncertain create once even when the retry wins before the first insert', async () => {
+it.each([
+  ['original', 'retry'],
+  ['retry', 'original'],
+])('stores and notifies once when the %s request wins', async (winner, replay) => {
   const f = fixture
-  const post = purchaseRequest()
-  let resume!: () => void
-  let arrive!: () => void
-  const held = new Promise<void>(resolve => { resume = resolve })
-  const ready = new Promise<void>(resolve => { arrive = resolve })
+  const idFromName = vi.fn(() => 'room-object')
+  const notify = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(new Response(null, { status: 204 }))
+  const get = vi.fn(() => ({ fetch: notify }))
+  const post = purchaseRequest({ idFromName, get } as unknown as DurableObjectNamespace)
   const before = f.revision()
-  f.hooks.beforeFirst = async sql => {
-    if (!sql.startsWith('INSERT INTO expenses')) return
-    f.hooks.beforeFirst = undefined
-    arrive()
-    await held
+  const completions: { request: string, status: number, notifications: number, receipt: unknown }[] = []
+  async function submit(request: 'original' | 'retry') {
+    const response = await post()
+    completions.push({
+      request, status: response.status, notifications: notify.mock.calls.length, receipt: await response.json(),
+    })
   }
-  const first = post()
-  await Promise.race([ready, first.then(r => { throw Error('Did not reach insert: ' + r.status) })])
-  expect(f.sqlite.prepare('SELECT count(*) AS n FROM expenses').get()?.n).toBe(0)
-  const retry = await post()
-  resume()
-  const original = await first
-  const totals = f.sqlite.prepare('SELECT count(*) AS n, sum(amount) AS amount FROM expenses').get()
-  const ids = await Promise.all([original,retry].map(async r => (await r.json() as {expense:{id:string}}).expense.id))
-  expect({ statuses: [original.status, retry.status], ids: new Set(ids).size, totals, sync: f.revision()-before,
-    additions: f.sqlite.prepare('SELECT expense_additions FROM rooms').get()?.expense_additions })
-    .toEqual({ statuses:[200,201], ids:1, totals:{n:1, amount:12300}, sync:1, additions:1 })
+
+  let rowsBeforeRetry: number | undefined
+  if (winner === 'retry') {
+    f.hooks.beforeFirst = async sql => {
+      if (!sql.startsWith('INSERT INTO expenses')) return
+      f.hooks.beforeFirst = undefined
+      rowsBeforeRetry = f.sqlite.prepare('SELECT id FROM expenses').all().length
+      await submit('retry')
+    }
+  }
+  await submit('original')
+  if (winner === 'original') await submit('retry')
+  else expect(rowsBeforeRetry).toBe(0)
+
+  const stored = f.sqlite.prepare('SELECT id, amount FROM expenses').all()
+  expect(stored).toEqual([{ id: expect.any(String), amount: f.input.amount }])
+  const receipt = { expense: { id: stored[0].id } }
+  expect(completions).toMatchObject([
+    { request: winner, status: 201, notifications: 1, receipt },
+    { request: replay, status: 200, notifications: 1, receipt },
+  ])
+  expect(f.revision()).toBe(before + 1)
+  expect(f.sqlite.prepare('SELECT expense_additions FROM rooms').get()?.expense_additions).toBe(1)
+
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(f.room.id)
+  expect(get).toHaveBeenCalledExactlyOnceWith('room-object')
+  expect(notify).toHaveBeenCalledOnce()
+  const [[request]] = notify.mock.calls
+  expect(request.method).toBe('POST')
+  expect(new URL(request.url).pathname).toBe('/notify')
+  expect(request.headers.get('X-SplitParty-Room')).toBe(f.room.id)
 })
 
 it('upgrades populated 0040, accepts legacy inserts and protects the original operation through deletion', async () => {

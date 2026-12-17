@@ -101,11 +101,15 @@ export async function testExpenses({ create, expectResponse, expectError, send }
     assert.deepEqual(await state(),empty)
     const purchase = { ...original, description:'  Cafe\u0301  ', amount:12300 }
     const replay = keyed({ ...purchase, description:'Café', consumerIds:consumers })
+    const before = await json(list+'?include=active',200,editor)
     await withFault('expense-reference', async () => {
       await expectError(list,500,'expense_operation_failed',keyed(purchase))
       assert.deepEqual(await state(),empty)
     })
-    const before = await json(list+'?include=active',200,editor)
+    const rolledBack = await json(list+'?include=active',200,editor)
+    assert.equal(rolledBack.syncRevision,before.syncRevision)
+    assert.deepEqual(rolledBack.expenseUsage,before.expenseUsage)
+
     const results = await Promise.all([purchase,replay.data].map(data => send(list,keyed(data,{'X-Test-Wave':'same-key'}))))
     assert.deepEqual(results.map(r=>r.status).sort(),[200,201])
     for (const result of results) {
