@@ -112,7 +112,9 @@ export async function testExpenses({ create, expectResponse, expectError, send }
       // A supplied guest ID is checked before room access. A missing ID is rejected after protocol negotiation.
       const v4Headers = { [financialProtocolHeader]: financialProtocol }
       await expectError(list, 409, 'financial_client_update_required', keyed(original, v4Headers))
-      await expectError(list, 409, 'identity_changed', keyed(original, { ...v4Headers, 'X-Expected-Guest-Id': owner.guestId }))
+      const mismatchedGuest = keyed(original, { ...v4Headers, 'X-Expected-Guest-Id': host.guestId })
+      await expectError(list, 409, 'identity_changed', mismatchedGuest)
+      await expectError(list, 409, 'identity_changed', { ...mismatchedGuest, cookie: outsider.cookie })
 
       const withoutExpectedGuest = keyed(original, v4Headers)
       delete withoutExpectedGuest.headers['X-Expected-Guest-Id']
@@ -144,20 +146,22 @@ export async function testExpenses({ create, expectResponse, expectError, send }
       await expectError(list, 400, 'invalid_operation_id', keyed(original, { 'Idempotency-Key': 'invalid' }))
     }
 
-    const before = await json(list + '?include=active', 200, editor)
+    const initialRows = await state()
+    assert.deepEqual(initialRows, { expenses: [], refs: [] })
+    const initialOverview = await json(list + '?include=active', 200, editor)
     await checkCreateGuards()
-    assert.deepEqual(await state(), empty)
-    assert.deepEqual(await json(list + '?include=active', 200, editor), before)
+    assert.deepEqual(await state(), initialRows)
+    assert.deepEqual(await json(list + '?include=active', 200, editor), initialOverview)
 
     const purchase = { ...original, description:'  Cafe\u0301  ', amount:12300 }
     const replay = keyed({ ...purchase, description:'Café', consumerIds:consumers })
     await withFault('expense-reference', async () => {
       await expectError(list,500,'expense_operation_failed',keyed(purchase))
-      assert.deepEqual(await state(),empty)
+      assert.deepEqual(await state(), initialRows)
     })
     const rolledBack = await json(list+'?include=active',200,editor)
-    assert.equal(rolledBack.syncRevision,before.syncRevision)
-    assert.deepEqual(rolledBack.expenseUsage,before.expenseUsage)
+    assert.equal(rolledBack.syncRevision, initialOverview.syncRevision)
+    assert.deepEqual(rolledBack.expenseUsage, initialOverview.expenseUsage)
 
     const results = await Promise.all([purchase,replay.data].map(data => send(list,keyed(data,{'X-Test-Wave':'same-key'}))))
     assert.deepEqual(results.map(r=>r.status).sort(),[200,201])
@@ -170,7 +174,7 @@ export async function testExpenses({ create, expectResponse, expectError, send }
     assert.equal(a.expense.description,'Café')
     assert.equal(JSON.stringify(a).includes(headers['Idempotency-Key']),false)
     const after = await json(list+'?include=active',200,editor)
-    assert.equal(after.syncRevision,before.syncRevision+1)
+    assert.equal(after.syncRevision, initialOverview.syncRevision + 1)
     assert.equal(after.expenseUsage.additions,1)
     assert.deepEqual(after.expenses,[a.expense])
     const stored = (await state()).expenses
