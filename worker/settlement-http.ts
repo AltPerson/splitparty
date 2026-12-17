@@ -1,9 +1,11 @@
+import { financialProtocol } from '../domain/financial-protocol'
 import { calculateRoundBalances } from '../domain/settlement'
 import { expenseView } from './expense-store'
 import { authenticatedSession } from './guest-http'
 import type { GuestEnv } from './guest-http'
 import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
-import { financialIntent, isSessionLive, roomAccess } from './room-store'
+import { readFinancialIntent } from './financial-intent'
+import { isSessionLive, roomAccess } from './room-store'
 import type { FinancialMembership, Session } from './room-store'
 import * as settlements from './settlement-store'
 
@@ -41,7 +43,7 @@ async function prepareRound(
 ) {
   if (member.closed_at !== null) return apiError(409, 'room_closed')
   if (!preview && !member.is_organizer) return apiError(403, 'settlement_organizer_required')
-  const intent = financialIntent(request, member)
+  const intent = readFinancialIntent(request, member, financialProtocol)
   if (intent instanceof Response) return intent
   const parsed = await readJson(request, 32 * 1024)
   if (parsed instanceof Response) return parsed
@@ -94,8 +96,8 @@ export async function handleSettlement(request: Request, url: URL, route: Route,
     const db = env.DB
     const { room } = route
     if (!validId(room)) return apiError(404, 'room_not_found')
-    const protocol = financialProtocolError(request)
-    if (request.method === 'GET' && !protocol && (route.action === 'rounds' || route.action === 'pending')) {
+    const protocolError = financialProtocolError(request)
+    if (request.method === 'GET' && !protocolError && (route.action === 'rounds' || route.action === 'pending')) {
       if (route.action === 'pending') {
         const results = await settlements.pendingExpenses(db, room, session)
         return results ? reply({ expenses: results.map(expenseView) }) : apiError(404, 'room_not_found')
@@ -105,7 +107,7 @@ export async function handleSettlement(request: Request, url: URL, route: Route,
     }
     const member = await roomAccess(db, room, session).first<FinancialMembership>()
     if (!member) return apiError(404, 'room_not_found')
-    if (protocol) return protocol
+    if (protocolError) return protocolError
     if (request.method === 'POST') return await prepareRound(request, db, room, session, member, route.action === 'preview')
     if (route.action === 'detail') {
       if (!validId(route.id)) return apiError(404, 'settlement_round_not_found')
