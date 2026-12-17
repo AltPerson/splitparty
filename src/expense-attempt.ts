@@ -1,6 +1,6 @@
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
-import { isId } from './api'
+import { ApiError, isAmbiguousWrite, isId } from './api'
 import type { ExpenseFields, Membership, RoomIntent } from './api'
 
 export type ExpenseAttempt = Required<RoomIntent> & {
@@ -9,6 +9,20 @@ export type ExpenseAttempt = Required<RoomIntent> & {
   input: ExpenseFields
 }
 export type PendingCreate = ExpenseAttempt | 'unknown' | 'unavailable' | undefined
+
+export function attemptAfterFailure(failure: unknown, submission: 'create' | 'retry') {
+  if (!(failure instanceof ApiError)) return 'keep'
+  const { code } = failure
+  if (code === 'invalid_financial_protocol' || code === 'financial_client_update_required') return 'upgrade'
+  if (code === 'membership_changed') return submission === 'retry' ? 'warn' : 'clear'
+  if (['room_not_found', 'session_required', 'identity_changed', 'expense_deleted',
+    'expense_operation_conflict', 'room_closed', 'beta_finalized'].includes(code)) return 'clear'
+
+  // A rejected retry cannot rule out a delayed commit of the original purchase.
+  if (submission === 'retry' || isAmbiguousWrite(failure)) return 'keep'
+  if (['invalid_body', 'invalid_participants', 'expense_limit_reached', 'beta_add_limit'].includes(code)) return 'clear'
+  return 'keep'
+}
 
 // v4 writes and deletes its own '1' marker. Its lifecycle must never own the v5 payload.
 const legacyPrefix = 'splitparty:expense-create-review:'
@@ -24,6 +38,10 @@ const keyFor = (guest: string, room: string) => prefix + guest + ':' + room
 // Survives a modal or route remount even if the browser denies storage.
 type ReviewScope = Pick<Membership, 'participantId' | 'membershipVersion'>
 const pending = new Map<string, ExpenseAttempt | ReviewScope>()
+
+function sameMembership(scope: ReviewScope, room: Membership) {
+  return scope.participantId === room.participantId && scope.membershipVersion === room.membershipVersion
+}
 
 export function isRetiredPaymentMarker(key: string) {
   return key.startsWith(retiredPrefix) && !key.startsWith(ownerPrefix)
@@ -52,8 +70,7 @@ export function readAttempt(guest: string, room: Membership): PendingCreate {
     if (raw === null) return
     const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
     // A legacy '1' or damaged entry cannot be retried safely.
-    if (!validAttempt(value) || value.participantId !== room.participantId ||
-      value.membershipVersion !== room.membershipVersion) return 'unknown'
+    if (!validAttempt(value) || !sameMembership(value, room)) return 'unknown'
     return value
   } catch { return 'unknown' }
 }
@@ -89,8 +106,7 @@ export function needsLegacyReview(guest: string, room: string) {
 export function markUnknownAttempt(guest: string, room: Membership) {
   const key = keyFor(guest, room.id)
   const cached = pending.get(key)
-  if (cached && !('operationId' in cached) && cached.participantId === room.participantId &&
-    cached.membershipVersion === room.membershipVersion) return
+  if (cached && !('operationId' in cached) && sameMembership(cached, room)) return
   // Keep only the scope for confirmed leave cleanup, never the obsolete input or UUID.
   pending.set(key, { participantId: room.participantId, membershipVersion: room.membershipVersion })
   try { sessionStorage.removeItem(key) } catch { /* Memory takes precedence. */ }
@@ -107,8 +123,7 @@ export function clearAttempt(guest: string, room: string) {
 
 export function clearMembershipAttempt(guest: string, room: Membership) {
   const scope = pending.get(keyFor(guest, room.id)) ?? readAttempt(guest, room)
-  if (typeof scope === 'object' && scope.participantId === room.participantId &&
-    scope.membershipVersion === room.membershipVersion) clearAttempt(guest, room.id)
+  if (typeof scope === 'object' && sameMembership(scope, room)) clearAttempt(guest, room.id)
 }
 
 export function clearOtherAttempts(guest: string | null) {

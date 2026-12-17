@@ -54,10 +54,11 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ### Add an expense
 
-1. [ExpenseForm](src/expenses.tsx) collects the amount, payer and consumers. [LiveExpenseEditor](src/live-expenses.tsx) saves the reviewed input, participant ID, membership and roster versions and a fresh `operationId` in [the pending attempt](src/expense-attempt.ts). The storage key stays the same for a given guest and room.
+1. [ExpenseForm](src/expenses.tsx) validates the draft. In [LiveExpenseEditor](src/live-expenses.tsx), follow `writeExpense` through the synchronous lock to `prepareWrite`. Only Create assigns a fresh `operationId`. It saves the draft, opening participant and membership version, and current roster version before dispatch. Retry carries the original attempt. Edit and Delete use the reviewed revision.
 2. [api.createExpense](src/api.ts) sends the saved `operationId` as the [v5](domain/financial-protocol.ts) `Idempotency-Key`. An explicit retry reuses that ID. A separate purchase gets a new ID. [mutateExpense](worker/expense-http.ts) validates the input and intent. The guarded [insert](worker/expense-store.ts) and its triggers commit before the optional overview read. [0041](migrations/0041_expense_operations.sql) enforces uniqueness per room and creator.
 3. Whichever request inserts first returns 201 and [notifies the room](worker/room-sync.ts). A skipped insert requires an authorized lookup. A matching replay returns 200 without a second notification. Check [both completion orders](test/identity/room-sync.test.ts) and [rollback on a failed reference write](test/identity/expenses.mjs).
-4. Create room can recover by reading memberships. Identical expenses can be separate purchases, so a pending [attempt](src/expense-attempt.test.ts) survives closing the editor and, when storage works, reloading the page. Compare [explicit retry and a second purchase](test/realtime/expense-recovery.mjs). An acknowledged save with `overview: null` only needs a [list refresh](test/visual/api-expenses-failures.playwright.js).
+4. Create room can recover by reading memberships. Identical expenses can be separate purchases, so the guest and room own the pending attempt across editor remounts. [`attemptAfterFailure`](src/expense-attempt.ts) decides what survives. A validation refusal can clear a first attempt. The same refusal on retry leaves the earlier commit uncertain. A roster conflict on retry leaves only a warning. Compare the [failure cases](src/expense-attempt.test.ts) and [two identical purchases](test/realtime/expense-recovery.mjs).
+5. A valid receipt resolves the purchase before the list refresh. A missing overview keeps Save busy during a [follow-up read](test/realtime/expense-reload.mjs). An explicit `overview: null` gives the user a [read-only retry](test/visual/api-expense-optimization.playwright.js).
 
 ## Realtime and scheduled work
 
@@ -67,7 +68,7 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ## Changing dependencies
 
-`npm run lint` checks the Rules of Hooks and effect dependencies in `src/rooms/`, `App.tsx`, `participants.tsx` and `real-app.tsx`. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
+`npm run lint` checks the Rules of Hooks and effect dependencies in `src/rooms/`, `App.tsx`, `participants.tsx`, `real-app.tsx` and `live-expenses.tsx`. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
