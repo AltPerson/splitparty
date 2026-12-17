@@ -4,7 +4,13 @@ SplitParty is a web app for sharing expenses with friends. Create a room, invite
 
 ## Run locally
 
-Use Node.js 22.13+ on the 22.x line or Node.js 24.x.
+Use Node.js 26.15.0 to match [CI](.github/workflows/ci.yml) and [Docker Compose](compose.yaml). With nvm on macOS or Linux, run `nvm install` in the repository root to use [`.nvmrc`](.nvmrc). See [`engines.node`](package.json) for other supported versions.
+
+With NVM for Windows, run `nvm install 26.15.0` once. Run the following from the repository root to select that version for the current PowerShell session.
+
+```powershell
+$env:Path = "$env:NVM_HOME\v$((Get-Content .nvmrc -Raw).Trim());$env:Path"
+```
 
 ```sh
 npm ci

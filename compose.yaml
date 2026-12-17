@@ -2,7 +2,7 @@ name: splitparty-public
 
 services:
   app:
-    image: node:22-bookworm
+    image: node:26.15.0-bookworm
     working_dir: /app
     init: true
     ports:
