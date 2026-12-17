@@ -7,7 +7,7 @@ import { invitationPageSize, profileInvitationPrefix } from '../domain/invitatio
 import type { InvitationPage } from '../domain/invitation-preview'
 import { accessPath, accessStates, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
 import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
-import { calculateRoundBalances, isAllocationPolicy, newAllocationPolicy } from '../domain/settlement'
+import { calculateRoundBalances, isAllocationPolicy } from '../domain/settlement'
 import type { AllocationPolicy, Expense, ParticipantBalance, Transfer } from '../domain/settlement'
 import { isRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
@@ -414,9 +414,17 @@ function roomExpense(value: unknown, roomId: string): value is RoomExpense {
 
 const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
 const expensePath = (roomId: string, id: string) => `${expensesPath(roomId)}/${encodeURIComponent(id)}` as const
-const expenseResponse = (roomId: string, id?: string, policy?: AllocationPolicy) => (value: unknown): value is { expense: RoomExpense } =>
-  record(value) && roomExpense(value.expense, roomId) && (id === undefined || value.expense.id === id) &&
-  (policy === undefined || value.expense.allocationPolicy === policy) && consistentPolicies([value.expense])
+
+export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy }) {
+  return (value: unknown): value is { expense: RoomExpense } => {
+    if (!record(value) || !roomExpense(value.expense, roomId)) return false
+    const expense = value.expense
+    const matches = 'id' in expected
+      ? expense.id === expected.id
+      : expense.allocationPolicy === expected.allocationPolicy
+    return matches && consistentPolicies([expense])
+  }
+}
 
 const expenseTombstone = (roomId: string, id: string) =>
   (value: unknown): value is { expense: ExpenseTombstone } => record(value) && record(value.expense) &&
@@ -426,7 +434,7 @@ const expenseTombstone = (roomId: string, id: string) =>
 
 const expenseRecoveryResponse = (roomId: string, id: string) =>
   (value: unknown): value is { expense: RoomExpense | ExpenseTombstone } =>
-    expenseResponse(roomId, id)(value) || expenseTombstone(roomId, id)(value)
+    expenseResponse(roomId, { id })(value) || expenseTombstone(roomId, id)(value)
 
 // IDs are database-wide and never reused. Retain only immutable policy facts across this tab's financial reads.
 const knownPolicies = new Map<string, AllocationPolicy>()
@@ -505,9 +513,20 @@ async function readRoomOverview(guest: string, roomId: string, signal?: AbortSig
   return overview(snapshot, snapshot)
 }
 
-async function expenseMutation<T>(path: `/api/${string}`, roomId: string, validate: (value: unknown) => value is { expense: T },
-  options: {guest: string; method: 'POST' | 'PATCH' | 'DELETE'; intent?: RoomIntent; body: object; operationId?: string}, includeOverview: boolean): Promise<{ expense: T; overview?: RoomOverview | null }> {
-  const receipt = await request(path, validate, { ...options, includeOverview })
+type ExpenseMutation<T> = {
+  guest: string
+  roomId: string
+  body: object
+  intent?: RoomIntent
+  includeOverview?: boolean
+  acceptsReceipt: (value: unknown) => value is { expense: T }
+} & ({ method: 'POST'; operationId: string } | { method: 'PATCH' | 'DELETE'; id: string })
+
+export async function expenseMutation<T>(
+  { roomId, acceptsReceipt, ...options }: ExpenseMutation<T>,
+): Promise<{ expense: T; overview?: RoomOverview | null }> {
+  const path = options.method === 'POST' ? expensesPath(roomId) : expensePath(roomId, options.id)
+  const receipt = await request(path, acceptsReceipt, options)
   if (!('overview' in receipt)) return { expense: receipt.expense }
   return { ...receipt, overview: activeSnapshot(receipt.overview, roomId) ? asOverview(receipt.overview) : null }
 }
@@ -770,14 +789,18 @@ export const api = {
   roomHistory: readRoomHistory,
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
     request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
-  createExpense: (guest: string, roomId: string, body: ExpenseFields, attempt: Required<RoomIntent> & { participantId: string; operationId: string }, includeOverview = false) =>
-    expenseMutation(expensesPath(roomId), roomId, (value): value is { expense: RoomExpense } =>
-      expenseResponse(roomId, undefined, newAllocationPolicy)(value) && value.expense.createdByParticipantId === attempt.participantId &&
-      value.expense.deletedAt === null, { guest, method: 'POST', body, intent: attempt, operationId: attempt.operationId }, includeOverview),
   editExpense: (guest: string, roomId: string, id: string, fields: ExpenseFields, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
-    expenseMutation(expensePath(roomId, id), roomId, expenseResponse(roomId, id), { guest, method: 'PATCH', intent, body: { ...fields, expectedRevision, impactDigest } }, includeOverview),
+    expenseMutation({
+      guest, roomId, id, method: 'PATCH', intent, includeOverview,
+      body: { ...fields, expectedRevision, impactDigest },
+      acceptsReceipt: expenseResponse(roomId, { id }),
+    }),
   deleteExpense: (guest: string, roomId: string, id: string, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
-    expenseMutation(expensePath(roomId, id), roomId, expenseTombstone(roomId, id), { guest, method: 'DELETE', intent, body: { expectedRevision, impactDigest } }, includeOverview),
+    expenseMutation({
+      guest, roomId, id, method: 'DELETE', intent, includeOverview,
+      body: { expectedRevision, impactDigest },
+      acceptsReceipt: expenseTombstone(roomId, id),
+    }),
   pendingSettlement: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(`${settlementsPath(roomId)}/pending`, (value): value is { expenses: RoomExpense[] } =>
       record(value) && roomExpenses(value.expenses, roomId) &&
