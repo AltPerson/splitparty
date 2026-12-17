@@ -8,7 +8,8 @@ import { apiError, exactKeys, financialProtocolError, financialReply as reply, e
 import { readFinancialIntent } from './financial-intent'
 import type { FinancialProtocol } from './financial-intent'
 import { expenseImpactRoster, roomAccess } from './room-store'
-import type { FinancialMembership, Membership, Session } from './room-store'
+import type { FinancialMembership, MemberIntent, Membership, Session } from './room-store'
+import { createExpense } from './expenses/create-expense.store'
 import * as expenses from './expense-store'
 import { roomDetailsView } from './rooms/room-views'
 
@@ -49,44 +50,60 @@ type ExpenseWrite = {
   protocol: FinancialProtocol
 }
 
-async function mutateExpense({ request, db, route, member, session, protocol }: ExpenseWrite) {
-  const { participant_id: actor } = member
+const expenseFields = ['description', 'amount', 'payerId', 'consumerIds']
+
+async function expenseReceipt(write: ExpenseWrite, expense: ReturnType<typeof expenses.expenseRecoveryView>, status: 200 | 201) {
+  const { request, db, route, session, protocol } = write
+  if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, protocol)
+  // The mutation has committed. Losing the subsequent read must never turn it into an uncertain write.
+  try {
+    const state = await expenses.activeExpenseSnapshot(db, route.room, session)
+    if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, protocol)
+  } catch { /* The client can retry the authorized read. */ }
+  return reply({ expense, overview: null }, status, protocol)
+}
+
+async function handleCreateExpense(write: ExpenseWrite, data: Record<string, unknown>, intent: MemberIntent) {
+  const input = exactKeys(data, ...expenseFields) && expenseInput(data)
+  if (!input) return apiError(400, 'invalid_body')
+  const { request, db, route: { room }, member, session } = write
+  const operationId = request.headers.get('Idempotency-Key')
+  if (!validId(operationId)) return apiError(400, 'invalid_operation_id')
+
+  // Hash the normalized description and sorted consumers so equivalent retries match.
+  const operationHash = await hashSecret(JSON.stringify([input.description, input.amount, input.payerId, input.consumerIds]))
+  const result = await createExpense(db, {
+    room, actor: member.participant_id, session, intent, input, operationId, operationHash,
+  })
+  switch (result.kind) {
+    case 'created':
+      return expenseReceipt(write, expenses.expenseView(result.expense), 201)
+    case 'replayed':
+      return expenseReceipt(write, expenses.expenseView(result.expense), 200)
+    case 'conflict':
+      return apiError(409, 'expense_operation_conflict')
+    case 'deleted':
+      return apiError(409, 'expense_deleted')
+    case 'unavailable': {
+      const current = await roomAccess(db, room, session).first<Membership>()
+      if (!current) return apiError(404, 'room_not_found')
+      return apiError(409, current.closed_at !== null ? 'room_closed' : 'membership_changed')
+    }
+  }
+}
+
+async function mutateExpense(write: ExpenseWrite) {
+  const { request, db, route, member, session, protocol } = write
   const intent = readFinancialIntent(request, member, protocol)
   if (intent instanceof Response) return intent
   const parsed = await readJson(request, bodyLimit)
   if (parsed instanceof Response) return parsed
   const data = parsed.value
   if (!isRecord(data)) return apiError(400, 'invalid_body')
+  if (route.action === 'expenses') return handleCreateExpense(write, data, intent)
+
   const { room } = route
-  async function receipt(expense: ReturnType<typeof expenses.expenseRecoveryView>, status = 200) {
-    if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, protocol)
-    // The mutation has committed. Losing the subsequent read must never turn it into an uncertain write.
-    try {
-      const state = await expenses.activeExpenseSnapshot(db, room, session)
-      if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, protocol)
-    } catch { /* The client can retry the authorized read. */ }
-    return reply({ expense, overview: null }, status, protocol)
-  }
-  const fields = ['description', 'amount', 'payerId', 'consumerIds']
-  if (route.action === 'expenses') {
-    const input = exactKeys(data, ...fields) && expenseInput(data)
-    if (!input) return apiError(400, 'invalid_body')
-    const id = request.headers.get('Idempotency-Key')
-    if (!validId(id)) return apiError(400, 'invalid_operation_id')
-    // expenseInput has already normalized the description and sorted distinct consumers.
-    const hash = await hashSecret(JSON.stringify([input.description, input.amount, input.payerId, input.consumerIds]))
-    const created = await expenses.createExpense(db, room, actor, input, session, intent, { id, hash })
-    if (created) return receipt(expenses.expenseView(created), 201)
-    const original = await expenses.recoverExpense(db, room, actor, id, session, intent)
-    if (original) {
-      if (original.operation_hash !== hash) return apiError(409, 'expense_operation_conflict')
-      if (original.deleted_at !== null) return apiError(409, 'expense_deleted')
-      return receipt(expenses.expenseView(original))
-    }
-    const current = await roomAccess(db, room, session).first<Membership>()
-    if (!current) return apiError(404, 'room_not_found')
-    return apiError(409, current.closed_at !== null ? 'room_closed' : 'membership_changed')
-  }
+  const { participant_id: actor } = member
   const expectedRevision = data.expectedRevision
   if (!positiveInteger(expectedRevision)) return apiError(400, 'invalid_body')
   let input: expenses.ExpenseInput | undefined
@@ -95,7 +112,7 @@ async function mutateExpense({ request, db, route, member, session, protocol }: 
   const keys = ['expectedRevision', ...(confirmed ? ['impactDigest'] : [])]
   if (request.method === 'PATCH') {
     input = expenseInput(data)
-    if (!input || !exactKeys(data, ...keys, ...fields)) return apiError(400, 'invalid_body')
+    if (!input || !exactKeys(data, ...keys, ...expenseFields)) return apiError(400, 'invalid_body')
   } else if (!exactKeys(data, ...keys)) {
     return apiError(400, 'invalid_body')
   }
@@ -148,7 +165,7 @@ async function mutateExpense({ request, db, route, member, session, protocol }: 
     return apiError(409, 'membership_changed')
   }
   const { changed, current } = await expenses.changeExpense(db, room, route.id, actor, expectedRevision, session, intent, input)
-  if (changed) return receipt(expenses.expenseRecoveryView(changed))
+  if (changed) return expenseReceipt(write, expenses.expenseRecoveryView(changed), 200)
   if (!current) return apiError(404, 'expense_not_found')
   if (current.creator_id !== actor) return apiError(403, 'expense_creator_required')
   if (current.closed_at !== null) return apiError(409, 'room_closed')
