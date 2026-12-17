@@ -1,4 +1,4 @@
-// Run with playwright-cli against disposable local D1. The Worker commits real writes before the browser loses their responses.
+// Run against disposable local D1 with lost and delayed responses to real writes.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes the scenario.
 async (page) => {
   const base = new globalThis.URL(page.url()).origin
@@ -15,6 +15,47 @@ async (page) => {
       await route.abort()
     })
   }
+  async function checkLateSuccessAfterBack(tab) {
+    const rooms = base + '/api/rooms'
+    const name = 'Кімната після повернення'
+    await tab.goto(base)
+    await role(tab, 'link', 'Створити кімнату').click()
+    await role(tab, 'textbox', 'Назва кімнати').fill(name)
+    await role(tab, 'textbox', 'Як тебе називати?').fill('Мая')
+
+    const release = Promise.withResolvers()
+    let writes = 0
+    await tab.route(rooms, async route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      writes++
+      const response = await route.fetch()
+      await release.promise
+      await route.fulfill({ response })
+    })
+    try {
+      const [post] = await Promise.all([
+        tab.waitForRequest(request => request.url() === rooms && request.method() === 'POST'),
+        role(tab, 'button', 'Створити кімнату').click(),
+      ])
+      await tab.goBack()
+      await role(tab, 'dialog', 'Створити кімнату').waitFor({ state: 'hidden' })
+      const refreshed = ['', '/allowance', '/availability'].map(path =>
+        tab.waitForRequest(request => request.url() === rooms + path && request.method() === 'GET'))
+      release.resolve()
+
+      const reads = await Promise.all(refreshed)
+      const responses = await Promise.all(reads.map(request => request.response()))
+      check((await post.response())?.status() === 201 && responses.every(response => response?.ok()),
+        'A late creation refreshes rooms, personal allowance and shared availability')
+      const guestId = post.headers()['x-expected-guest-id']
+      const [membership, allowance] = reads
+      check(guestId && [membership, allowance].every(request => request.headers()['x-expected-guest-id'] === guestId),
+        'Both private reads belong to the guest who submitted')
+      await role(tab, 'link', 'Увійти до кімнати: ' + name).waitFor()
+      check(tab.url() === base + '/' && writes === 1, 'A late success neither redirects nor repeats the write')
+    } finally { release.resolve() }
+  }
+
   try {
     const owner = await ownerContext.newPage()
     const guest = await guestContext.newPage()
@@ -48,7 +89,8 @@ async (page) => {
     await role(guest, 'link', resume).click()
     await role(guest, 'heading', 'Кімната після збою').waitFor()
     check(new globalThis.URL(guest.url()).pathname === new globalThis.URL(owner.url()).pathname, 'Membership reconciliation opens the same real room')
-    return { createResponseLost: true, joinResponseLost: true, mutationReplays: 0 }
+    await checkLateSuccessAfterBack(guest)
+    return { createResponseLost: true, joinResponseLost: true, lateSuccess: true, mutationReplays: 0 }
   } finally {
     await Promise.all([ownerContext.close(), guestContext.close()])
   }

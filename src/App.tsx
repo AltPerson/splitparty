@@ -6,8 +6,9 @@ import { newAllocationPolicy, personalTransfers } from '../domain/settlement'
 import { demoCalculationPairs, demoExpenseInEnglish, fixtureRoom, money, participantCount, roomFinance, self, settlementExamplesRoom } from './demo'
 import type { DemoExpense, DemoPerson, DemoRoom } from './demo'
 import { CalculationPreview, ExpenseBreakdown, ExpenseForm, ExpenseHistory, Expenses } from './expenses'
-import { Entry, Participants } from './participants'
-import type { CreateRoomInput } from './participants'
+import { Participants } from './participants'
+import { CreateRoomForm, PreviewJoinForm } from './rooms/EntryForm'
+import type { CreateRoomInput } from './rooms/EntryForm'
 import { InvitationContent, Landing } from './room-entry'
 import { CalculationResults } from './calculations'
 import { Icon, LoadingPrompt, PurchaseIcon, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
@@ -231,9 +232,9 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
         ? <LoadingPrompt title={copy("Відкриваємо кімнату", "Opening room")} status={copy("Завантажуємо кімнату…", "Loading room…")}
           icon="lock" actionLabel={copy("До кімнати", "Back to room")} cancel={() => { window.location.hash = '#expenses' }} />
         : <p className="sr-only" role="status">{copy("Відкриваємо кімнату…", "Opening room…")}</p>}</> :
-      start ? <Entry key="create" join={false} parseRoomName={value => newParticipantName(value)?.display}
+      start ? <CreateRoomForm parseRoomName={value => newParticipantName(value)?.display}
         onCreate={createRoom} /> : join ?
-      <Entry key="join" join room={room} onJoin={joinRoom} /> :
+      <PreviewJoinForm room={room} onJoin={joinRoom} /> :
       <main className={`workspace${roomVisible ? ' workspace-room' : ''}`} id="main" tabIndex={-1}>
         {route.mode === 'preview' ? <section className="surface panel preview-index">
           <h1>{copy("Демо-сценарії", "Demo scenarios")}</h1>

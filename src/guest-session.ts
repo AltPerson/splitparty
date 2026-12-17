@@ -6,6 +6,7 @@ import { installQueryFocus } from './query-focus'
 installQueryFocus()
 
 const sessionKey = ['session'] as const
+export const identityChanged = new ApiError(409, 'identity_changed')
 export const guestKey = (guestId: string) => ['guest', guestId] as const
 export const roomsKey = (guestId: string) => [...guestKey(guestId), 'rooms'] as const
 export const allowanceKey = (guestId: string) => [...guestKey(guestId), 'allowance'] as const

@@ -1,0 +1,108 @@
+import { useEffect, useRef } from 'react'
+import { newRoomLabel } from '../../../domain/room-names'
+import { ApiError, isAmbiguousWrite } from '../../api'
+import type { Membership } from '../../api'
+import { allowanceKey, guestSession, identityChanged, queryClient, roomsKey } from '../../guest-session'
+import { useApiCopy, useCopy } from '../../language'
+import { createRoom } from '../api/create-room'
+import { CreateRoomForm } from '../EntryForm'
+import type { CreateRoomInput } from '../EntryForm'
+import { isActiveOwnedRoom, readMemberships } from '../memberships'
+import { roomPath } from '../navigation'
+import type { Navigate } from '../navigation'
+import { OpenRoomLink, useEntryReconciliation } from '../use-entry-reconciliation'
+import { creationAvailabilityKey } from './use-creation-limits'
+
+function invalidateAfterCreation(guest: string) {
+  void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
+  void queryClient.invalidateQueries({ queryKey: allowanceKey(guest) })
+  void queryClient.invalidateQueries({ queryKey: creationAvailabilityKey })
+}
+
+type CreateRoomProps = {
+  navigate: Navigate
+  currentGuest: string | null | undefined
+  activeOwned?: Membership
+  refetchAllowance: () => void
+  refetchAvailability: () => void
+  creationUnavailable?: string
+}
+
+export function CreateRoom({
+  navigate, currentGuest, activeOwned, refetchAllowance, refetchAvailability, creationUnavailable,
+}: CreateRoomProps) {
+  const copy = useCopy()
+  const { apiMessage } = useApiCopy()
+  const entry = useEntryReconciliation(isActiveOwnedRoom, navigate, activeOwned?.id)
+  // Binding a new session must not render before the parent observes its guest ID.
+  const submittedGuest = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (currentGuest) refetchAllowance()
+  }, [currentGuest, refetchAllowance])
+
+  async function handleCreate(input: CreateRoomInput) {
+    const sameRoute = entry.routeScope()
+    let current = sameRoute
+    let actor: string
+    try {
+      actor = submittedGuest.current ?? await guestSession.ensure()
+      const sameGuest = guestSession.feedbackScope(actor)
+      current = () => sameRoute() && sameGuest()
+      if (!current()) return
+      submittedGuest.current = actor
+
+      const existing = (await readMemberships(actor)).find(isActiveOwnedRoom)
+      if (!current()) return
+      if (existing) {
+        entry.showExisting(existing, current)
+        return apiMessage(new ApiError(409, 'active_room_exists'))
+      }
+    } catch (error) {
+      if (!current()) return
+      if (error instanceof ApiError && error.status === 429) entry.limit(error)
+      return apiMessage(error)
+    }
+
+    try {
+      const { room } = await guestSession.scoped(actor, guest => createRoom(guest, input))
+      // A verified guest switch rejects the receipt. Leaving the route only cancels navigation.
+      invalidateAfterCreation(actor)
+      if (current()) navigate(roomPath(room.id), true)
+    } catch (error) {
+      if (!current()) return
+      const recovery = recoverWrite(error, actor)
+      if (recovery) await recovery
+      if (current()) return apiMessage(error)
+    }
+  }
+
+  function recoverWrite(error: unknown, actor: string) {
+    if (!(error instanceof ApiError)) return
+    if (error.code === 'room_creation_budget') refetchAvailability()
+    if (error.code === 'room_day_used') {
+      refetchAllowance()
+      void queryClient.invalidateQueries({ queryKey: roomsKey(actor) })
+    }
+    if (error.code === 'active_room_exists' || isAmbiguousWrite(error)) {
+      return entry.reconcile(actor)
+    }
+  }
+
+  const guestChanged = submittedGuest.current !== null && currentGuest !== undefined && submittedGuest.current !== currentGuest
+  let notice = activeOwned ? undefined : creationUnavailable
+  if (guestChanged) notice = apiMessage(identityChanged)
+  const blocked = guestChanged || Boolean(activeOwned || creationUnavailable || entry.blocked)
+
+  return <CreateRoomForm
+    parseRoomName={newRoomLabel}
+    onCreate={handleCreate}
+    onClose={() => navigate('/', true)}
+    blocked={blocked}
+    intro={activeOwned && <p>
+      {copy('У тебе вже є відкрита кімната.', 'You already have an open room.')}{' '}
+      <OpenRoomLink room={activeOwned} navigate={navigate} />
+    </p>}
+    followUp={notice ? <p role="status">{notice}</p> : entry.followUp}
+  />
+}

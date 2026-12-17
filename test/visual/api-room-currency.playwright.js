@@ -12,6 +12,48 @@ async (page, financeHeaders) => {
     contexts.push(context)
     return context
   }
+
+  async function fillEuroRoom(form, name) {
+    await form.getByLabel('Назва кімнати').fill(name)
+    await form.getByLabel('Як тебе називати?').fill('Оля')
+    await form.getByLabel('Валюта', { exact: true }).selectOption('EUR')
+  }
+
+  async function checkMissingCurrencyReceipt() {
+    const owner = await fresh()
+    const tab = await owner.newPage()
+    await tab.goto(origin + '/create')
+    const form = tab.getByRole('dialog', { name: 'Створити кімнату' })
+    const name = 'Кімната без валюти у відповіді'
+    await fillEuroRoom(form, name)
+
+    let roomId
+    let writes = 0
+    let readsAfterCommit = 0
+    await tab.route(origin + '/api/rooms', async route => {
+      if (route.request().method() === 'GET') {
+        if (roomId) readsAfterCommit++
+        return route.continue()
+      }
+      writes++
+      const response = await route.fetch()
+      const receipt = await response.json()
+      check(response.status() === 201 && receipt.room.currency === 'EUR', 'The Worker committed the EUR room')
+      roomId = receipt.room.id
+      delete receipt.room.currency
+      await route.fulfill({ status: 201, json: receipt })
+    })
+
+    const submit = form.getByRole('button', { name: 'Створити кімнату', exact: true })
+    await submit.click()
+    await form.getByRole('alert').filter({ hasText: /\S/ }).waitFor()
+    const recovered = form.getByRole('link', { name: 'Відкрити кімнату · ' + name, exact: true })
+    await recovered.waitFor()
+    check(await recovered.getAttribute('href') === '/rooms/' + roomId, 'The membership check found the committed room')
+    check(readsAfterCommit === 1 && writes === 1 && await submit.isDisabled(),
+      'Missing currency on a EUR receipt requires one membership check and blocks a second write')
+  }
+
   try {
     const owner = await fresh()
     const tab = await owner.newPage()
@@ -23,9 +65,7 @@ async (page, financeHeaders) => {
     check(await currency.inputValue() === 'UAH', 'The form must default to UAH')
     check((await currency.locator('option').evaluateAll(options => options.map(option => option.value))).join(',') === 'UAH,EUR,USD,PLN',
       'The form must offer exactly the four approved currencies')
-    await form.getByLabel('Назва кімнати').fill('Вихідні у Львові')
-    await form.getByLabel('Як тебе називати?').fill('Оля')
-    await currency.selectOption('EUR')
+    await fillEuroRoom(form, 'Вихідні у Львові')
     await tab.screenshot({ path: 'room-currency-form.png' })
     const created = tab.waitForResponse(response => response.request().method() === 'POST' &&
       new globalThis.URL(response.url()).pathname === '/api/rooms' && response.status() === 201)
@@ -82,6 +122,8 @@ async (page, financeHeaders) => {
       await viewer.getByRole('button', { name: 'Додати витрату', exact: true }).click()
       await viewer.locator('.currency-suffix').filter({ hasText: symbol }).waitFor()
     }
+
+    await checkMissingCurrencyReceipt()
   } finally {
     await Promise.all(contexts.map(context => context.close()))
   }

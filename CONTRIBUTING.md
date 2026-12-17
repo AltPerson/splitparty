@@ -9,7 +9,7 @@ Work on the application from `master`. Start with [the local setup](README.md#ru
 | Location or action | Follow the data | Example check |
 | --- | --- | --- |
 | `/` and `/#my-rooms` | [Landing](src/room-entry.tsx) → `Memberships`, `FormerRooms` and `RoomCreationLimits`. Session verification gates the room list. Global availability and the guest’s daily allowance are separate reads. | `api-beta-room-daily-creation` |
-| `/create` | [Entry](src/participants.tsx) → `CreateRoom`. The form reads the selected [currency](domain/room-currency.ts) and validates the [names](domain/room-names.ts). | `api-room-entry-network` |
+| `/create` | [CreateRoom](src/rooms/create/CreateRoom.tsx) connects [CreateRoomForm](src/rooms/EntryForm.tsx) to the guest session and [creation limits](src/rooms/create/use-creation-limits.ts). | `api-room-entry-network` |
 | `/join` and `/#return-<id>` | `JoinRoom` accepts a guest-scoped code draft or a preview from `LinkEntry`. Ordinary joins use [JoinPreview](src/join-preview.tsx). Returning members get a separate confirmation. `ProfileInvitationEntry` handles profile links. | `api-invitation-preview` |
 | `/rooms/:id` | `RealRoom` reads the active snapshot. `RoomShell` composes [expenses](src/live-expenses.tsx), [people and membership actions](src/room-management.tsx), rename, delete and `RoomInvitation` with [QR sharing](src/share-qr.tsx). | `api-room-management` |
 | Expense editor and history | [LiveExpenseEditor](src/live-expenses.tsx) opens [ExpenseForm](src/expenses.tsx). [LiveSettlementDialog and LiveSettlementHistory](src/live-settlements.tsx) own selection, confirmation and round detail. | `api-expense-optimization`, `api-settlement-conflicts` |
@@ -44,11 +44,11 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ### Create a room
 
-1. `handleSubmit` in [Entry](src/participants.tsx) locks submission and validates the names and currency. The live form supplies `newRoomLabel`. The [preview](src/App.tsx) uses the participant display name rules and creates a local room. [Test both forms](test/visual/api-room-create-names.playwright.js).
-2. `handleCreate` in [CreateRoom](src/real-app.tsx) checks the session and looks for an existing open room owned by the guest. [createRoom](src/rooms/api/create-room.ts) sends the room name, display name and currency. Its [receipt checks](src/rooms/api/create-room.test.ts) require a valid invitation, membership and matching currency. A missing currency only matches UAH.
+1. [EntryForm](src/rooms/EntryForm.tsx) locks submission synchronously. Follow `CreateRoomForm.submit` for the organizer, [room name](domain/room-names.ts) and [currency](domain/room-currency.ts). The live form supplies `newRoomLabel`. The [preview](src/App.tsx) uses the participant display name rules and creates a local room. [Test both forms](test/visual/api-room-create-names.playwright.js).
+2. `handleCreate` in [CreateRoom](src/rooms/create/CreateRoom.tsx) checks the session and checks [memberships](src/rooms/memberships.ts) for an open room the guest owns. [createRoom](src/rooms/api/create-room.ts) sends the room name, display name and currency. Its [receipt checks](src/rooms/api/create-room.test.ts) require a valid invitation, membership and matching currency. A missing currency only matches UAH.
 3. [handleRoom](worker/room-http.ts) validates the request. [createRoom](worker/room-store.ts) checks session and daily capacity inside the insert. Room, organizer and invitation commit as one D1 batch. `withRoomCode` retries join-code collisions. The [personal cooldown](migrations/0031_local_beta_room_creation_cooldown.sql) also applies.
-4. On success, `invalidateAfterCreation` invalidates memberships, allowance and availability. Only the current guest on the same page gets redirected. If the guest changes before the receipt arrives, the form stays blocked and shows the session change.
-5. After a [lost response](test/visual/api-room-entry-network.playwright.js), `useEntryReconciliation` shares the membership reread with join. It cancels an older read before checking the list. [retryGuestRead](src/guest-session.ts) retries a 503 once. If that also fails, creation stays blocked. The manual check fetches the list again without repeating the POST. See [membership races](test/visual/api-membership-refresh-race.playwright.js).
+4. [Going back](test/visual/api-room-entry-network.playwright.js) as the same guest before success still refreshes rooms, allowance and shared availability. Only navigation depends on the original screen. [Verifying another guest](src/guest-session.test.ts) removes the previous guest’s queries. The [scoped write](src/guest-session.ts) then rejects the late response before success handling. [Browser races](test/visual/api-membership-refresh-race.playwright.js) cover the switch and double submit.
+5. After a lost response or [missing currency on an EUR receipt](test/visual/api-room-currency.playwright.js), [useEntryReconciliation](src/rooms/use-entry-reconciliation.tsx) shares the membership reread with Join. It cancels an older read before checking the list. [retryGuestRead](src/guest-session.ts) retries a 503 once. If that also fails, creation stays blocked. The manual check fetches the list again without repeating the POST.
 
 ### Add an expense
 
@@ -64,7 +64,7 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ## Changing dependencies
 
-`npm run lint` checks the Rules of Hooks and effect dependencies in the three room entry modules. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
+`npm run lint` checks the Rules of Hooks and effect dependencies in `src/rooms/`, `App.tsx`, `participants.tsx` and `real-app.tsx`. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
