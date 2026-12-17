@@ -13,6 +13,7 @@ const errors = []
 
 async function testRecovery(scenario) {
   const memoryOnly = scenario === 'memory only'
+  assert.ok(memoryOnly || scenario === 'reload at capacity', `Unknown recovery scenario: ${scenario}`)
   const locale = memoryOnly ? 'en-US' : 'uk-UA'
   const context = await browser.newContext({ locale, reducedMotion:'reduce',
     viewport: memoryOnly ? { width:1280, height:800 } : { width:390, height:844 } })
