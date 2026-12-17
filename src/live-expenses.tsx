@@ -1,4 +1,6 @@
-import { clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt } from './expense-attempt'
+import {
+  attemptAfterFailure, clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt,
+} from './expense-attempt'
 import type { ExpenseAttempt, PendingCreate } from './expense-attempt'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
@@ -27,6 +29,12 @@ import { useMounted } from './use-mounted'
 type RefreshRoom = RefreshOverview
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
+type CloseAfter = (notify: () => void) => void
+type ExpenseChange = { kind: 'edit'; draft: DraftValues } | { kind: 'delete' }
+type ExpenseWrite =
+  | { kind: 'create'; draft: DraftValues }
+  | { kind: 'retry'; attempt: ExpenseAttempt }
+  | (ExpenseChange & { confirmation?: NonNullable<ApiError['impact']> })
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
 
 function presentExpense(expense: RoomExpense) {
@@ -352,12 +360,13 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   const lock = useRef(false)
   const openedRoom = useRef(room).current
   const intentAtReview = useRef(room)
-  const [pendingAction, setPendingAction] = useState<'save' | 'delete' | 'roster' | 'review'>()
+  const [pendingAction, setPendingAction] = useState<ExpenseWrite['kind'] | 'roster' | 'review'>()
   const busy = Boolean(pendingAction)
+  const saving = pendingAction === 'create' || pendingAction === 'retry' || pendingAction === 'edit'
   const closingAfterWrite = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState<'card' | 'editor' | undefined>(openForDelete ? 'card' : undefined)
   const [impact, setImpact] = useState<{
-    data: NonNullable<ApiError['impact']>; draft?: DraftValues; finish: (notify: () => void) => void
+    data: NonNullable<ApiError['impact']>; change: ExpenseChange; finish: CloseAfter
   }>()
   const [reviewedExpense, setReviewedExpense] = useState(initial)
   const [unconfirmed, setUnconfirmed] = useState<'save' | 'delete'>()
@@ -366,7 +375,6 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   const [stopped, setStopped] = useState('')
   const [profileReview, setProfileReview] = useState<{ name: string; confirmedId?: string }>()
   const attempt = typeof pendingCreate === 'object' ? pendingCreate : undefined
-  const [retrying, setRetrying] = useState(false)
   const [upgradeRequired, setUpgradeRequired] = useState(false)
   const [review, setReview] = useState<Review | undefined>()
   const reviewExpense = review?.expense && 'consumerIds' in review.expense ? review.expense : undefined
@@ -438,111 +446,61 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     }
   }
 
-  function mutate(draft: DraftValues | undefined, closeAfter: (notify: () => void) => void, confirmation?: NonNullable<ApiError['impact']>) {
-    const retry = Boolean(attempt)
-    if (pendingMissing || (unavailable && !retry) || (!retry && (review || createBlocked || pendingCreate)) ||
-      (draft && editsExhausted) || (!draft && !reviewedExpense)) return
-    void run(draft ? 'save' : 'delete', async () => {
+  function prepareWrite(write: ExpenseWrite) {
+    if (write.kind !== 'create') return write
+
+    const { participantId, membershipVersion } = openedRoom
+    const { rosterVersion } = room
+    if (membershipVersion === undefined || rosterVersion === undefined) {
+      setError(apiMessage(new ApiError(409, 'membership_changed')))
+      return
+    }
+    const purchase = { participantId, membershipVersion, rosterVersion, operationId: crypto.randomUUID(), input: write.draft }
+    saveAttempt(purchase)
+    return { kind: write.kind, attempt: purchase }
+  }
+
+  function writeExpense(request: ExpenseWrite, closeAfter: CloseAfter) {
+    if (pendingMissing || (request.kind === 'delete' && !reviewedExpense)) return
+    if (request.kind !== 'delete' && editsExhausted) return
+    if (request.kind !== 'retry' && (unavailable || review || createBlocked || pendingCreate)) return
+
+    void run(request.kind, async () => {
       const finish = begin(guest)
       setError('')
       setUnconfirmed(undefined)
-      setRetrying(retry)
-      let operation = attempt
-      if (!initial && draft && !operation) {
-        const { participantId, membershipVersion } = openedRoom
-        const { rosterVersion } = room
-        if (membershipVersion === undefined || rosterVersion === undefined) {
-          setError(apiMessage(new ApiError(409, 'membership_changed')))
-          return
-        }
-        operation = { participantId, membershipVersion, rosterVersion, operationId: crypto.randomUUID(), input: draft }
-        saveAttempt(operation)
-      }
+      const write = prepareWrite(request)
+      if (!write) return
+      const isPurchase = write.kind === 'create' || write.kind === 'retry'
+      const deleting = write.kind === 'delete'
+
       const before = queryClient.getQueryState<RoomOverview>(roomKey(guest, room.id))
       let snapshot: RoomOverview | null | undefined
       try {
         const receipt = await guestSession.scoped(guest, async (actor) => {
+          if (isPurchase) return api.createExpense(actor, room.id, write.attempt.input, write.attempt, true)
+          if (!reviewedExpense) throw new Error('Expense draft is missing')
+          const { confirmation } = write
           // The form owns its selections. Only the acknowledged roster version changes.
-          const intent = confirmation ? { ...openedRoom, rosterVersion: confirmation.rosterVersion }
-            : draft ? { ...openedRoom, rosterVersion: room.rosterVersion } : intentAtReview.current
-          if (reviewedExpense) {
-            const { id, revision } = reviewedExpense
-            return draft ? api.editExpense(actor, room.id, id, draft, revision, intent, confirmation?.digest, true)
-              : api.deleteExpense(actor, room.id, id, revision, intent, confirmation?.digest, true)
-          }
-          if (operation) return api.createExpense(actor, room.id, operation.input, operation, true)
-          throw new Error('Expense draft is missing')
+          const intent = deleting && !confirmation ? intentAtReview.current
+            : { ...openedRoom, rosterVersion: confirmation?.rosterVersion ?? room.rosterVersion }
+          const { id, revision } = reviewedExpense
+          if (deleting) return api.deleteExpense(actor, room.id, id, revision, intent, confirmation?.digest, true)
+          return api.editExpense(actor, room.id, id, write.draft, revision, intent, confirmation?.digest, true)
         })
         snapshot = receipt.overview
       } catch (failure) {
         // An earlier editor must never clear a newer purchase after navigation.
         if (!mounted.current) return
-        if (!initial) {
-          // A failed retry cannot rule out a delayed first commit. Only definitive
-          // rejection of the first write or invalidation can discard its key.
-          const code = failure instanceof ApiError ? failure.code : ''
-          const invalid = ['room_not_found', 'session_required', 'identity_changed', 'expense_deleted',
-            'expense_operation_conflict', 'membership_changed', 'room_closed', 'beta_finalized'].includes(code)
-          if (invalid || (!retry && failure instanceof ApiError && !isAmbiguousWrite(failure) &&
-            ['invalid_body', 'invalid_participants', 'expense_limit_reached', 'beta_add_limit'].includes(code))) {
-            // A changed roster prevents retry, but cannot disprove a prior commit.
-            saveAttempt(retry && code === 'membership_changed' ? 'unknown' : undefined)
-          } else {
-            const incompatible = code === 'invalid_financial_protocol' || code === 'financial_client_update_required'
-            setUpgradeRequired(incompatible)
-            setError(incompatible
-              ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
-              : apiMessage(failure))
-            return
-          }
-        }
-        if (failure instanceof ApiError && failure.impact) {
-          setImpact({ data: failure.impact, draft, finish: impact?.finish ?? closeAfter })
-          return
-        }
-        if (initial && failure instanceof ApiError && failure.status === 409 && failure.code === 'expense_deleted') {
-          closingAfterWrite.current = true
-          closeAfter(() => finish(draft ? 'expenseEditDeleted' : 'expenseAlreadyDeleted'))
-          void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
-          return
-        }
-        setImpact(undefined)
-        if (initial && failure instanceof ApiError && failure.status === 0 && failure.code === 'network_failure') {
-          // Keep reviewedExpense even if sync observes the first write before retry.
-          setUnconfirmed(draft ? 'save' : 'delete')
-          return
-        }
-        if (isAmbiguousWrite(failure)) {
-          await checkReview(copy("Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.", "Could not confirm the result. Review the current details before trying again."))
-        } else if (failure instanceof ApiError && failure.code === 'stale_expense_revision' && initial) {
-          await checkReview(copy("Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.", "This expense has been updated. Review the current details before trying again."))
-        } else if (failure instanceof ApiError && failure.code === 'membership_changed' && initial) {
-          await checkReview(apiMessage(failure))
-        } else {
-          const message = apiMessage(failure)
-          if (retry && failure instanceof ApiError && failure.code === 'membership_changed') {
-            setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
-              'Room membership changed. The purchase may already be saved. Check the expense list.'))
-            await Promise.allSettled([refreshEditor()])
-          } else if (failure instanceof ApiError && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(failure.code)) {
-            setStopped(message)
-            await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
-          } else if (failure instanceof ApiError && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(failure.code)) {
-            if (failure.code === 'beta_edit_limit') setEditLimitRefused(true)
-            else if (initial) setError(message)
-            // The refreshed overview also tells us when a slot becomes available again.
-            await Promise.allSettled([refreshEditor()])
-          } else {
-            setError(message)
-            if (failure instanceof ApiError && failure.code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
-          }
-        }
-        setConfirmDelete(undefined)
-        return
+        return handleWriteFailure({ request, failure, finish, closeAfter })
       }
+
       if (!mounted.current) return
       closingAfterWrite.current = true
-      if (!initial) saveAttempt(retry && needsLegacyReview(guest, room.id) ? 'unknown' : undefined)
+      if (isPurchase) {
+        const keepWarning = write.kind === 'retry' && needsLegacyReview(guest, room.id)
+        saveAttempt(keepWarning ? 'unknown' : undefined)
+      }
       let failedRead = snapshot === null
       if (!failedRead) {
         const provided = snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined
@@ -550,9 +508,73 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         catch { failedRead = true }
       }
       if (!mounted.current) return
-      closeAfter(() => finishSave(finish, draft ? 'expenseSaved' : 'expenseDeleted',
-        draft ? 'expenseSaveReadFailed' : 'expenseDeleteReadFailed', failedRead))
+      closeAfter(() => finishSave(finish, deleting ? 'expenseDeleted' : 'expenseSaved',
+        deleting ? 'expenseDeleteReadFailed' : 'expenseSaveReadFailed', failedRead))
     })
+  }
+
+  async function handleWriteFailure({ request, failure, finish, closeAfter }: {
+    request: ExpenseWrite; failure: unknown; finish: Finish; closeAfter: CloseAfter
+  }) {
+    const apiError = failure instanceof ApiError ? failure : undefined
+    const code = apiError?.code
+    const deleting = request.kind === 'delete'
+    if (request.kind === 'create' || request.kind === 'retry') {
+      const outcome = attemptAfterFailure(failure, request.kind)
+      if (outcome === 'keep' || outcome === 'upgrade') {
+        setUpgradeRequired(outcome === 'upgrade')
+        setError(outcome === 'upgrade'
+          ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
+          : apiMessage(failure))
+        return
+      }
+      saveAttempt(outcome === 'warn' ? 'unknown' : undefined)
+      if (outcome === 'warn' && !isAmbiguousWrite(failure)) {
+        setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
+          'Room membership changed. The purchase may already be saved. Check the expense list.'))
+        await Promise.allSettled([refreshEditor()])
+        return
+      }
+    } else if (apiError?.impact) {
+      setImpact({ data: apiError.impact, change: request, finish: impact?.finish ?? closeAfter })
+      return
+    }
+    if (initial && apiError?.status === 409 && code === 'expense_deleted') {
+      closingAfterWrite.current = true
+      closeAfter(() => finish(deleting ? 'expenseAlreadyDeleted' : 'expenseEditDeleted'))
+      void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
+      return
+    }
+    setImpact(undefined)
+    if (initial && apiError?.status === 0 && code === 'network_failure') {
+      // Keep reviewedExpense even if sync observes the first write before retry.
+      setUnconfirmed(deleting ? 'delete' : 'save')
+      return
+    }
+    if (isAmbiguousWrite(failure)) {
+      await checkReview(copy('Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.',
+        'Could not confirm the result. Review the current details before trying again.'))
+    } else if (code === 'stale_expense_revision' && initial) {
+      await checkReview(copy('Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.',
+        'This expense has been updated. Review the current details before trying again.'))
+    } else if (code === 'membership_changed' && initial) {
+      await checkReview(apiMessage(failure))
+    } else {
+      const message = apiMessage(failure)
+      if (code && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(code)) {
+        setStopped(message)
+        await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+      } else if (code && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(code)) {
+        if (code === 'beta_edit_limit') setEditLimitRefused(true)
+        else if (initial) setError(message)
+        // The refreshed overview also tells us when a slot becomes available again.
+        await Promise.allSettled([refreshEditor()])
+      } else {
+        setError(message)
+        if (code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+      }
+    }
+    setConfirmDelete(undefined)
   }
 
   async function addPerson(name: string) {
@@ -621,7 +643,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
 
   const editsExhausted = editLimitRefused || Boolean(initial && data.expenseUsage && data.expenseUsage.edits >= expenseEditLimit)
 
-  function deleteConfirmation(cancel: () => void, closeAfter: (notify: () => void) => void) {
+  function deleteConfirmation(cancel: () => void, closeAfter: CloseAfter) {
     return <div className="form-stack">
       <p>{copy("Витрату «", "The expense “")}{reviewedExpense?.description}{copy("» буде видалено зі списку. Скасувати видалення не можна.", "” will be permanently deleted from the list.")}</p>
       {!busy && !pendingMissing && !unavailable && unconfirmed === 'delete' &&
@@ -632,7 +654,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       <div className="confirm-actions">
         <button className="button soft" type="button" disabled={busy} onClick={cancel}>{copy("Скасувати", "Cancel")}</button>
         <button className="button danger-action" type="button" disabled={busy || pendingMissing || Boolean(unavailable)} aria-busy={pendingAction === 'delete' || undefined}
-          onClick={() => mutate(undefined, closeAfter)}>{copy("Підтвердити видалення", "Confirm deletion")}</button>
+          onClick={() => writeExpense({ kind: 'delete' }, closeAfter)}>{copy("Підтвердити видалення", "Confirm deletion")}</button>
       </div>
     </div>
   }
@@ -641,7 +663,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     context={directDelete ? undefined : room.name + ' · ' + participantCount(roster.length, language)} closingDisabled={busy} onClose={closeEditor}>
     {(cancel, closeAfter) => <>
       {directDelete ? deleteConfirmation(cancel, closeAfter) : <>
-      {pendingCreate && (!busy || retrying) ? <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
+      {pendingCreate && (!busy || pendingAction === 'retry') ? <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
         {attempt ? <>
           <p role="status">{copy('Збереження не підтверджено. Повтори цю спробу, щоб не додати витрату двічі.',
             'Save not confirmed. Retry this purchase to avoid adding it twice.')}</p>
@@ -649,7 +671,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           {memoryOnly && <p role="alert">{copy('Не перезавантажуй сторінку. Спроба зберігається лише в пам’яті.',
             'Keep this page open. The attempt is only available in memory.')}</p>}
           <button className="button primary" type="button" disabled={busy} aria-busy={busy || undefined}
-            onClick={() => mutate(attempt.input, closeAfter)}>{copy('Повторити збереження', 'Retry save')}</button>
+            onClick={() => writeExpense({ kind: 'retry', attempt }, closeAfter)}>{copy('Повторити збереження', 'Retry save')}</button>
         </> : <p role="status">{copy('Дані спроби недоступні. Перед новою покупкою перевір список витрат.',
           'Save details are unavailable. Check the expense list before starting a new purchase.')}</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
@@ -666,9 +688,10 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         verifiedRoster={!unavailable && !overviewError && !data.expenseLoadError && data.syncRevision !== undefined &&
           room.membershipVersion !== undefined && room.rosterVersion !== undefined}
         profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || (!initial && data.finalizedCount > 0) || Boolean(unavailable)}
-        saving={pendingAction === 'save'} refreshingRoster={pendingAction === 'roster'}
+        saving={saving} refreshingRoster={pendingAction === 'roster'}
         saveBlocked={Boolean(review) || editsExhausted || createBlocked} onRefreshRoster={unavailable || reviewRosterIncomplete ? undefined : retryRoster}
-        reviewingAddition={Boolean(profileReview)} onAddPerson={data.finalizedCount ? undefined : addPerson} onSave={(draft) => mutate(draft, closeAfter)} />
+        reviewingAddition={Boolean(profileReview)} onAddPerson={data.finalizedCount ? undefined : addPerson}
+        onSave={draft => writeExpense({ kind: initial ? 'edit' : 'create', draft }, closeAfter)} />
       <div className="form-stack live-expense-feedback">
         {initial && !unavailable && !editsExhausted && data.expenseUsage && expenseEditLimit - data.expenseUsage.edits <= 5 &&
           <p role="status">{copy("Залишок редагувань:", "Edits remaining:")} {expenseEditLimit - data.expenseUsage.edits}</p>}
@@ -683,7 +706,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         {!busy && !confirmDelete && !pendingMissing && !unavailable && !editsExhausted && unconfirmed === 'save' &&
           <p className="field-error" role="alert">{copy('Збереження змін не підтверджено. Перевір з’єднання та збережи зміни ще раз.',
             'Could not confirm the save. Check your connection and save changes again.')}</p>}
-        {review && (pendingAction !== 'save' && pendingAction !== 'delete') && <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
+        {review && !saving && pendingAction !== 'delete' && <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
           <p role="status">{review.notice}</p>
           {reviewRosterIncomplete ? <>
             <p role="status">{copy("Онови список людей, щоб побачити, хто оплатив і хто ділить витрату.", "Refresh the participant list to see who paid and who shares this expense.")}</p>
@@ -733,7 +756,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           <div className="confirm-actions">
             <button className="button soft" type="button" onClick={cancel} disabled={busy}>{copy("Скасувати", "Cancel")}</button>
             <button className="button danger-action" type="button" disabled={busy || pendingMissing || Boolean(unavailable)} aria-busy={busy || undefined}
-              onClick={() => mutate(impact.draft, (notify) => closeImpact(() => impact.finish(notify)), impact.data)}>
+              onClick={() => writeExpense({ ...impact.change, confirmation: impact.data },
+                notify => closeImpact(() => impact.finish(notify)))}>
               {copy("Підтвердити зміни", "Confirm changes")}
             </button>
           </div>

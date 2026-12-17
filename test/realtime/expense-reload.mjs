@@ -46,9 +46,11 @@ async function check(mode) {
     }
     let fault
     const writes = []
+    const refresh = mode === 'held-refresh' ? Promise.withResolvers() : undefined
     await page.route(origin+root+'/expenses**', async route => {
       const request = route.request()
       if (request.method() === 'GET') {
+        if (refresh && writes.length === 2) await refresh.promise
         if (fault === 'network') return route.abort()
         if (typeof fault === 'number') return route.fulfill({status:fault,contentType:'text/html',body:'Unavailable'})
         return route.continue()
@@ -56,10 +58,13 @@ async function check(mode) {
       if (request.method() !== 'POST') return route.continue()
       const response = await route.fetch()
       const headers = request.headers()
+      const { expense } = await response.json()
       writes.push({key:headers['idempotency-key'],protocol:headers['x-splitparty-finance'],
         guest:headers['x-expected-guest-id'],membership:headers['x-membership-version'],roster:headers['x-roster-version'],
-        input:request.postData(),status:response.status(),id:(await response.json()).expense?.id})
+        input:request.postData(),status:response.status(),id:expense?.id})
       if (writes.length === 1 || (mode === 'double-loss' && writes.length === 3)) return route.abort()
+      // A receipt without an embedded overview requires a separate room read.
+      if (refresh) return route.fulfill({ response, json: { expense } })
       return route.fulfill({response})
     })
     if (noStorage) {
@@ -164,6 +169,8 @@ async function check(mode) {
       await page.goto(origin)
       await runtime.switchVersion()
       await page.goto(location)
+    } else if (refresh) {
+      await page.reload()
     } else if (mode === 'network') {
       fault = mode
       await Promise.all([page.waitForResponse(r=>r.url().split('?')[0]===origin+root && r.status()===200),
@@ -183,7 +190,19 @@ async function check(mode) {
     await recover.click()
     if (mode === 'network') assert.ok(await button('Start a new purchase').isDisabled())
     assert.equal(writes.length,rollback?3:1)
-    await button('Retry save').press('Enter')
+    if (refresh) {
+      try {
+        await Promise.all([
+          page.waitForRequest(r => writes.length === 2 && r.method() === 'GET' && r.url().startsWith(origin+root+'/expenses?')),
+          button('Retry save').press('Enter'),
+        ])
+        const saving = button('Save expense')
+        await saving.waitFor()
+        assert.ok(await saving.isDisabled())
+        assert.equal(await saving.getAttribute('aria-busy'), 'true')
+        assert.equal(await retained(), false)
+      } finally { refresh.resolve() }
+    } else await button('Retry save').press('Enter')
     await dialog.waitFor({state:'hidden'})
     assert.equal(writes.length,rollback?4:2)
     assert.deepEqual(writes.at(-1),{...writes[0],status:200})
@@ -215,7 +234,7 @@ async function check(mode) {
 }
 
 try {
-  const cases = [401,403,404,'network','removed','departure','roster','roster-no-storage']
+  const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage']
   if (oldSource) cases.push('rollback','double-loss')
   else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
   for (const mode of cases) {

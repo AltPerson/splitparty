@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { clearAttempt, clearMembershipAttempt, clearOtherAttempts, isRetiredPaymentMarker, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt } from './expense-attempt'
+import { ApiError } from './api'
+import {
+  attemptAfterFailure, clearAttempt, clearMembershipAttempt, clearOtherAttempts, isRetiredPaymentMarker,
+  markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt,
+} from './expense-attempt'
 
 const participantId = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const operationId = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
@@ -11,6 +15,33 @@ const attempt = { participantId, operationId, membershipVersion: 2, rosterVersio
 afterEach(() => {
   clearOtherAttempts(null)
   vi.unstubAllGlobals()
+})
+
+it.each([
+  ['invalid_body', 400],
+  ['invalid_participants', 400],
+  ['expense_limit_reached', 409],
+  ['beta_add_limit', 409],
+] as const)('only a first refusal can discard the purchase on %s', (code, status) => {
+  const failure = new ApiError(status, code)
+  expect(attemptAfterFailure(failure, 'create')).toBe('clear')
+  expect(attemptAfterFailure(failure, 'retry')).toBe('keep')
+})
+
+it('keeps just a warning if the roster changed after a possible commit', () => {
+  const failure = new ApiError(409, 'membership_changed')
+  expect(attemptAfterFailure(failure, 'create')).toBe('clear')
+  expect(attemptAfterFailure(failure, 'retry')).toBe('warn')
+})
+
+it.each(['create', 'retry'] as const)('protects uncertain purchases and discards invalid operations on %s', send => {
+  expect(attemptAfterFailure(new ApiError(503, 'invalid_participants'), send)).toBe('keep')
+  expect(attemptAfterFailure(new ApiError(0, 'network_failure'), send)).toBe('keep')
+  expect(attemptAfterFailure(new Error('lost receipt'), send)).toBe('keep')
+  expect(attemptAfterFailure(new ApiError(200, 'invalid_financial_protocol'), send)).toBe('upgrade')
+  expect(attemptAfterFailure(new ApiError(409, 'financial_client_update_required'), send)).toBe('upgrade')
+  expect(attemptAfterFailure(new ApiError(409, 'expense_operation_conflict'), send)).toBe('clear')
+  expect(attemptAfterFailure(new ApiError(409, 'expense_deleted'), send)).toBe('clear')
 })
 
 it('scopes leave cleanup to the guest, room, participant and membership generation even without storage', () => {
@@ -36,6 +67,14 @@ function installStorage() {
   })
   return entries
 }
+
+it('restores the original roster intent from storage only for the same membership', () => {
+  const entries = installStorage()
+  entries.set('splitparty:expense-create-v5:actor:room', JSON.stringify(attempt))
+  expect(readAttempt('actor', { ...room, rosterVersion: 5 })).toEqual(attempt)
+  expect(readAttempt('actor', { ...room, participantId: operationId })).toBe('unknown')
+  expect(readAttempt('actor', { ...room, membershipVersion: 3 })).toBe('unknown')
+})
 
 it('keeps a scoped warning without a retryable payload when every tab write fails', () => {
   const entries = installStorage()
