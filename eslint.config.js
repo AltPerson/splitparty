@@ -8,7 +8,7 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    files: ['src/App.tsx', 'src/participants.tsx', 'src/real-app.tsx'],
+    files: ['src/App.tsx', 'src/participants.tsx', 'src/real-app.tsx', 'src/rooms/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: {
       'react-hooks/rules-of-hooks': 'error',

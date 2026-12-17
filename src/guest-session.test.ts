@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onlineManager, QueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './api'
-import { guestKey, makeGuestSession } from './guest-session'
+import { allowanceKey, guestKey, makeGuestSession, roomsKey } from './guest-session'
 
 const caches: QueryClient[] = []
 const sessionKey = ['session'] as const
@@ -15,12 +15,29 @@ function fixture(read: typeof api.session, redeemAccess = api.redeemAccess) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   caches.push(cache)
   cache.setQueryData(sessionKey, 'old-guest')
-  cache.setQueryData([...guestKey('old-guest'), 'rooms'], ['private-old-room'])
+  cache.setQueryData(roomsKey('old-guest'), ['private-old-room'])
   return { cache, session: makeGuestSession(cache, { ...api, session: read, redeemAccess }) }
 }
 afterEach(() => { caches.splice(0).forEach(cache => cache.clear()) })
 
 describe('guest identity verification racing old scoped requests', () => {
+  it('removes the old guest’s queries and rejects a successful write arriving after a verified switch', async () => {
+    const { cache, session } = fixture(async () => ({ guestId: 'new-guest' }))
+    cache.setQueryData(allowanceKey('old-guest'), { remaining: 1 })
+    const receipt = deferred<string>()
+    const write = session.scoped('old-guest', () => receipt.promise)
+
+    await cache.fetchQuery(session.options)
+    expect(cache.getQueryData(roomsKey('old-guest'))).toBeUndefined()
+    expect(cache.getQueryData(allowanceKey('old-guest'))).toBeUndefined()
+    cache.setQueryData(roomsKey('new-guest'), ['another-room'])
+    receipt.resolve('created-room')
+
+    await expect(write).rejects.toMatchObject({ status: 409, code: 'identity_changed' })
+    expect(cache.getQueryData(sessionKey)).toBe('new-guest')
+    expect(cache.getQueryData(roomsKey('new-guest'))).toEqual(['another-room'])
+  })
+
   it.each([[409, 'identity_changed'], [401, 'session_required']] as const)(
     'replaces a cancelled in-flight verification after %s without replaying the operation', async (status, code) => {
       const older = deferred<{ guestId: string }>()

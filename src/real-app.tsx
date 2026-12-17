@@ -8,13 +8,16 @@ import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
 import type { Calculation, Invitation, InvitationPreview, ProfileInvitationPreview, ReturnTarget, JoinIdentity, ListedMembership, Membership, OfferedProfile, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
-import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
+import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
-import { Entry } from './participants'
-import type { CreateRoomInput } from './participants'
-import { createRoom } from './rooms/api/create-room'
+import { CreateRoom } from './rooms/create/CreateRoom'
+import { useCreationLimits } from './rooms/create/use-creation-limits'
+import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
+import { financePath, returnPath, roomPath } from './rooms/navigation'
+import type { Navigate } from './rooms/navigation'
+import { useEntryReconciliation } from './rooms/use-entry-reconciliation'
 import { JoinPreview, JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
@@ -28,15 +31,10 @@ import { Icon, LoadingPrompt, RoomSkeleton, Sheet, useLoadingPromptDelay } from 
 import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
 
-const roomPath = (id: string) => `/rooms/${id}`
-const returnPath = (id: string) => `/#return-${id}`
-const financePath = (id: string) => `/#calculations-${id}`
-type Navigate = (path: string, replace?: boolean) => void
 export type RouteRetry = true | 'session' | 'check-rooms' | (() => void)
 export type ReportFailure = (message: string, retry?: RouteRetry, toastOnly?: 'error' | 'info', retryAt?: number) => void
 export type LandingProblem = { message: string; valid: () => boolean; retry?: () => void; retryAt?: number; ownsSession?: boolean; checkedRooms?: () => void }
 type JoinDraft = { credential: ReturnTarget; preview: InvitationPreview; guest: string }
-const identityChanged = new ApiError(409, 'identity_changed')
 
 function RouteFailure({ report, message, retry, toastOnly, retryAt }: { report: ReportFailure; message: string; retry?: RouteRetry; toastOnly?: 'error' | 'info'; retryAt?: number }) {
   useEffect(() => { report(message, retry, toastOnly, retryAt) }, [report, message, retry, toastOnly, retryAt])
@@ -184,136 +182,6 @@ function FormerRooms({ guest, navigate }: { guest: string; navigate: Navigate })
     </ul>
   </section>
 }
-async function readMemberships(guest: string) {
-  const options = membershipOptions(guest)
-  // A wake request may have captured the list before the write committed.
-  await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true })
-  return (await queryClient.fetchQuery({ ...options, staleTime: 0 })).rooms
-}
-
-const membershipOptions = (guest: string) => ({
-  queryKey: roomsKey(guest),
-  queryFn: ({ signal }: { signal: AbortSignal }) => guestSession.scoped(guest, (actor) => api.rooms(actor, signal), signal),
-})
-
-function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate, linkedRoomId?: string) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const [mustCheck, setMustCheck] = useState<{ guest: string; current: () => boolean }>()
-  const [checking, setChecking] = useState<'manual' | 'automatic'>()
-  const [found, setFound] = useState<{ room: Membership; current: () => boolean }>()
-  const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
-  const [retry, setRetry] = useState<{ at: number; message: string }>()
-  const checkInFlight = useRef(false)
-  const mounted = useMounted()
-
-  function routeScope() {
-    const href = location.href
-    return () => mounted.current && location.href === href
-  }
-
-  useEffect(() => {
-    if (!retry) return
-    const timeout = window.setTimeout(() => {
-      setRetry(undefined)
-      setNote({ text: retry.message })
-    }, Math.max(0, retry.at - Date.now()))
-    return () => window.clearTimeout(timeout)
-  }, [retry])
-
-  async function reconcile(guest: string, manual = false) {
-    const sameRoute = routeScope()
-    const sameGuest = guestSession.feedbackScope(guest)
-    const current = () => sameRoute() && sameGuest()
-    if (checkInFlight.current || !current()) return
-    checkInFlight.current = true
-    setChecking(manual ? 'manual' : 'automatic')
-    setMustCheck({ guest, current })
-    try {
-      const membership = (await readMemberships(guest)).find(match)
-      if (!current()) return
-      setFound(membership && { room: membership, current })
-      setMustCheck(undefined)
-      setNote(membership ? undefined : { current, text: copy("Кімнати немає у твоєму списку. Можеш спробувати ще раз.", "The room isn’t in your list. You can try again.") })
-    } catch {
-      if (current()) setNote({ current, text: copy("Не вдалося перевірити список кімнат. Перевір його перед повторною спробою.", "Could not check your room list. Check it before trying again.") })
-    } finally {
-      checkInFlight.current = false
-      if (mounted.current) setChecking(undefined)
-    }
-  }
-
-  function limit(error: ApiError) {
-    setRetry({
-      at: error.retryAt ?? Date.now() + 60_000,
-      message: copy('Можеш спробувати ще раз.', 'You can try again.'),
-    })
-    setNote({ text: apiMessage(error) })
-  }
-
-  const foundRoom = found?.current() ? found.room : undefined
-  const canCheck = mustCheck?.current() && mustCheck
-  return {
-    reconcile,
-    limit,
-    routeScope,
-    showExisting: (room: Membership, current: () => boolean) => setFound({ room, current }),
-    props: {
-      blocked: Boolean(canCheck || foundRoom || retry),
-      followUp: <>
-        {note && !checking && (note.current?.() ?? true) && <p role="status">{note.text}</p>}
-        {foundRoom && foundRoom.id !== linkedRoomId && <a className="button soft" href={roomPath(foundRoom.id)} onClick={(event) => {
-          event.preventDefault()
-          if (found?.current()) navigate(roomPath(foundRoom.id), true)
-        }}>{copy("Відкрити кімнату ·", "Open room ·")} {foundRoom.name}</a>}
-        {canCheck && checking !== 'automatic' && <button className="button soft" type="button" disabled={Boolean(checking)}
-          aria-busy={checking === 'manual' || undefined} onClick={() => { if (canCheck.current()) void reconcile(canCheck.guest, true) }}>
-          {copy("Перевірити мої кімнати", "Check my rooms")}
-        </button>}
-      </>,
-    },
-  }
-}
-
-function useRoomAllowance(guest?:string|null) {
-  const allowance=useQuery({
-    queryKey:allowanceKey(guest??''),enabled:Boolean(guest),retry:false,refetchOnMount:'always',
-    refetchOnWindowFocus:true,refetchOnReconnect:true,
-    queryFn:({signal})=>guestSession.scoped(guest!,actor=>api.roomAllowance(actor,signal),signal),
-  })
-  const resetAt=allowance.data?.resetAt
-  useEffect(()=>{
-    if (!guest || !resetAt) return
-    const remaining=resetAt*1000-Date.now()
-    if (remaining<=0) return
-    const timer=window.setTimeout(()=>{
-      void queryClient.invalidateQueries({queryKey:allowanceKey(guest)})
-      void queryClient.invalidateQueries({queryKey:roomsKey(guest)})
-    },remaining+1000)
-    return ()=>window.clearTimeout(timer)
-  },[guest,resetAt])
-  return allowance
-}
-
-const creationAvailabilityKey = ['room-creation-availability'] as const
-function useRoomCreationAvailability(enabled: boolean) {
-  const availability = useQuery({
-    queryKey: creationAvailabilityKey,
-    queryFn: ({ signal }) => api.roomCreationAvailability(signal),
-    enabled,
-    retry: false,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-  })
-  const resetAt = availability.data?.available === false ? availability.data.resetAt : undefined
-  useEffect(() => {
-    if (!enabled || resetAt === undefined) return
-    const timer = window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: creationAvailabilityKey }),
-      Math.max(0, resetAt * 1000 - Date.now() + 1000))
-    return () => window.clearTimeout(timer)
-  }, [enabled, resetAt])
-  return availability
-}
 
 function RoomClockTooltip({ label, content, caption, className = 'room-allowance-clock', urgent }: {
   label: string; content: ReactNode; caption?: string; className?: string; urgent?: boolean
@@ -349,9 +217,8 @@ function RoomLimitResetTime({ resetAt }: { resetAt: number }) {
 }
 
 function RoomCreationLimits({ guest, allowance, availability }: {
-  guest: string | null | undefined; allowance: ReturnType<typeof useRoomAllowance>
-  availability: ReturnType<typeof useRoomCreationAvailability>
-}) {
+  guest: string | null | undefined
+} & Pick<ReturnType<typeof useCreationLimits>, 'allowance' | 'availability'>) {
   const copy = useCopy()
   const [showRules, setShowRules] = useState(false)
   const personal = allowance.data
@@ -402,89 +269,6 @@ function RoomCreationLimits({ guest, allowance, availability }: {
       </div>}
     </Sheet>}
   </div>
-}
-
-function isActiveOwnedRoom(room: Membership) {
-  return room.isOrganizer && room.closedAt === null
-}
-
-function invalidateAfterCreation(guest: string) {
-  void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-  void queryClient.invalidateQueries({ queryKey: allowanceKey(guest) })
-  void queryClient.invalidateQueries({ queryKey: creationAvailabilityKey })
-}
-
-function CreateRoom({ navigate, currentGuest, activeOwned, allowance, availability, creationUnavailable }: {
-  navigate: Navigate; currentGuest: string | null | undefined
-  activeOwned?: ListedMembership; allowance: ReturnType<typeof useRoomAllowance>
-  availability: ReturnType<typeof useRoomCreationAvailability>; creationUnavailable?: string
-}) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const refetchAllowance = allowance.refetch
-  useEffect(() => {
-    if (currentGuest) void refetchAllowance()
-  }, [currentGuest, refetchAllowance])
-  const reconciliation = useEntryReconciliation(isActiveOwnedRoom, navigate, activeOwned?.id)
-  // Binding a new session must not render before the parent observes its guest ID.
-  const previousActor = useRef<string | null>(null)
-  const lost = previousActor.current !== null && currentGuest !== undefined && previousActor.current !== currentGuest
-
-  async function handleCreate(input: CreateRoomInput) {
-    const sameRoute = reconciliation.routeScope()
-    let current = sameRoute
-    let actor: string
-    try {
-      actor = previousActor.current ?? await guestSession.ensure()
-      const sameGuest = guestSession.feedbackScope(actor)
-      current = () => sameRoute() && sameGuest()
-      if (!current()) return
-      previousActor.current = actor
-
-      const active = (await readMemberships(actor)).find(isActiveOwnedRoom)
-      if (!current()) return
-      if (active) {
-        reconciliation.showExisting(active, current)
-        return apiMessage(new ApiError(409, 'active_room_exists'))
-      }
-    } catch (error) {
-      if (!current()) return
-      if (error instanceof ApiError && error.status === 429) reconciliation.limit(error)
-      return apiMessage(error)
-    }
-
-    try {
-      const { room } = await guestSession.scoped(actor, guest => createRoom(guest, input))
-      invalidateAfterCreation(actor)
-      if (current()) navigate(roomPath(room.id), true)
-    } catch (error) {
-      if (!current()) return
-      if (error instanceof ApiError) {
-        if (error.code === 'room_creation_budget') void availability.refetch()
-        if (error.code === 'room_day_used') {
-          void allowance.refetch()
-          void queryClient.invalidateQueries({ queryKey: roomsKey(actor) })
-        }
-        if (error.code === 'active_room_exists' || isAmbiguousWrite(error)) {
-          await reconciliation.reconcile(actor)
-        }
-      }
-      if (current()) return apiMessage(error)
-    }
-  }
-
-  let followUp = reconciliation.props.followUp
-  if (lost) followUp = <p role="status">{apiMessage(identityChanged)}</p>
-  else if (!activeOwned && creationUnavailable) followUp = <p role="status">{creationUnavailable}</p>
-
-  return <Entry join={false} parseRoomName={newRoomLabel} onCreate={handleCreate} onClose={() => navigate('/', true)}
-    blocked={lost || Boolean(activeOwned) || reconciliation.props.blocked || Boolean(creationUnavailable)}
-    followUp={followUp}
-    intro={activeOwned && <p>{copy('У тебе вже є відкрита кімната.', 'You already have an open room.')}
-      {' '}<a href={roomPath(activeOwned.id)} onClick={event => {
-        event.preventDefault()
-        navigate(roomPath(activeOwned.id), true)
-      }}>{copy('Відкрити кімнату ·', 'Open room ·')} {activeOwned.name}</a></p>} />
 }
 
 function JoinRoom({ draft, navigate, background, reportFailure }: {
@@ -564,7 +348,7 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
   }
 
   async function join(identity: JoinIdentity | 'restore') {
-    if (mutation.current || pending.current || !available || reconciliation.props.blocked || retryAt > Date.now()) return
+    if (mutation.current || pending.current || !available || reconciliation.blocked || retryAt > Date.now()) return
     const operation = new AbortController()
     mutation.current = operation
     setWriting(true)
@@ -619,7 +403,7 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
       {(retryable || !available && reading === 'refresh' && !writing) && <button type="button" className="button soft"
         disabled={Boolean(reading || retryAt)} aria-busy={reading === 'refresh' || undefined}
         onClick={() => void read()}>{copy("Оновити запрошення", "Refresh invitation")}</button>}
-      {reconciliation.props.followUp}
+      {reconciliation.followUp}
     </>
   const { returning } = preview
   if (returning) {
@@ -639,7 +423,7 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
           </div>
           {feedback}
           <button type="button" className="button primary" onClick={() => void join('restore')}
-            disabled={!available || writing || Boolean(reading || retryAt) || reconciliation.props.blocked}
+            disabled={!available || writing || Boolean(reading || retryAt) || reconciliation.blocked}
             aria-busy={writing || undefined}><span>{copy("Повернутися як", "Return as")} <bdi>{returning.displayName}</bdi></span></button>
           <button type="button" className="button quiet" onClick={close} disabled={writing}>{copy("Скасувати", "Cancel")}</button>
         </div>}
@@ -651,7 +435,7 @@ function JoinRoom({ draft, navigate, background, reportFailure }: {
     <Sheet title={copy("Приєднатися до кімнати", "Join a room")} blurBackdrop onClose={() => navigate('/', true)} closingDisabled={writing}>
       {(cancel) => <JoinPreview preview={preview} available={available} choice={choice}
         choose={(value) => { setChoice(value); setMessage('') }} offered={offered}
-        blocked={writing || reconciliation.props.blocked || Boolean(retryAt)} loading={reading} submitting={writing}
+        blocked={writing || reconciliation.blocked || Boolean(retryAt)} loading={reading} submitting={writing}
         loadMore={(group) => void read(group)} join={join} feedback={feedback} cancel={cancel} />}
     </Sheet>
   </>
@@ -745,7 +529,7 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
   }, [token])
 
   async function join() {
-    if (!draft || submitting.current || reconciliation.props.blocked) return
+    if (!draft || submitting.current || reconciliation.blocked) return
     const { guest, preview } = draft
     const sameRoute = reconciliation.routeScope()
     const sameGuest = guestSession.feedbackScope(guest)
@@ -789,8 +573,8 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
         </JoinRoster>
         <div className="surface panel form-stack">
           {error != null && <p className="field-error" role="alert">{apiMessage(error)}</p>}
-          {reconciliation.props.followUp}
-          <button className="button primary" type="button" disabled={busy || reconciliation.props.blocked}
+          {reconciliation.followUp}
+          <button className="button primary" type="button" disabled={busy || reconciliation.blocked}
             aria-busy={busy || undefined} onClick={() => void join()}>
             <span>{copy("Приєднатися як", "Join as")} <bdi>{draft.preview.profile.displayName}</bdi></span>
           </button>
@@ -1319,7 +1103,7 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   reportFailure: ReportFailure
   landingProblem?: LandingProblem
 }) {
-  const { apiMessage, roomCreationBudgetMessage } = useApiCopy()
+  const { apiMessage } = useApiCopy()
   const copy = useCopy()
   useEffect(()=>{
     try {
@@ -1386,15 +1170,12 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   }
 
   const allowanceActor = !recovering && session.isSuccess ? session.data : undefined
-  const allowance=useRoomAllowance(hasLanding?allowanceActor:undefined)
   const activeOwned = roomsVerified ? memberships.data.rooms.find(isActiveOwnedRoom) : undefined
   const canCreate = recovering || session.isSuccess && (!guest || roomsVerified) && !activeOwned
-  const availability = useRoomCreationAvailability(!recovering && (creatingRoom || pathname === '/' && canCreate))
-  const creationUnavailable = allowance.data?.remaining === 0
-    ? { label: copy('Твій ліміт вичерпано', 'Your limit has been reached'), description: apiMessage(new ApiError(429, 'room_day_used', allowance.data.resetAt * 1000)) }
-    : availability.data?.available === false
-      ? { label: copy('Спільний ліміт вичерпано', 'The shared limit has been reached'), description: roomCreationBudgetMessage(availability.data.resetAt * 1000) }
-      : undefined
+  const checkAvailability = !recovering && (creatingRoom || pathname === '/' && canCreate)
+  const { allowance, availability, creationUnavailable } = useCreationLimits(
+    hasLanding ? allowanceActor : undefined, checkAvailability,
+  )
   const landing = <Landing navigate={navigate}
       canCreate={canCreate} creationUnavailable={recovering ? undefined : creationUnavailable}
       creationLimits={!recovering && (pathname === '/' || creatingRoom) &&
@@ -1442,8 +1223,12 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
       <RouteFailure report={reportFailure} message={apiMessage(session.error ?? new ApiError(401, 'session_required'))}
         retry={limitedSessionUntil !== undefined ? 'session' : undefined} retryAt={limitedSessionUntil} />}</>
   } else if (pathname === '/' || creatingRoom) {
-    screen = <>{landing}{creatingRoom && <CreateRoom navigate={navigate} currentGuest={allowanceActor} activeOwned={activeOwned}
-      allowance={allowance} availability={availability} creationUnavailable={creationUnavailable?.description} />}</>
+    screen = <>
+      {landing}
+      {creatingRoom && <CreateRoom navigate={navigate} currentGuest={allowanceActor} activeOwned={activeOwned}
+        refetchAllowance={allowance.refetch} refetchAvailability={availability.refetch}
+        creationUnavailable={creationUnavailable?.description} />}
+    </>
   } else if (pathname === '/join') {
     screen = hash.startsWith('#' + profileInvitationPrefix)
       ? <ProfileInvitationEntry key={hash} token={hash.slice(1 + profileInvitationPrefix.length)} navigate={navigate}
