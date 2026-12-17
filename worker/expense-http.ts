@@ -8,7 +8,7 @@ import { apiError, exactKeys, financialProtocolError, financialReply as reply, e
 import { expenseImpactRoster, financialIntent, roomAccess } from './room-store'
 import type { FinancialMembership, Membership, Session } from './room-store'
 import * as expenses from './expense-store'
-import { roomDetailsView } from './room-http'
+import { roomDetailsView } from './rooms/room-views'
 
 const bodyLimit = 32 * 1024
 

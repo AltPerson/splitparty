@@ -16,10 +16,8 @@ export function apiError(status: number, code: string, headers: Record<string, s
   return Response.json({ error: { code } }, { status, headers: { ...privateHeaders, ...headers } })
 }
 
-export function roomDayUsed(resetAt: number | null) {
-  return apiError(429, 'room_day_used', {
-    'Retry-After': resetAt === null ? '0' : new Date(resetAt * 1000).toUTCString(),
-  })
+export function reply(body: object, status = 200) {
+  return Response.json(body, { status, headers: privateHeaders })
 }
 
 export function financialProtocolError(request: Request, protocol = financialProtocol) {

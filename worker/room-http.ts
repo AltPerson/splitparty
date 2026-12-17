@@ -1,12 +1,13 @@
-import { formatRoomCode, normalizeRoomCode } from '../domain/room-codes'
+import { normalizeRoomCode } from '../domain/room-codes'
 import { newParticipantName, newRoomLabel } from '../domain/room-names'
 import { invitationPageSize, profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, hashSecret, explicitReadActivity } from './guest-http'
 import type { GuestEnv } from './guest-http'
-import { apiError, roomDayUsed, exactKeys, expectedGuestError, idPattern, isRecord, newSecret, privateHeaders, readBody, readJson, requestGuard, secretPattern } from './http-security'
+import { apiError, exactKeys, expectedGuestError, idPattern, isRecord, newSecret, readBody, readJson, reply, requestGuard, secretPattern } from './http-security'
 import * as rooms from './room-store'
-import { defaultRoomCurrency, isRoomCurrency } from '../domain/room-currency'
+import { handleCreateRoom } from './rooms/create-room.http'
+import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
 import { cleanupExpiredRooms } from './room-cleanup'
@@ -34,32 +35,6 @@ export function roomRoute(path: string): Route | undefined {
   return { action: 'detail', allow: 'GET', id }
 }
 
-function reply(body: object, status = 200) {
-  return Response.json(body, { status, headers: privateHeaders })
-}
-
-function roomView(row: rooms.Membership) {
-  return {
-    id: row.id, name: row.name, currency: row.currency, createdAt: row.created_at, closedAt: row.closed_at,
-    participantId: row.participant_id, isOrganizer: Boolean(row.is_organizer),
-    membershipVersion: row.membership_version, rosterVersion: row.roster_version, nameRevision: row.name_revision,
-    canDelete: Boolean(row.can_delete),
-    firstUsedAt: row.first_used_at,
-  }
-}
-
-export function roomDetailsView(results: rooms.RoomDetailRow[]) {
-  return {
-    room: roomView(results[0]),
-    participants: results.map((row) => ({
-      id: row.profile_id, displayName: row.display_name, claimed: Boolean(row.claimed),
-      membershipState: row.profile_state, membershipVersion: row.profile_version,
-      returnGranted: Boolean(row.return_granted), canRevokeReturn: Boolean(row.can_revoke),
-      canRemove: Boolean(row.can_remove),
-    })),
-  }
-}
-
 function returnOffer(returning: NonNullable<Awaited<ReturnType<typeof rooms.invitationReturn>>>, includeRoomSummary: boolean) {
   return reply({
     room: { id: returning.room_id, name: returning.name }, rosterVersion: returning.roster_version,
@@ -72,12 +47,6 @@ function returnOffer(returning: NonNullable<Awaited<ReturnType<typeof rooms.invi
       }),
     },
   })
-}
-
-function invitationView(url: URL, invitation: { token: string; join_code: string }) {
-  const link = new URL('/join', url.origin)
-  link.hash = invitation.token
-  return { invitationUrl: link.href, joinCode: formatRoomCode(invitation.join_code) }
 }
 
 function invitationCredential(data: Record<string, unknown>): rooms.InvitationCredential | null {
@@ -225,6 +194,9 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
     if (parsed instanceof Response) return parsed
     const data = parsed.value
     if (!isRecord(data)) return apiError(400, 'invalid_body')
+    if (route.action === 'rooms') {
+      return await handleCreateRoom({ db, session, url, data, dailyLimit })
+    }
     if (route.action === 'rename') {
       const name = newRoomLabel(data.name)
       const { actorVersion, nameRevision } = data
@@ -253,27 +225,6 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
       if (current.closed_at !== null) return apiError(409, 'room_closed')
       return apiError(409, current.roster_version === rosterVersion && current.membership_version === actorVersion
         ? renaming ? 'profile_rename_unavailable' : 'profile_removal_unavailable' : 'membership_changed')
-    }
-    if (route.action === 'rooms') {
-      const name = newRoomLabel(data.name)
-      const profile = newParticipantName(data.displayName)
-      const currency = Object.hasOwn(data, 'currency') ? data.currency : defaultRoomCurrency
-      if (!name || !profile || !isRoomCurrency(currency) ||
-          !exactKeys(data, 'name', 'displayName', ...(Object.hasOwn(data, 'currency') ? ['currency'] : []))) return apiError(400, 'invalid_body')
-      const token = newSecret()
-      let room
-      try { room = await rooms.createRoom(db, session, name, profile, token, dailyLimit, currency) }
-      catch (error) {
-        if (!(error instanceof Error) || !error.message.includes('room_day_used')) throw error
-        const allowance = await rooms.roomAllowance(db, session)
-        return allowance ? roomDayUsed(allowance.resetAt) : apiError(401, 'session_required')
-      }
-      if (room) return reply({ room: roomView(room), ...invitationView(url, room) }, 201)
-      if (!await rooms.invitationSessionIsLive(db, session)) return apiError(401, 'session_required')
-      const state = await rooms.creationAvailability(db, dailyLimit)
-      return apiError(429, 'room_creation_budget', {
-        'Retry-After': state.available ? '0' : new Date(state.resetAt * 1000).toUTCString(),
-      })
     }
     if (route.action === 'participants') {
       const profile = newParticipantName(data.displayName)

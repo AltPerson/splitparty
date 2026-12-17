@@ -469,6 +469,10 @@ async function testGuestRetention() {
   const cookieOf = response => response.headers.get('Set-Cookie')?.split('; ')[0]
   const replacement = cookieOf(admitted)
   assert.ok(replacement && replacement !== owner.cookie, 'Room creation must return a replacement cookie')
+  // Retrying with the predecessor can recover the successor, but a rejected admission must not publish its cookie.
+  await expectError('/api/rooms', 400, 'invalid_body', {
+    ...ownerRequest, method: 'POST', data: { name: 'Invalid', displayName: 'Owner', currency: null },
+  })
   // Send the original cookie twice to simulate an unobserved response and a race.
   const retried = await Promise.all(Array.from({ length: 2 }, () => expectResponse(sessionPath, 200, ownerRequest)))
   for (const response of retried) {

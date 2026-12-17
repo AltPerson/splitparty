@@ -58,7 +58,8 @@ async (page, financeHeaders) => {
     await expectBlocked(await create(owner, 'Заміна порожньої'), expiresAt)
     assert((await allowance(owner)).remaining === 0, 'Deleting an empty room refunded its allowance')
     await tab.goto(base)
-    assert(await landing.getByRole('button', { name: 'Твій ліміт вичерпано', exact: true }).isDisabled(), 'The blocked create button must name the personal limit')
+    const personalBlocked = landing.getByRole('button', { name: 'Твій ліміт вичерпано', exact: true })
+    assert(await personalBlocked.isDisabled(), 'The blocked create button must name the personal limit')
     const limits = tab.getByRole('button', { name: /Ліміти створення/ })
     const help = tab.getByRole('dialog', { name: /Ліміти створення/ })
     await limits.waitFor()
@@ -109,9 +110,10 @@ async (page, financeHeaders) => {
       } finally { await visitor.close() }
     }
     await tab.reload()
-    const sharedClock = card.getByRole('button',{name:'Коли оновиться ліміт для всіх'})
-    await sharedClock.waitFor()
+    const sharedClock = card.getByRole('button', { name: 'Коли оновиться ліміт для всіх' })
+    await Promise.all([personalClock.waitFor(), sharedClock.waitFor()])
     assert(await card.locator('.expense-limit-chip svg').count() === 2 && await card.locator('small').count() === 0, 'Expected only two clocks when both limits are exhausted')
+    assert(await personalBlocked.isDisabled(), 'The personal limit takes priority when both limits are exhausted')
     await limits.click()
     await help.getByRole('term').filter({hasText:'Нових кімнат сьогодні'}).getByText('Вільно 0 із 5').waitFor()
     await help.getByText(/Спільний ліміт створення кімнат для всіх організаторів.*00:00 UTC.*в часовому поясі твого пристрою/).waitFor()

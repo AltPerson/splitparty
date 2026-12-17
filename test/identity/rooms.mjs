@@ -45,9 +45,13 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
   await expectError(rooms, 403, 'invalid_origin', {
     ...post(owner, { name: 'Cross-origin room', displayName: 'Organizer' }), from: 'https://other.example',
   })
-  await expectError(rooms, 400, 'invalid_body', post(owner, {
-    name: 'Forged owner', displayName: 'Organizer', guestId: otherOwner.guestId,
-  }))
+  const validNames = { name: 'Trip', displayName: 'Organizer' }
+  for (const invalid of [
+    { guestId: otherOwner.guestId }, { name: '   ' }, { displayName: 'A\u202e' },
+    { currency: null }, { currency: 'eur' }, { currency: 'EUR', extra: true },
+  ]) {
+    await expectError(rooms, 400, 'invalid_body', post(owner, { ...validNames, ...invalid }))
+  }
   await expectError(rooms, 413, 'body_too_large', {
     ...post(owner), headers: { 'Content-Type': 'application/json' }, body: ' '.repeat(1025),
   })
@@ -74,14 +78,28 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
     await fixture('clear')
   }
 
-  const { payload: first } = await race(rooms, 'create-room',
-    ['Room A', 'Room B'].map((name) => post(owner, { name, displayName: 'Organizer' })),
+  const names = ['Room A', 'Room B']
+  const { payload: first, winner: createdIndex } = await race(rooms, 'create-room',
+    names.map(name => post(owner, { name, displayName: 'Organizer' })),
     [201, 429], 'room_day_used')
   assert.equal(await creationCount(), creationsBefore + 1)
   const allowance = await json('/api/rooms/allowance', 200, read(owner))
   assert.equal(allowance.remaining, 0)
   assert.equal(allowance.resetAt, first.room.createdAt + 86400)
+
+  const persisted = await state()
+  assert.equal(persisted.rooms.length, beforeCreate.rooms.length + 1)
+  const saved = persisted.rooms.find(room => room.organizer_guest_id === owner.guestId)
+  assert.ok(saved)
+  const members = persisted.roster.filter(member => member.room_id === saved.id)
+  assert.deepEqual(members.map(member => member.guest_id), [owner.guestId])
   const alpha = first.room
+  assert.deepEqual(Object.keys(first).sort(), ['invitationUrl', 'joinCode', 'room'])
+  assert.deepEqual(alpha, {
+    id: saved.id, name: names[createdIndex], currency: 'UAH', createdAt: saved.created_at, closedAt: null,
+    participantId: members[0].id, isOrganizer: true, membershipVersion: 0, rosterVersion: 1,
+    nameRevision: 0, canDelete: true, firstUsedAt: null,
+  })
   const alphaToken = tokenFor(first.invitationUrl)
   const alphaCode = first.joinCode
   const membershipHeader = { headers: { 'X-SplitParty-Membership': '1' } }
@@ -93,17 +111,11 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
   const oldPreview = await json(preview, 200, post(owner, versionedToken))
   assert.deepEqual(memberPreview, { ...oldPreview, activeMember: true })
   assert.match(alphaCode, codePattern)
-  assert.equal(alpha.closedAt, null)
-  assert.equal(alpha.isOrganizer, true)
-  const persisted = await state()
-  assert.equal(persisted.rooms.length, beforeCreate.rooms.length + 1)
-  assert.deepEqual(persisted.roster.filter((p) => p.room_id === alpha.id).map((p) => [p.id, p.guest_id]),
-    [[alpha.participantId, owner.guestId]])
   assert.equal(persisted.invitations.filter((i) => i.room_id === alpha.id).length, 1)
   assert.equal(persisted.invitations.find((i) => i.room_id === alpha.id).join_code, alphaCode.replace('-', ''))
 
   const forcedCode = { 'X-Test-Room-Code': alphaCode.replace('-', '') }
-  const createBeta = post(otherOwner, { name: 'Other room', displayName: 'Organizer' })
+  const createBeta = post(otherOwner, { name: '  Other   room  ', displayName: 'Organizer', currency: 'EUR' })
   await expectError(rooms, 500, 'room_operation_failed', {
     ...createBeta, headers: { ...forcedCode, 'X-Test-Repeated-Collision': '1' },
   })
@@ -112,6 +124,8 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
   assert.match(second.joinCode, codePattern)
   assert.notEqual(second.joinCode, alphaCode)
   const beta = second.room
+  assert.equal(beta.name, 'Other room')
+  assert.equal(beta.currency, 'EUR')
   const betaToken = tokenFor(second.invitationUrl)
   assert.notEqual(alphaToken, betaToken)
   const path = (id, suffix = '') => `${rooms}/${id}${suffix}`
@@ -214,7 +228,9 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
     { roomId: second.room.id, participantId: otherMax.id })
   const own = await createRoom(joiner, 'Own room')
   assert.equal(own.room.isOrganizer, true)
-  await expectError(rooms, 429, 'room_day_used', post(joiner, { name: 'Second room', displayName: 'Alex' }))
+  const cooldown = await expectResponse(rooms, 429, post(joiner, { name: 'Second room', displayName: 'Alex' }))
+  assert.deepEqual(await cooldown.json(), { error: { code: 'room_day_used' } })
+  assert.equal(cooldown.headers.get('Retry-After'), new Date((own.room.createdAt + 86400) * 1000).toUTCString())
 
   assert.deepEqual(await json(path(alpha.id, '/delete'), 200, post(owner)), { purgePending: false })
   for (const guest of [owner, joiner, outsider]) {
