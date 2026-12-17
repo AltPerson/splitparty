@@ -14,6 +14,7 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { Entry } from './participants'
 import type { CreateRoomInput } from './participants'
+import { createRoom } from './rooms/api/create-room'
 import { JoinPreview, JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
@@ -429,7 +430,7 @@ function CreateRoom({ navigate, currentGuest, activeOwned, allowance, availabili
   const previousActor = useRef<string | null>(null)
   const lost = previousActor.current !== null && currentGuest !== undefined && previousActor.current !== currentGuest
 
-  async function handleCreate({ name, displayName, currency }: CreateRoomInput) {
+  async function handleCreate(input: CreateRoomInput) {
     const sameRoute = reconciliation.routeScope()
     let current = sameRoute
     let actor: string
@@ -453,7 +454,7 @@ function CreateRoom({ navigate, currentGuest, activeOwned, allowance, availabili
     }
 
     try {
-      const { room } = await guestSession.scoped(actor, guest => api.createRoom(guest, name, displayName, currency))
+      const { room } = await guestSession.scoped(actor, guest => createRoom(guest, input))
       invalidateAfterCreation(actor)
       if (current()) navigate(roomPath(room.id), true)
     } catch (error) {
