@@ -1,8 +1,9 @@
 import { defaultRoomCurrency, isRoomCurrency } from '../../domain/room-currency'
 import { newParticipantName, newRoomLabel } from '../../domain/room-names'
 import { apiError, exactKeys, newSecret, reply } from '../http-security'
-import { createRoom, creationAvailability, invitationSessionIsLive, isRoomCreationCooldown, roomAllowance } from '../room-store'
+import { isSessionLive } from '../room-store'
 import type { Session } from '../room-store'
+import { createRoom, creationAvailability, roomAllowance } from './create-room.store'
 import { invitationView, roomView } from './room-views'
 
 type CreateRoomRequest = {
@@ -33,20 +34,21 @@ export async function handleCreateRoom({ db, session, url, data, dailyLimit }: C
   const input = parseCreation(data)
   if (!input) return apiError(400, 'invalid_body')
 
-  const token = newSecret()
-  let room
-  try {
-    room = await createRoom(db, session, input.name, input.profile, token, dailyLimit, input.currency)
-  } catch (error) {
-    if (!isRoomCreationCooldown(error)) throw error
-    const allowance = await roomAllowance(db, session)
-    if (!allowance) return apiError(401, 'session_required')
-    return creationLimit('room_day_used', allowance.resetAt)
+  const { name, profile, currency } = input
+  const result = await createRoom(db, { session, name, profile, currency, token: newSecret(), dailyLimit })
+  switch (result.kind) {
+    case 'created':
+      return reply({ room: roomView(result.room), ...invitationView(url, result.room) }, 201)
+    case 'personal_limit': {
+      const allowance = await roomAllowance(db, session)
+      if (!allowance) return apiError(401, 'session_required')
+      return creationLimit('room_day_used', allowance.resetAt)
+    }
+    case 'not_inserted': {
+      // The session and shared budget both guard the insert, before the personal trigger runs.
+      if (!await isSessionLive(db, session)) return apiError(401, 'session_required')
+      const state = await creationAvailability(db, dailyLimit)
+      return creationLimit('room_creation_budget', state.available ? null : state.resetAt)
+    }
   }
-  if (room) return reply({ room: roomView(room), ...invitationView(url, room) }, 201)
-
-  // The insert checks shared capacity before the personal cooldown trigger can run.
-  if (!await invitationSessionIsLive(db, session)) return apiError(401, 'session_required')
-  const state = await creationAvailability(db, dailyLimit)
-  return creationLimit('room_creation_budget', state.available ? null : state.resetAt)
 }

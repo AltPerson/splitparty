@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import worker from '../../worker/index'
 export { RoomSync } from '../../worker/room-sync'
 import { authenticatedSession, type GuestEnv } from '../../worker/guest-http'
-import { invitationSessionIsLive, listRooms, membershipScope, roomAllowance, roomDetailsQuery, type RoomDetailRow } from '../../worker/room-store'
+import { isSessionLive, listRooms, membershipScope, roomDetailsQuery, type RoomDetailRow } from '../../worker/room-store'
+import { roomAllowance } from '../../worker/rooms/create-room.store'
 import { roomDetailsView } from '../../worker/rooms/room-views'
 import { roomCodeRetryAfter } from '../../worker/room-code-rate-limit'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
@@ -531,7 +532,7 @@ async function measureCapacity(request: Request, env: GuestEnv, path: string) {
       const [memberships, allowance, former] = await Promise.all([
         listRooms(db, actor), roomAllowance(db, actor), formerRooms(db, actor, null),
       ])
-      original = allowance && await invitationSessionIsLive(db, actor)
+      original = allowance && await isSessionLive(db, actor)
         ? Response.json({guestId:actor.guestId, roomIds:memberships.results.map(row=>row.id), allowance, former})
         : Response.json({error:{code:'session_required'}}, {status:401})
     }
@@ -616,7 +617,7 @@ export default {
     if (pathname === '/__fixture' && request.method === 'POST') return fixture(request, env)
     const fixtureCode = request.headers.get('X-Test-Room-Code')
     if (pathname === '/api/rooms' && request.method === 'POST' && fixtureCode !== null) {
-      const forcedWrites = request.headers.get('X-Test-Repeated-Collision') === '1' ? 4 : 1
+      const forcedWrites = Number(request.headers.get('X-Test-Room-Code-Collisions') ?? 1)
       return worker.fetch(request, { ...env, DB: withFixtureCode(env.DB, fixtureCode, forcedWrites) })
     }
     const holdKey = request.headers.get('X-Test-Write-Hold')

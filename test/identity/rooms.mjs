@@ -117,10 +117,12 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
   const forcedCode = { 'X-Test-Room-Code': alphaCode.replace('-', '') }
   const createBeta = post(otherOwner, { name: '  Other   room  ', displayName: 'Organizer', currency: 'EUR' })
   await expectError(rooms, 500, 'room_operation_failed', {
-    ...createBeta, headers: { ...forcedCode, 'X-Test-Repeated-Collision': '1' },
+    ...createBeta, headers: { ...forcedCode, 'X-Test-Room-Code-Collisions': '4' },
   })
   assert.deepEqual(await state(), persisted, 'Exhausted code collisions left partial rows')
-  const second = await json(rooms, 201, { ...createBeta, headers: forcedCode })
+  const second = await json(rooms, 201, {
+    ...createBeta, headers: { ...forcedCode, 'X-Test-Room-Code-Collisions': '3' },
+  })
   assert.match(second.joinCode, codePattern)
   assert.notEqual(second.joinCode, alphaCode)
   const beta = second.room
@@ -226,11 +228,18 @@ export async function testRooms({ create, expectResponse, expectError, send, ori
   assert.deepEqual(new Set((await json(rooms, 200, read(joiner))).rooms.map(({ id }) => id)), new Set([alpha.id, second.room.id]))
   assert.deepEqual(await json(join, 200, post(profileGuest, { code: second.joinCode, participantId: otherMax.id })),
     { roomId: second.room.id, participantId: otherMax.id })
-  const own = await createRoom(joiner, 'Own room')
+  const own = await json(rooms, 201, {
+    ...post(joiner, { name: 'Own room', displayName: 'Organizer' }), headers: forcedCode,
+  })
   assert.equal(own.room.isOrganizer, true)
-  const cooldown = await expectResponse(rooms, 429, post(joiner, { name: 'Second room', displayName: 'Alex' }))
+  const secondRoom = post(joiner, { name: 'Second room', displayName: 'Alex' })
+  const cooldown = await expectResponse(rooms, 429, secondRoom)
   assert.deepEqual(await cooldown.json(), { error: { code: 'room_day_used' } })
   assert.equal(cooldown.headers.get('Retry-After'), new Date((own.room.createdAt + 86400) * 1000).toUTCString())
+  await expectResponse('/__fixture', 204, {
+    method: 'POST', data: { action: 'calculator-cooldown-expire', id: joiner.guestId },
+  })
+  await expectError(rooms, 409, 'active_room_exists', secondRoom)
 
   assert.deepEqual(await json(path(alpha.id, '/delete'), 200, post(owner)), { purgePending: false })
   for (const guest of [owner, joiner, outsider]) {

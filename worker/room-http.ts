@@ -7,6 +7,7 @@ import type { GuestEnv } from './guest-http'
 import { apiError, exactKeys, expectedGuestError, idPattern, isRecord, newSecret, readBody, readJson, reply, requestGuard, secretPattern } from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
+import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
@@ -75,7 +76,7 @@ function revision(value: unknown): value is number {
 
 async function roomWriteError(db: D1Database, id: string, session: rooms.Session, organizerOnly = true) {
   const member = await rooms.roomAccess(db, id, session).first<rooms.Membership>()
-  if (!member && !await rooms.invitationSessionIsLive(db, session)) return apiError(401, 'session_required')
+  if (!member && !await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
   if (!member) return apiError(404, 'room_not_found')
   if (organizerOnly && !member.is_organizer) return apiError(403, 'organizer_required')
   if (member.closed_at !== null) return apiError(409, 'room_closed')
@@ -117,7 +118,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         && dailyLimit !== null && (!/^\d+$/.test(configuredLimit ?? '') || !Number.isSafeInteger(dailyLimit) || dailyLimit < 1)) {
       return apiError(503, 'room_operation_failed')
     }
-    if (route.action === 'availability') return reply(await rooms.creationAvailability(env.DB, dailyLimit))
+    if (route.action === 'availability') return reply(await creationAvailability(env.DB, dailyLimit))
     const renew = request.method === 'GET'
       ? (route.action === 'detail' || route.action === 'rooms') && explicitReadActivity(request, url)
       : route.action !== 'preview'
@@ -132,7 +133,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
     const mismatch = expectedGuestError(request, actor)
     if (mismatch) return mismatch
     const db = env.DB
-    const unavailable = async (code: string) => await rooms.invitationSessionIsLive(db, session)
+    const unavailable = async (code: string) => await rooms.isSessionLive(db, session)
       ? apiError(404, code) : apiError(401, 'session_required')
     if ('id' in route && !idPattern.test(route.id)) return apiError(404, 'room_not_found')
     const now = Math.floor(Date.now() / 1000)
@@ -147,14 +148,14 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
           })) })
         }
         case 'allowance': {
-          const allowance = await rooms.roomAllowance(db,session)
-          return allowance ? reply(allowance) : apiError(401,'session_required')
+          const allowance = await roomAllowance(db, session)
+          return allowance ? reply(allowance) : apiError(401, 'session_required')
         }
         case 'delete': {
           const row = await db.prepare(`SELECT r.organizer_guest_id, (${rooms.liveRoom}) AS available
             FROM rooms AS r WHERE r.id = ? AND EXISTS (${rooms.liveSession})`)
             .bind(route.id, ...rooms.sessionBindings(session)).first<{ organizer_guest_id: string; available: number }>()
-          if (!await rooms.invitationSessionIsLive(db,session)) return apiError(401,'session_required')
+          if (!await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
           if (row && row.organizer_guest_id!==actor) return apiError(404,'room_not_found')
           return reply({ state: !row ? 'gone' : row.available ? 'available' : 'pending' })
         }
@@ -172,7 +173,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         case 'invitation': {
           const invite = await rooms.memberInvitation(db, route.id, session)
           if (invite) return reply(invitationView(url, invite))
-          if (!await rooms.invitationSessionIsLive(db, session)) return apiError(401, 'session_required')
+          if (!await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
           return await roomWriteError(db, route.id, session, false)
         }
       }
@@ -295,7 +296,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
           !revision(data.membershipVersion) || !revision(data.rosterVersion)) return apiError(400, 'invalid_body')
       const result = await rooms.restoreMembership(db, target, session, data.membershipVersion, data.rosterVersion)
       if (result) return reply({ roomId: result.room_id, participantId: result.id })
-      return await rooms.invitationSessionIsLive(db, session)
+      return await rooms.isSessionLive(db, session)
         ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
     }
     const credential = invitationCredential(data)
@@ -322,7 +323,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
     if (restore) {
       const result = await rooms.restoreMembership(db, credential, session, data.membershipVersion as number, data.rosterVersion as number)
       if (result) return reply({ roomId: result.room_id, participantId: result.id })
-      return await rooms.invitationSessionIsLive(db, session)
+      return await rooms.isSessionLive(db, session)
         ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
     }
     if (preview) {
@@ -365,7 +366,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
         if (!(error instanceof Error) ||
           !error.message.includes('UNIQUE constraint failed: participants.room_id, participants.normalized_name')) return failure
         const conflict = await rooms.invitationNameConflict(db, credential, session, profile.normalized)
-        if (!conflict) return await rooms.invitationSessionIsLive(db, session) ? failure : apiError(401, 'session_required')
+        if (!conflict) return await rooms.isSessionLive(db, session) ? failure : apiError(401, 'session_required')
         if (conflict.finalized) return apiError(409, 'profile_creation_finalized')
         if (conflict.joined) return apiError(409, 'already_joined')
         if (!conflict.visible) return failure

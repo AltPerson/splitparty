@@ -7,8 +7,12 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
 import { changeExpense, createExpense, readExpenseChange } from '../../worker/expense-store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { addUnclaimed, changeMembership, claimProfile, createRoom, deleteRoom, invitationNameConflict, issueProfileInvite, joinAsNew,
+import { addUnclaimed, changeMembership, claimProfile, deleteRoom, invitationNameConflict, issueProfileInvite, joinAsNew,
   redeemProfileInvite, removeProfile, renameProfile, renameRoom, restoreMembership } from '../../worker/room-store'
+import type { Session } from '../../worker/room-store'
+import { handleCreateRoom } from '../../worker/rooms/create-room.http'
+import { createRoom } from '../../worker/rooms/create-room.store'
+import type { CreateRoomInput } from '../../worker/rooms/create-room.store'
 import { finalizeRound } from '../../worker/settlement-store'
 import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../../worker/room-sync-store'
 
@@ -68,9 +72,10 @@ async function makeFixture(through = Infinity) {
   })
   const [owner, memberSession, later, outsider] = sessions
   const invitation = { kind: 'token' as const, value: 'i'.repeat(43) }
-  const room = through < 38 ? seedLegacyRoom() :
-    await createRoom(db, owner, 'Gathering', { display: 'Owner', normalized: 'owner' }, invitation.value, 5)
-  if (!room) throw new Error('Fixture room was not created')
+  const room = through < 38 ? seedLegacyRoom() : await seedRoom({
+    session: owner, name: 'Gathering', profile: { display: 'Owner', normalized: 'owner' },
+    token: invitation.value, dailyLimit: 5,
+  })
   const member = await joinAsNew(db, invitation, memberSession, { display: 'Member', normalized: 'member' }, now)
   if (!member) throw new Error('Fixture member did not join')
   const revision = () => Number(sqlite.prepare('SELECT sync_revision AS n FROM rooms WHERE id=?').get(room.id)?.n)
@@ -78,6 +83,11 @@ async function makeFixture(through = Infinity) {
   const intent = () => ({ actorVersion: 0, rosterVersion: roster() })
   const input = { description: 'Food', amount: 12_300, payerId: room.participant_id,
     consumerIds: [room.participant_id, member.id].sort() }
+  async function seedRoom(fields: CreateRoomInput) {
+    const result = await createRoom(db, fields)
+    if (result.kind !== 'created') throw new Error(`Fixture room failed: ${result.kind}`)
+    return result.room
+  }
   function seedLegacyRoom() {
     const id = crypto.randomUUID()
     sqlite.prepare("INSERT INTO rooms (id, organizer_guest_id, name, created_at) VALUES (?, ?, 'Gathering', unixepoch())").run(id, owner.guestId)
@@ -92,24 +102,94 @@ async function makeFixture(through = Infinity) {
     return { id }
   }
   function addExpense(fields = input) {
-    return createExpense(db, room!.id, room!.participant_id, fields, owner, intent(), { id: crypto.randomUUID(), hash: 'a'.repeat(64) })
+    return createExpense(db, room.id, room.participant_id, fields, owner, intent(), { id: crypto.randomUUID(), hash: 'a'.repeat(64) })
   }
   // Named-column insert from the previous Worker, also used to seed historical schemas.
   function legacyExpense() {
     const id = crypto.randomUUID()
     sqlite.prepare(`INSERT INTO expenses (id,room_id,description,amount,payer_id,consumer_ids,creator_id,last_actor_id,
       created_at,updated_at,revision,allocation_policy) VALUES (?,?,?,?,?,?,?,?,unixepoch(),unixepoch(),1,?)`)
-      .run(id, room!.id, input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds),
-        room!.participant_id, room!.participant_id, newAllocationPolicy)
+      .run(id, room.id, input.description, input.amount, input.payerId, JSON.stringify(input.consumerIds),
+        room.participant_id, room.participant_id, newAllocationPolicy)
     return { id, amount: input.amount }
   }
-  return { hooks, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession, later, outsider, invitation, input, revision, roster, intent,
-    get now() { return now }, advance: (seconds: number) => { now += seconds } }
+  return {
+    hooks, seedRoom, addExpense, legacyExpense, sqlite, db, room, owner, member, memberSession, later, outsider,
+    invitation, input, revision, roster, intent,
+    get now() { return now },
+    advance: (seconds: number) => { now += seconds },
+  }
 }
 
 let fixture: Awaited<ReturnType<typeof makeFixture>>
 beforeEach(async () => { fixture = await makeFixture() })
 afterEach(() => { fixture?.sqlite.close() })
+
+function requestRoom(session: Session, dailyLimit: number) {
+  return handleCreateRoom({
+    db: fixture.db,
+    session,
+    url: new URL('https://example.test/api/rooms'),
+    data: { name: 'Another room', displayName: 'Owner' },
+    dailyLimit,
+  })
+}
+
+it('returns the committed receipt without a follow-up read', async () => {
+  fixture.hooks.beforeFirst = async () => { throw new Error('Unexpected read after creation') }
+  const response = await requestRoom(fixture.outsider, 5)
+  expect(response.status).toBe(201)
+  expect(await response.json()).toMatchObject({
+    room: { name: 'Another room', currency: 'UAH', createdAt: fixture.now, isOrganizer: true },
+  })
+})
+
+// The fixture owner just created the only room. A limit of one also exhausts shared capacity.
+it('keeps the personal 429 if the cooldown ends before the allowance read', async () => {
+  const { hooks, sqlite, owner } = fixture
+  const reads: string[] = []
+  hooks.beforeFirst = async sql => {
+    reads.push(sql)
+    sqlite.prepare('UPDATE room_creator_cooldowns SET expires_at=unixepoch() WHERE guest_id=?').run(owner.guestId)
+  }
+  const response = await requestRoom(owner, 5)
+  expect(reads).toEqual([expect.stringContaining('room_creator_cooldowns')])
+  expect(response.status).toBe(429)
+  expect(await response.json()).toEqual({ error: { code: 'room_day_used' } })
+  expect(response.headers.get('Retry-After')).toBe('0')
+})
+
+it('keeps the shared 429 if capacity resets after the session recheck', async () => {
+  const { hooks, sqlite } = fixture
+  const reads: string[] = []
+  hooks.beforeFirst = async sql => {
+    reads.push(sql)
+    if (sql.includes('room_creation_days')) sqlite.exec('DELETE FROM room_creation_days')
+  }
+  const response = await requestRoom(fixture.owner, 1)
+  expect(reads).toEqual([expect.stringContaining('guest_sessions'), expect.stringContaining('room_creation_days')])
+  expect(response.status).toBe(429)
+  expect(await response.json()).toEqual({ error: { code: 'room_creation_budget' } })
+  expect(response.headers.get('Retry-After')).toBe('0')
+})
+
+it('returns 401 without reading shared capacity if the session expired before the insert', async () => {
+  const reads: string[] = []
+  fixture.advance(3600)
+  fixture.hooks.beforeFirst = async sql => { reads.push(sql) }
+  const response = await requestRoom(fixture.outsider, 5)
+  expect(reads).toEqual([expect.stringContaining('guest_sessions')])
+  expect(fixture.sqlite.prepare('SELECT id FROM rooms').all()).toEqual([{ id: fixture.room.id }])
+  expect(response.status).toBe(401)
+  expect(await response.json()).toEqual({ error: { code: 'session_required' } })
+})
+
+it('returns 401 if the guest loses access between a cooldown rejection and the allowance read', async () => {
+  fixture.hooks.beforeFirst = async () => { fixture.advance(3600) }
+  const response = await requestRoom(fixture.owner, 5)
+  expect(response.status).toBe(401)
+  expect(await response.json()).toEqual({ error: { code: 'session_required' } })
+})
 
 it('advances only committed expense changes, preserving no-op, stale-revision and rollback behavior', async () => {
   const f = fixture
@@ -218,8 +298,10 @@ it('invalidates deletion once despite grant revocation and ignores physical clea
 
 it('checks current session, identity, membership and expiry without renewing any deadline', async () => {
   const f = fixture
-  const other = await createRoom(f.db, f.outsider, 'Elsewhere', { display: 'Outside', normalized: 'outside' }, 'z'.repeat(43), 5)
-  expect(other).not.toBeNull()
+  const other = await f.seedRoom({
+    session: f.outsider, name: 'Elsewhere', profile: { display: 'Outside', normalized: 'outside' },
+    token: 'z'.repeat(43), dailyLimit: 5,
+  })
   const sessions = () => f.sqlite.prepare('SELECT * FROM guest_sessions ORDER BY token_hash').all()
   const originalSessions = sessions()
   const writes = () => f.sqlite.prepare('SELECT total_changes() AS n').get()?.n
@@ -230,7 +312,7 @@ it('checks current session, identity, membership and expiry without renewing any
     [f.owner, f.owner, f.memberSession, f.outsider, { hash: f.owner.hash, guestId: f.memberSession.guestId }])
   expect(valid.map(entry => entry.guestId).sort()).toEqual(['member', f.owner.guestId].sort())
   expect(valid.every(entry => entry.expiresAt === f.now + 3600)).toBe(true)
-  expect(await validateRoomSubscribers(f.db, other!.id, [f.owner, f.memberSession, f.outsider])).toEqual([
+  expect(await validateRoomSubscribers(f.db, other.id, [f.owner, f.memberSession, f.outsider])).toEqual([
     { ...f.outsider, expiresAt: f.now + 3600 },
   ])
   const fullBatch = [f.owner, f.memberSession,

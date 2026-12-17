@@ -1,5 +1,5 @@
 import { formatRoomCode } from '../../domain/room-codes'
-import type { Membership, RoomDetailRow } from '../room-store'
+import type { Invitation, Membership, RoomDetailRow } from '../room-store'
 
 export function roomView(row: Membership) {
   return {
@@ -23,7 +23,7 @@ export function roomDetailsView(results: RoomDetailRow[]) {
   }
 }
 
-export function invitationView(url: URL, invitation: { token: string; join_code: string }) {
+export function invitationView(url: URL, invitation: Invitation) {
   const link = new URL('/join', url.origin)
   link.hash = invitation.token
   return { invitationUrl: link.href, joinCode: formatRoomCode(invitation.join_code) }
