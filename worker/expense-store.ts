@@ -139,10 +139,15 @@ export function readExpense(db: D1Database, room: string, id: string, session: S
     .bind(room, id, ...scope.values).first<ExpenseRow>()
 }
 
+type ExpenseChange =
+  | { kind: 'applied'; expense: ExpenseRow }
+  | { kind: 'unchanged'; expense: ExpenseRow }
+  | { kind: 'rejected'; current: (ExpenseRow & { closed_at: number | null }) | undefined }
+
 export async function changeExpense(
   db: D1Database, room: string, id: string, actor: string, expectedRevision: number,
   session: Session, intent: MemberIntent, input?: ExpenseInput,
-) {
+): Promise<ExpenseChange> {
   const scope = membershipScope(room, session, { intent })
   const details = membershipScope(room, session)
   const edit = input
@@ -162,11 +167,15 @@ export async function changeExpense(
       WHERE e.room_id = ? AND e.id = ? AND EXISTS (${details.sql})
       LIMIT CASE changes() WHEN 0 THEN 1 ELSE 0 END`).bind(...(input ? scope.values : []), room, id, ...details.values),
   ])
+  const applied = results[0].results[0]
+  if (applied) return { kind: 'applied', expense: applied }
+
   const current = results[1].results[0]
   // A matched, writable revision skipped by UPDATE has identical canonical fields.
   const unchanged = input && current?.can_edit && current.creator_id === actor && current.closed_at === null &&
     current.deleted_at === null && current.settlement_round_id === null && current.revision === expectedRevision &&
     current.description === input.description && current.amount === input.amount && current.payer_id === input.payerId &&
     JSON.stringify(JSON.parse(current.consumer_ids)) === JSON.stringify(input.consumerIds)
-  return { changed: results[0].results[0] ?? (unchanged ? current : undefined), current }
+  if (unchanged) return { kind: 'unchanged', expense: current }
+  return { kind: 'rejected', current }
 }

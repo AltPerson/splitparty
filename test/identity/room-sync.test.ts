@@ -15,6 +15,7 @@ import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
 import type { CreateRoomInput } from '../../worker/rooms/create-room.store'
 import { finalizeRound } from '../../worker/settlement-store'
+import type { NotificationContext } from '../../worker/room-sync'
 import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../../worker/room-sync-store'
 
 // Exercise the production SQL and complete migration chain. The adapter only
@@ -239,15 +240,15 @@ it('advances only committed expense changes, preserving no-op, stale-revision an
   expect(f.revision()).toBe(before + 1)
   const unchanged = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
     f.owner, f.intent(), f.input)
-  expect(unchanged.changed?.id).toBe(expense.id)
+  expect(unchanged).toMatchObject({ kind: 'unchanged', expense: { id: expense.id, revision: 1 } })
   expect(f.revision()).toBe(before + 1)
   const updated = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
     f.owner, f.intent(), { ...f.input, amount: 15_000 })
-  expect(updated.changed?.revision).toBe(2)
+  expect(updated).toMatchObject({ kind: 'applied', expense: { id: expense.id, revision: 2 } })
   expect(f.revision()).toBe(before + 2)
   const stale = await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 1,
     f.owner, f.intent(), { ...f.input, amount: 16_000 })
-  expect(stale.changed).toBeUndefined()
+  expect(stale).toMatchObject({ kind: 'rejected', current: { id: expense.id, revision: 2 } })
   expect(f.revision()).toBe(before + 2)
   await changeExpense(f.db, f.room.id, expense.id, f.room.participant_id, 2, f.owner, f.intent())
   expect(f.revision()).toBe(before + 3)
@@ -448,7 +449,7 @@ it('reuses one expense revision only when every cached free-profile permission s
   expect(await read(base+2,'11')).toBeNull()
 })
 
-function purchaseRequest({ includeOverview = false } = {}) {
+function expenseRequests({ includeOverview = false } = {}) {
   const f = fixture
   const url = new URL('https://example.test/api/rooms/' + f.room.id + '/expenses')
   const headers = {
@@ -458,6 +459,10 @@ function purchaseRequest({ includeOverview = false } = {}) {
     'X-Membership-Version': '0',
     'X-Roster-Version': String(f.roster()),
     'Content-Type': 'application/json',
+    'X-SplitParty-Finance': 'expense-allocation-v4',
+  }
+  const createHeaders = {
+    ...headers,
     'X-SplitParty-Finance': 'expense-create-v5',
     'Idempotency-Key': crypto.randomUUID(),
     ...(includeOverview && { 'X-SplitParty-Overview': '1' }),
@@ -466,9 +471,14 @@ function purchaseRequest({ includeOverview = false } = {}) {
   const notify = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(new Response(null, { status: 204 }))
   const get = vi.fn(() => ({ fetch: notify }))
   const roomSync = { idFromName, get } as unknown as DurableObjectNamespace
-  const post = () => worker.fetch(new Request(url, { headers, method: 'POST', body: JSON.stringify(f.input) }),
-    { DB: f.db, ROOM_SYNC: roomSync })
-  return { post, idFromName, get, notify }
+  const env = { DB: f.db, ROOM_SYNC: roomSync }
+  const post = (ctx?: NotificationContext) => worker.fetch(new Request(url, {
+    headers: createHeaders, method: 'POST', body: JSON.stringify(f.input),
+  }), env, ctx)
+  function detail(id: string, method: 'GET' | 'PATCH' | 'DELETE', data?: object) {
+    return worker.fetch(new Request(url + '/' + id, { headers, method, body: JSON.stringify(data) }), env)
+  }
+  return { post, detail, idFromName, get, notify }
 }
 
 it.each([
@@ -476,7 +486,7 @@ it.each([
   ['retry', 'original'],
 ])('stores and notifies once when the %s request wins', async (winner, replay) => {
   const f = fixture
-  const { post, idFromName, get, notify } = purchaseRequest()
+  const { post, idFromName, get, notify } = expenseRequests()
   const before = f.revision()
   const completions: { request: string, status: number, notifications: number, receipt: unknown }[] = []
   async function submit(request: 'original' | 'retry') {
@@ -550,9 +560,82 @@ it('upgrades populated 0040, accepts legacy inserts and protects the original op
   } finally { f.sqlite.close() }
 })
 
+it('signals applied edits, canonical no-ops and deletion, but skips reads and refused edits', async () => {
+  const f = fixture
+  const { id } = await f.addExpense()
+  const { detail, notify, idFromName } = expenseRequests()
+  const before = f.revision()
+  expect((await detail(id, 'GET')).status).toBe(200)
+  expect(notify).not.toHaveBeenCalled()
+
+  const edit = { ...f.input, amount: 15_000, expectedRevision: 1 }
+  const applied = await detail(id, 'PATCH', edit)
+  expect(applied.status).toBe(200)
+  expect(f.revision()).toBe(before + 1)
+  expect(notify).toHaveBeenCalledTimes(1)
+
+  const equivalent = { ...edit, description: '  Food  ', consumerIds: [...edit.consumerIds].reverse() }
+  const unchanged = await detail(id, 'PATCH', { ...equivalent, expectedRevision: 2 })
+  expect(unchanged.status).toBe(200)
+  expect(await unchanged.json()).toEqual(await applied.json())
+  expect(f.revision()).toBe(before + 1)
+  expect(notify).toHaveBeenCalledTimes(2)
+
+  const stale = await detail(id, 'PATCH', equivalent)
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toEqual({ error: { code: 'stale_expense_revision' } })
+  expect(notify).toHaveBeenCalledTimes(2)
+
+  const deleted = await detail(id, 'DELETE', { expectedRevision: 2 })
+  expect(deleted.status).toBe(200)
+  expect(f.revision()).toBe(before + 2)
+  expect(notify).toHaveBeenCalledTimes(3)
+  expect(idFromName.mock.calls).toEqual([[f.room.id], [f.room.id], [f.room.id]])
+})
+
+it('returns the receipt while the notification is pending and schedules nothing on replay', async () => {
+  const { post, notify } = expenseRequests()
+  const waitUntil = vi.fn<NotificationContext['waitUntil']>()
+  let finish!: (reply: Response) => void
+  notify.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+
+  const created = await post({ waitUntil })
+  expect(created.status).toBe(201)
+  expect(waitUntil).toHaveBeenCalledOnce()
+  finish(new Response(null, { status: 204 }))
+  await waitUntil.mock.calls[0][0]
+
+  const replay = await post({ waitUntil })
+  expect(replay.status).toBe(200)
+  expect(await replay.json()).toEqual(await created.json())
+  expect(waitUntil).toHaveBeenCalledOnce()
+  expect(notify).toHaveBeenCalledOnce()
+})
+
+it.each(['binding', 'network', 'refusal'])('preserves a committed expense on notification %s failure', async failure => {
+  const { post, idFromName, notify } = expenseRequests()
+  if (failure === 'binding') idFromName.mockImplementationOnce(() => { throw new Error('Binding failed') })
+  if (failure === 'network') notify.mockRejectedValueOnce(new Error('Network failed'))
+  if (failure === 'refusal') notify.mockResolvedValueOnce(new Response(null, { status: 503 }))
+
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const response = await post()
+    expect(response.status).toBe(201)
+    const stored = fixture.sqlite.prepare('SELECT id FROM expenses').all()
+    expect(stored).toEqual([{ id: expect.any(String) }])
+    expect(await response.json()).toMatchObject({ expense: { id: stored[0].id } })
+    expect(idFromName).toHaveBeenCalledExactlyOnceWith(fixture.room.id)
+    expect(notify).toHaveBeenCalledTimes(failure === 'binding' ? 0 : 1)
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Room sync notification deferred to repair')
+  } finally {
+    warn.mockRestore()
+  }
+})
+
 it('keeps the receipt and notification when access is revoked before the overview read', async () => {
   const f = fixture
-  const { post, notify } = purchaseRequest({ includeOverview: true })
+  const { post, notify } = expenseRequests({ includeOverview: true })
   f.hooks.afterFirst = sql => {
     if (!sql.startsWith('INSERT INTO expenses')) return
     f.sqlite.prepare('UPDATE guest_sessions SET revoked_at=unixepoch() WHERE token_hash=?').run(f.owner.hash)
@@ -571,7 +654,7 @@ it('keeps the receipt and notification when access is revoked before the overvie
 
 it('rejects a purchase if the roster changes between authorization and insert', async () => {
   const f = fixture
-  const { post, notify } = purchaseRequest()
+  const { post, notify } = expenseRequests()
   const roster = f.roster()
   const revision = f.revision()
   f.hooks.beforeFirst = async sql => {
@@ -590,13 +673,13 @@ it('rejects a purchase if the roster changes between authorization and insert', 
   expect(f.revision()).toBe(revision + 1)
   expect(notify).not.toHaveBeenCalled()
 
-  const { post: refreshed } = purchaseRequest()
+  const { post: refreshed } = expenseRequests()
   expect((await refreshed()).status).toBe(201)
 })
 
 it('replays a settled purchase in a closed room but refuses the same purchase with a new key', async () => {
   const f = fixture
-  const { post, notify } = purchaseRequest()
+  const { post, notify } = expenseRequests()
   const created = await post()
   expect(created.status).toBe(201)
   const { expense } = await created.json<{ expense: { id: string, revision: number } }>()
@@ -611,7 +694,7 @@ it('replays a settled purchase in a closed room but refuses the same purchase wi
   expect(await replay.json()).toEqual({ expense: { ...expense, settlementRoundId: round.id } })
   expect(notify).toHaveBeenCalledOnce()
 
-  const { post: newPurchase, notify: notifyNew } = purchaseRequest()
+  const { post: newPurchase, notify: notifyNew } = expenseRequests()
   const refused = await newPurchase()
   expect(refused.status).toBe(409)
   expect(await refused.json()).toEqual({ error: { code: 'room_closed' } })
@@ -622,7 +705,7 @@ it('replays a settled purchase in a closed room but refuses the same purchase wi
 
 it.each(['roster', 'revoke', 'expire'])('checks access again before recovering after %s', async cutoff => {
   const f = fixture
-  const { post } = purchaseRequest()
+  const { post } = expenseRequests()
   expect((await post()).status).toBe(201)
   const before = f.revision()
   let reached = false

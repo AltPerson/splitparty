@@ -77,9 +77,9 @@ async function handleCreateExpense(write: ExpenseWrite, data: Record<string, unk
   })
   switch (result.kind) {
     case 'created':
-      return expenseReceipt(write, expenses.expenseView(result.expense), 201)
+      return { response: await expenseReceipt(write, expenses.expenseView(result.expense), 201), roomToNotify: room }
     case 'replayed':
-      return expenseReceipt(write, expenses.expenseView(result.expense), 200)
+      return { response: await expenseReceipt(write, expenses.expenseView(result.expense), 200), roomToNotify: null }
     case 'conflict':
       return apiError(409, 'expense_operation_conflict')
     case 'deleted':
@@ -164,8 +164,13 @@ async function mutateExpense(write: ExpenseWrite) {
   } else if (confirmed && snapshot?.revision === expectedRevision && snapshot.deletedAt === null && snapshot.settlementRoundId === null) {
     return apiError(409, 'membership_changed')
   }
-  const { changed, current } = await expenses.changeExpense(db, room, route.id, actor, expectedRevision, session, intent, input)
-  if (changed) return expenseReceipt(write, expenses.expenseRecoveryView(changed), 200)
+  const result = await expenses.changeExpense(db, room, route.id, actor, expectedRevision, session, intent, input)
+  if (result.kind !== 'rejected') {
+    // A canonical no-op still signals the room. The Durable Object suppresses unchanged revisions.
+    const response = await expenseReceipt(write, expenses.expenseRecoveryView(result.expense), 200)
+    return { response, roomToNotify: room }
+  }
+  const { current } = result
   if (!current) return apiError(404, 'expense_not_found')
   if (current.creator_id !== actor) return apiError(403, 'expense_creator_required')
   if (current.closed_at !== null) return apiError(409, 'room_closed')
@@ -174,7 +179,9 @@ async function mutateExpense(write: ExpenseWrite) {
   return apiError(409, current.revision === expectedRevision ? 'membership_changed' : 'stale_expense_revision')
 }
 
-export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: GuestEnv) {
+type ExpenseResult = Response | { response: Response; roomToNotify: string | null }
+
+export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: GuestEnv): Promise<ExpenseResult> {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')

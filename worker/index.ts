@@ -8,7 +8,8 @@ import { privateHeaders } from './http-security'
 import { cleanupExpiredRooms } from './room-cleanup'
 import { cleanupExpiredCredentials } from './credential-cleanup'
 import { cleanupOrphanGuests } from './guest-cleanup'
-import { handleRoomSync, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
+import { handleRoomSync, notifyRoom, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
+import type { NotificationContext } from './room-sync'
 
 export { RoomSync } from './room-sync'
 
@@ -27,16 +28,18 @@ export default {
       console.error('Orphan guest cleanup failed')
     }
   },
-  async fetch(request: Request, env?: GuestEnv, ctx?: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env?: GuestEnv, ctx?: NotificationContext): Promise<Response> {
     const url = new URL(request.url)
     const syncRoom = roomSyncRoute(url.pathname)
     if (syncRoom !== undefined) return handleRoomSync(request, url, syncRoom, env)
-    const response = await dispatch(request, url, env)
-    return notifyRoomAfterResponse(request, response, env, ctx)
+    const result = await dispatch(request, url, env)
+    if (result instanceof Response) return notifyRoomAfterResponse(request, result, env, ctx)
+    if (result.roomToNotify) await notifyRoom(result.roomToNotify, env, ctx)
+    return result.response
   },
 } satisfies ExportedHandler<GuestEnv>
 
-function dispatch(request: Request, url: URL, env?: GuestEnv): Response | Promise<Response> {
+function dispatch(request: Request, url: URL, env?: GuestEnv) {
   if (isGuestRoute(url.pathname)) return handleGuest(request, url, url.pathname, env)
   const calculation = calculationRoute(url.pathname)
   if (calculation) return handleCalculation(request, url, calculation, env)
