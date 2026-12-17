@@ -7,7 +7,7 @@ import { invitationPageSize, profileInvitationPrefix } from '../domain/invitatio
 import type { InvitationPage } from '../domain/invitation-preview'
 import { accessPath, accessStates, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
 import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
-import { calculateRoundBalances, isAllocationPolicy, newAllocationPolicy } from '../domain/settlement'
+import { calculateRoundBalances, isAllocationPolicy } from '../domain/settlement'
 import type { AllocationPolicy, Expense, ParticipantBalance, Transfer } from '../domain/settlement'
 import { isRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
@@ -414,9 +414,17 @@ function roomExpense(value: unknown, roomId: string): value is RoomExpense {
 
 const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
 const expensePath = (roomId: string, id: string) => `${expensesPath(roomId)}/${encodeURIComponent(id)}` as const
-const expenseResponse = (roomId: string, id?: string, policy?: AllocationPolicy) => (value: unknown): value is { expense: RoomExpense } =>
-  record(value) && roomExpense(value.expense, roomId) && (id === undefined || value.expense.id === id) &&
-  (policy === undefined || value.expense.allocationPolicy === policy) && consistentPolicies([value.expense])
+
+export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy }) {
+  return (value: unknown): value is { expense: RoomExpense } => {
+    if (!record(value) || !roomExpense(value.expense, roomId)) return false
+    const expense = value.expense
+    const matches = 'id' in expected
+      ? expense.id === expected.id
+      : expense.allocationPolicy === expected.allocationPolicy
+    return matches && checkAndRememberPolicies([expense])
+  }
+}
 
 const expenseTombstone = (roomId: string, id: string) =>
   (value: unknown): value is { expense: ExpenseTombstone } => record(value) && record(value.expense) &&
@@ -426,11 +434,11 @@ const expenseTombstone = (roomId: string, id: string) =>
 
 const expenseRecoveryResponse = (roomId: string, id: string) =>
   (value: unknown): value is { expense: RoomExpense | ExpenseTombstone } =>
-    expenseResponse(roomId, id)(value) || expenseTombstone(roomId, id)(value)
+    expenseResponse(roomId, { id })(value) || expenseTombstone(roomId, id)(value)
 
 // IDs are database-wide and never reused. Retain only immutable policy facts across this tab's financial reads.
 const knownPolicies = new Map<string, AllocationPolicy>()
-function consistentPolicies(expenses: readonly RoomExpense[]) {
+function checkAndRememberPolicies(expenses: readonly RoomExpense[]) {
   if (expenses.some(({ id, allocationPolicy }) => knownPolicies.has(id) && knownPolicies.get(id) !== allocationPolicy)) return false
   for (const { id, allocationPolicy } of expenses) knownPolicies.set(id, allocationPolicy)
   return true
@@ -445,7 +453,7 @@ function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot
       timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) &&
       value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
     // Pre-beta rooms held up to 150 expenses. Today's quotas only constrain new writes.
-    && value.finalizedCount + value.expenses.length <= 150 && consistentPolicies(value.expenses)
+    && value.finalizedCount + value.expenses.length <= 150 && checkAndRememberPolicies(value.expenses)
 }
 
 export function asOverview(snapshot: ActiveSnapshot): RoomOverview {
@@ -505,9 +513,20 @@ async function readRoomOverview(guest: string, roomId: string, signal?: AbortSig
   return overview(snapshot, snapshot)
 }
 
-async function expenseMutation<T>(path: `/api/${string}`, roomId: string, validate: (value: unknown) => value is { expense: T },
-  options: {guest: string; method: 'POST' | 'PATCH' | 'DELETE'; intent?: RoomIntent; body: object; operationId?: string}, includeOverview: boolean): Promise<{ expense: T; overview?: RoomOverview | null }> {
-  const receipt = await request(path, validate, { ...options, includeOverview })
+type ExpenseMutation<T> = {
+  guest: string
+  roomId: string
+  body: object
+  intent?: RoomIntent
+  includeOverview?: boolean
+  acceptsReceipt: (value: unknown) => value is { expense: T }
+} & ({ method: 'POST'; operationId: string } | { method: 'PATCH' | 'DELETE'; id: string })
+
+export async function expenseMutation<T>(
+  { roomId, acceptsReceipt, ...options }: ExpenseMutation<T>,
+): Promise<{ expense: T; overview?: RoomOverview | null }> {
+  const path = options.method === 'POST' ? expensesPath(roomId) : expensePath(roomId, options.id)
+  const receipt = await request(path, acceptsReceipt, options)
   if (!('overview' in receipt)) return { expense: receipt.expense }
   return { ...receipt, overview: activeSnapshot(receipt.overview, roomId) ? asOverview(receipt.overview) : null }
 }
@@ -550,7 +569,7 @@ function settlementRound(value: unknown, roomId: string): value is SettlementRou
 
 function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string, count: number): boolean {
   if (!Array.isArray(rounds) || rounds.length > count || !rounds.every(round => settlementRound(round, roomId)) ||
-      !roomExpenses(finalized, roomId) || finalized.length !== count || !consistentPolicies(finalized)) return false
+      !roomExpenses(finalized, roomId) || finalized.length !== count || !checkAndRememberPolicies(finalized)) return false
   const sizes = new Map<string, number>()
   for (const item of finalized) {
     if (item.deletedAt !== null || item.settlementRoundId === null) return false
@@ -593,7 +612,7 @@ function settlementDetail(value: unknown, roomId: string, id: string): value is 
     value.round.expenseCount !== value.expenses.length ||
     value.expenses.some(({ settlementRoundId, deletedAt }) => settlementRoundId !== id || deletedAt !== null) ||
     !sameSettlementSelection(value.selection, value.expenses.map(({ id, revision }) => ({ expenseId: id, expectedRevision: revision })))) return false
-  return matchesExpenseBalances(value.expenses, value.balances) && consistentPolicies(value.expenses)
+  return matchesExpenseBalances(value.expenses, value.balances) && checkAndRememberPolicies(value.expenses)
 }
 
 const settlementsPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/settlements` as const
@@ -765,24 +784,28 @@ export const api = {
     request('/api/profile-access/status', accessStatus, { guest, credentialId, signal, timeoutMs: 5_000 }),
   expenses: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
-      record(value) && roomExpenses(value.expenses, roomId) && consistentPolicies(value.expenses), { guest, signal }),
+      record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal }),
   roomOverview: readRoomOverview,
   roomHistory: readRoomHistory,
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
     request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
-  createExpense: (guest: string, roomId: string, body: ExpenseFields, attempt: Required<RoomIntent> & { participantId: string; operationId: string }, includeOverview = false) =>
-    expenseMutation(expensesPath(roomId), roomId, (value): value is { expense: RoomExpense } =>
-      expenseResponse(roomId, undefined, newAllocationPolicy)(value) && value.expense.createdByParticipantId === attempt.participantId &&
-      value.expense.deletedAt === null, { guest, method: 'POST', body, intent: attempt, operationId: attempt.operationId }, includeOverview),
   editExpense: (guest: string, roomId: string, id: string, fields: ExpenseFields, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
-    expenseMutation(expensePath(roomId, id), roomId, expenseResponse(roomId, id), { guest, method: 'PATCH', intent, body: { ...fields, expectedRevision, impactDigest } }, includeOverview),
+    expenseMutation({
+      guest, roomId, id, method: 'PATCH', intent, includeOverview,
+      body: { ...fields, expectedRevision, impactDigest },
+      acceptsReceipt: expenseResponse(roomId, { id }),
+    }),
   deleteExpense: (guest: string, roomId: string, id: string, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
-    expenseMutation(expensePath(roomId, id), roomId, expenseTombstone(roomId, id), { guest, method: 'DELETE', intent, body: { expectedRevision, impactDigest } }, includeOverview),
+    expenseMutation({
+      guest, roomId, id, method: 'DELETE', intent, includeOverview,
+      body: { expectedRevision, impactDigest },
+      acceptsReceipt: expenseTombstone(roomId, id),
+    }),
   pendingSettlement: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(`${settlementsPath(roomId)}/pending`, (value): value is { expenses: RoomExpense[] } =>
       record(value) && roomExpenses(value.expenses, roomId) &&
       value.expenses.every(({ deletedAt, settlementRoundId }) => deletedAt === null && settlementRoundId === null) &&
-      consistentPolicies(value.expenses), { guest, signal }),
+      checkAndRememberPolicies(value.expenses), { guest, signal }),
   previewSettlement: (guest: string, roomId: string, selection: readonly SettlementSelection[], signal?: AbortSignal, intent?: RoomIntent) =>
     request(`${settlementsPath(roomId)}/preview`, (value): value is SettlementPreview =>
       record(value) && settlementSelection(value.selection) && sameSettlementSelection(selection, value.selection) &&

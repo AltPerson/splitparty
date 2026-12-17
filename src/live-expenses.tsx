@@ -14,6 +14,7 @@ import { art, participantCount, participantLabel } from './demo'
 import { useRoomMoney } from './room-currency'
 import type { DemoPerson, ExpenseValues as DraftValues } from './demo'
 import { ExpenseBreakdown, ExpenseForm, Expenses, hasExpenseParticipants } from './expenses'
+import { createExpense } from './expenses/api/create-expense'
 import { expenseKey, expensesKey, guestSession, queryClient, roomKey } from './guest-session'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
@@ -478,7 +479,9 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       let snapshot: RoomOverview | null | undefined
       try {
         const receipt = await guestSession.scoped(guest, async (actor) => {
-          if (isPurchase) return api.createExpense(actor, room.id, write.attempt.input, write.attempt, true)
+          if (isPurchase) {
+            return createExpense({ guest: actor, roomId: room.id, attempt: write.attempt, includeOverview: true })
+          }
           if (!reviewedExpense) throw new Error('Expense draft is missing')
           const { confirmation } = write
           // The form owns its selections. Only the acknowledged roster version changes.
