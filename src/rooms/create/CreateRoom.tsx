@@ -59,8 +59,9 @@ export function CreateRoom({
       return { message: apiMessage(new ApiError(409, 'active_room_exists')) }
     } catch (error) {
       if (!current()) return
-      if (error instanceof ApiError && error.status === 429) entry.limit(error)
-      return { message: apiMessage(error) }
+      const message = apiMessage(error)
+      if (error instanceof ApiError && error.status === 429) entry.limit(message, error.retryAt)
+      return { message }
     }
   }
 

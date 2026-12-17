@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ApiError, Membership } from '../api'
+import type { Membership } from '../api'
 import { guestSession } from '../guest-session'
-import { useApiCopy, useCopy } from '../language'
+import { useCopy } from '../language'
 import { useMounted } from '../use-mounted'
 import { readMemberships } from './memberships'
 import { roomPath } from './navigation'
@@ -27,7 +27,6 @@ type Recovery =
 
 export function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate, linkedRoomId?: string) {
   const copy = useCopy()
-  const { apiMessage } = useApiCopy()
   const [recovery, setRecovery] = useState<Recovery>()
   const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
   const [cooldown, setCooldown] = useState<{ at: number; message: string }>()
@@ -77,12 +76,12 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
     }
   }
 
-  function limit(error: ApiError) {
+  function limit(message: string, retryAt?: number) {
     setCooldown({
-      at: error.retryAt ?? Date.now() + 60_000,
+      at: retryAt ?? Date.now() + 60_000,
       message: copy('Можеш спробувати ще раз.', 'You can try again.'),
     })
-    setNote({ text: apiMessage(error) })
+    setNote({ text: message })
   }
 
   const visible = recovery?.current() ? recovery : undefined

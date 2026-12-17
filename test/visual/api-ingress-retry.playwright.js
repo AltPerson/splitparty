@@ -27,6 +27,12 @@ async (page) => {
     })
     return () => calls
   }
+  const checkEntryLimit = async (dialog) => {
+    const alert = dialog.getByRole('alert').filter({ hasText: 'Забагато спроб' })
+    const status = dialog.getByRole('status').filter({ hasText: 'Забагато спроб' })
+    await Promise.all([alert.waitFor(), status.waitFor()])
+    check(await alert.innerText() === await status.innerText(), 'The alert and cooldown show the same retry delay')
+  }
   const retry = async (client, calls, advance = 2_100, scope = routeFeedback(client)) => {
     const action = button(scope, 'Спробувати ще раз')
     await action.and(client.locator('button:disabled')).waitFor()
@@ -79,7 +85,7 @@ async (page) => {
     const createButton = button(form, 'Створити кімнату')
     await createButton.click()
     await createButton.and(create.locator('button:disabled')).waitFor()
-    await form.getByRole('alert').filter({ hasText: 'Забагато спроб' }).waitFor()
+    await checkEntryLimit(form)
     await create.clock.fastForward(2_100)
     check(createSession() === 1, 'creation is not automatically repeated')
     check(await form.getByRole('textbox', { name: 'Назва кімнати' }).inputValue() === 'Збережена чернетка', 'creation draft survives')
@@ -95,7 +101,7 @@ async (page) => {
     const join = button(guest, 'Приєднатися')
     await join.click()
     await join.and(guest.locator('button:disabled')).waitFor()
-    await guest.getByRole('dialog').getByRole('alert').filter({ hasText: 'Забагато спроб' }).waitFor()
+    await checkEntryLimit(guest.getByRole('dialog'))
     await guest.clock.fastForward(2_100)
     check(joins() === 1 && await name.inputValue() === 'Гість', 'join draft survives without replay')
     await join.click()
@@ -107,7 +113,7 @@ async (page) => {
     await guest.goto(invitationUrl)
     const restore = button(guest, 'Повернутися як Гість')
     await restore.click()
-    await guest.getByRole('dialog').getByRole('alert').filter({ hasText: 'Забагато спроб' }).waitFor()
+    await checkEntryLimit(guest.getByRole('dialog'))
     await restore.and(guest.locator('button:disabled')).waitFor()
     await guest.clock.fastForward(2_100)
     check(restores() === 1, 'restore is not automatically repeated')
