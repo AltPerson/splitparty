@@ -18,6 +18,76 @@ async (page, financeHeaders) => {
     await request(ctx,'/api/session','POST',undefined,201)
     return ctx
   }
+  async function checkProfileDismissal(tab, endpoint) {
+    await tab.getByRole('button', { name: /^Люди,/ }).click()
+    const invite = tab.getByRole('button', { name: 'Запросити · Гість 6', exact: true })
+    const sheet = tab.getByRole('dialog', { name: 'Одноразове запрошення' })
+    const create = sheet.getByRole('button', { name: 'Створити посилання' })
+    const feedback = sheet.locator('.invite-preview, .share-qr, .field-error')
+    let writes = 0
+    const countWrite = request => {
+      if (request.url() === endpoint && request.method() === 'POST') writes++
+    }
+
+    async function deliverAfterClose({ status, reopen }) {
+      const release = Promise.withResolvers()
+      await tab.route(endpoint, async route => {
+        await release.promise
+        if (status === 201) return route.continue()
+        await route.fulfill({ status, json: { error: { code: 'profile_invite_unavailable' } } })
+      }, { times: 1 })
+      try {
+        await Promise.all([tab.waitForRequest(endpoint), create.click()])
+        // Escape is locked while issuing. Native close exercises the late result independently.
+        await sheet.evaluate(dialog => dialog.close())
+        await sheet.waitFor({ state: 'detached' })
+        if (reopen) {
+          await invite.click()
+          await create.waitFor()
+        }
+        const delivered = tab.waitForResponse(endpoint)
+        release.resolve()
+        const response = await delivered
+        assert(response.status() === status, 'Unexpected profile invitation response')
+        await response.json()
+        await tab.evaluate(() => new Promise(resolve =>
+          globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))))
+      } finally {
+        release.resolve()
+      }
+    }
+
+    tab.on('request', countWrite)
+    try {
+      await invite.click()
+      await create.focus()
+      await create.evaluate(button => {
+        button.addEventListener('keydown', event => {
+          if (event.key === 'Enter') globalThis.enterDuringClose = Boolean(button.closest('dialog.closing'))
+        })
+      })
+      await tab.keyboard.press('Escape')
+      await tab.keyboard.press('Enter')
+      await sheet.waitFor({ state: 'hidden' })
+      assert(await tab.evaluate(() => globalThis.enterDuringClose), 'Enter must reach Create link during the closing animation')
+      assert(writes === 0, 'Enter during animated dismissal must not issue a profile invitation')
+
+      await invite.click()
+      await create.waitFor()
+      assert(await create.isEnabled() && writes === 0 && await feedback.count() === 0,
+        'Reopening starts without credentials or an error')
+
+      await deliverAfterClose({ status: 201, reopen: true })
+      assert(writes === 1 && await feedback.count() === 0 && await create.isEnabled(),
+        'Late success cannot replace a newer dialog with the old credential')
+      await deliverAfterClose({ status: 409, reopen: false })
+      assert(writes === 2 && await sheet.count() === 0, 'Late refusal cannot reopen a closed dialog')
+      await tab.keyboard.press('Escape')
+      await invite.waitFor({ state: 'hidden' })
+    } finally {
+      tab.off('request', countWrite)
+    }
+  }
   const create = (ctx,name) => request(ctx,'/api/rooms','POST',{name,displayName:'Власник'},201)
   try {
     const [owner,member,competitor] = await Promise.all([guest(),guest(),guest()])
@@ -149,6 +219,7 @@ async (page, financeHeaders) => {
 
     const ownerTab=await owner.newPage()
     await ownerTab.goto(origin+'/rooms/'+room.id)
+    await checkProfileDismissal(ownerTab, origin + root + '/profile-invitation')
     await ownerTab.getByRole('button',{name:'Видалити кімнату',exact:true}).click()
     const dialog=ownerTab.getByRole('dialog',{name:'Видалити кімнату?'})
     let posts=0, reads=0

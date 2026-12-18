@@ -43,6 +43,38 @@ async (page, financeHeaders) => {
     await role(target, 'button', 'Доступ до профілю').click()
     return role(target, 'dialog', 'Доступ до профілю')
   }
+  async function issueAfterRefusal(target, dialog, endpoint) {
+    const create = role(dialog, 'button', 'Створити посилання')
+    const release = Promise.withResolvers()
+    let writes = 0
+    const intercept = async route => {
+      writes++
+      if (writes > 1) return route.continue()
+      await release.promise
+      await route.fulfill({ status: 409, json: { error: { code: 'profile_invite_unavailable' } } })
+    }
+    await target.route(endpoint, intercept)
+    try {
+      await Promise.all([target.waitForRequest(endpoint), create.click()])
+      await target.keyboard.press('Escape')
+      check(await create.isDisabled() && await role(dialog, 'button', 'Закрити вікно').isDisabled(),
+        'Issuing the link prevents resubmission and dismissal')
+      release.resolve()
+      const alert = dialog.getByRole('alert').filter({ hasText: 'Для цього профілю вже не можна створити запрошення.' })
+      await alert.waitFor()
+      check(await dialog.locator('.share-qr, .invite-preview').count() === 0 && writes === 1,
+        'A refusal exposes no credentials and does not replay the request')
+
+      const [response] = await Promise.all([target.waitForResponse(endpoint), create.click()])
+      check(response.status() === 201 && writes === 2, 'One explicit retry issues the invitation')
+      await dialog.locator('.invite-preview code').waitFor()
+      check(await alert.count() === 0, 'Successful retry clears the refusal')
+      return (await response.json()).invitationUrl
+    } finally {
+      release.resolve()
+      await target.unroute(endpoint, intercept)
+    }
+  }
   async function verifyShare(target, dialog, issued, language) {
     const en = language === 'en'
     const original = new globalThis.URL(issued)
@@ -213,17 +245,19 @@ async (page, financeHeaders) => {
     await receiver.getByRole('button', { name: /^Люди,/ }).click()
     await role(receiver, 'button', 'Запросити · Іра').click()
     const profileInvite = role(receiver, 'dialog', 'Одноразове запрошення')
-    const issuedProfile = receiver.waitForResponse((res) => new globalThis.URL(res.url()).pathname === root + '/profile-invitation')
-    await role(profileInvite, 'button', 'Створити посилання').click()
-    const profileResponse = await issuedProfile
-    check(profileResponse.status() === 201, 'Could not issue the one-time invitation')
-    const { invitationUrl: profileUrl } = await profileResponse.json()
-    await profileInvite.locator('.invite-preview code').waitFor()
+    const profileUrl = await issueAfterRefusal(receiver, profileInvite, base + root + '/profile-invitation')
     let localizedProfile = await verifyShare(receiver, profileInvite, profileUrl, 'uk')
     if (await role(receiver, 'button', 'English').count()) {
       await role(receiver, 'button', 'English').evaluate((button) => button.click())
       localizedProfile = await verifyShare(receiver, role(receiver, 'dialog', 'One-time invitation'), profileUrl, 'en')
     }
+    await receiver.keyboard.press('Escape')
+    await receiver.getByRole('dialog', { name: /Одноразове запрошення|One-time invitation/ }).waitFor({ state: 'hidden' })
+    await receiver.getByRole('button', { name: /^(Запросити|Invite) · Іра$/ }).click()
+    const reopened = receiver.getByRole('dialog', { name: /Одноразове запрошення|One-time invitation/ })
+    await reopened.getByRole('button', { name: /^(Створити посилання|Create link)$/ }).waitFor()
+    check(await reopened.locator('.share-qr, .invite-preview').count() === 0, 'Reopening clears the previous credential')
+
     const claimant = await tab(390)
     await claimant.addInitScript(() => globalThis.localStorage.setItem('splitparty-language', 'uk'))
     await claimant.goto(localizedProfile)
