@@ -25,11 +25,11 @@ type Recovery =
   | { kind: 'automatic' | 'manual' | 'required'; guest: string; current: () => boolean }
   | { kind: 'found'; room: Membership; current: () => boolean }
 
-export function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate, linkedRoomId?: string) {
+export function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate) {
   const copy = useCopy()
   const [recovery, setRecovery] = useState<Recovery>()
   const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
-  const [cooldown, setCooldown] = useState<{ at: number; message: string }>()
+  const [cooldown, setCooldown] = useState<{ at: number; message: string; retryNotice: string }>()
   const checkInFlight = useRef(false)
   const mounted = useMounted()
 
@@ -42,7 +42,7 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
     if (!cooldown) return
     const timeout = window.setTimeout(() => {
       setCooldown(undefined)
-      setNote({ text: cooldown.message })
+      setNote({ text: cooldown.retryNotice })
     }, Math.max(0, cooldown.at - Date.now()))
     return () => window.clearTimeout(timeout)
   }, [cooldown])
@@ -79,20 +79,22 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
   function limit(message: string, retryAt?: number) {
     setCooldown({
       at: retryAt ?? Date.now() + 60_000,
-      message: copy('Можеш спробувати ще раз.', 'You can try again.'),
+      message,
+      retryNotice: copy('Можеш спробувати ще раз.', 'You can try again.'),
     })
-    setNote({ text: message })
+    setNote(undefined)
   }
 
   const visible = recovery?.current() ? recovery : undefined
-  const link = visible?.kind === 'found' && visible.room.id !== linkedRoomId ? visible : undefined
+  const found = visible?.kind === 'found' ? visible : undefined
   const retryCheck = visible?.kind === 'required' || visible?.kind === 'manual' ? visible : undefined
   const checking = recovery?.kind === 'automatic' || recovery?.kind === 'manual'
   const showNote = note && !checking && (note.current?.() ?? true)
 
   const followUp = <>
+    {cooldown && <p className="field-error" role="alert">{cooldown.message}</p>}
     {showNote && <p role="status">{note.text}</p>}
-    {link && <OpenRoomLink room={link.room} navigate={navigate} current={link.current} className="button soft" />}
+    {found && <OpenRoomLink room={found.room} navigate={navigate} current={found.current} className="button soft" />}
     {retryCheck && <button className="button soft" type="button" disabled={checking}
       aria-busy={checking || undefined} onClick={() => {
         if (retryCheck.current()) void reconcile(retryCheck.guest, 'manual')
@@ -102,6 +104,7 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
   </>
 
   return {
+    found,
     reconcile,
     limit,
     routeScope,

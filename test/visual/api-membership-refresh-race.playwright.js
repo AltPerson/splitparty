@@ -9,7 +9,7 @@ async (page) => {
   const roomList = base + '/api/rooms'
   let pageErrors = 0
   const client = async () => {
-    const context = await browser.newContext({ reducedMotion: 'reduce' })
+    const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'uk-UA' })
     contexts.push(context)
     const tab = await context.newPage()
     tab.on('pageerror', () => { pageErrors++ })
@@ -29,6 +29,20 @@ async (page) => {
     await tab.context().clearCookies()
     await tab.context().addCookies(await replacement.context().cookies())
     await wake(tab)
+  }
+
+  async function checkCreationLimit(actor, submit, retry) {
+    const [allowance, list] = await Promise.all([
+      actor.waitForResponse(roomList + '/allowance'),
+      actor.waitForResponse(roomList),
+      wake(actor),
+    ])
+    check(allowance.ok() && (await allowance.json()).remaining === 0 && list.status() === 503,
+      'The tab wakes with no creation allowance while the membership list is still unavailable')
+    const dialog = role(actor, 'dialog', 'Створити кімнату')
+    await dialog.getByRole('status').filter({ hasText: 'Твій ліміт створення кімнат вичерпано.' }).waitFor()
+    check(await submit.isDisabled() && await retry.isVisible() && await retry.isEnabled(),
+      'The daily limit blocks creation but keeps the read-only check available')
   }
 
   async function checkLateCreate() {
@@ -114,6 +128,7 @@ async (page) => {
       let holdNext = true
       let writeCount = 0
       let postWriteReads = 0
+      let readsBeforeRetry = 0
       let blockReadBack = failRead
       let committed = false
       const writeUrl = creating ? roomList : base + '/api/invitations/join'
@@ -129,10 +144,8 @@ async (page) => {
           if (committed) {
             postWriteReads++
             if (blockReadBack) return route.fulfill({ status: 503, json: { error: { code: 'service_unavailable' } } })
-            if (postWriteReads === (failRead ? 3 : 1)) {
-              currentStarted()
-              await heldCurrent
-            }
+            currentStarted()
+            await heldCurrent
           }
           return route.continue()
         }
@@ -165,8 +178,10 @@ async (page) => {
           // retryGuestRead retries the 503 once before the manual check is offered.
           check(await submit.isDisabled() && writeCount === 1 && postWriteReads === 2,
             'A failed membership read blocks another write and offers a manual read retry')
+          if (creating) await checkCreationLimit(actor, submit, retry)
+          readsBeforeRetry = postWriteReads
           blockReadBack = false
-          await retry.click()
+          await retry.press('Enter')
           await readingCurrent
           check(await retry.isVisible() && await retry.isDisabled() && await retry.getAttribute('aria-busy') === 'true'
             && await submit.isDisabled(),
@@ -175,7 +190,7 @@ async (page) => {
         releaseCurrent()
         const found = role(actor, 'link', 'Відкрити кімнату · ' + name)
         await found.waitFor()
-        check(postWriteReads === (failRead ? 3 : 1), 'The manual check adds one membership read')
+        check(postWriteReads === readsBeforeRetry + 1, 'Recovery needs only one fresh membership read')
         const listed = actor.locator('main').getByText(name, { exact: true })
         await listed.waitFor({ state: 'attached' })
         release()
@@ -183,8 +198,14 @@ async (page) => {
         check(oldRequest.failure() !== null, 'The earlier membership request is cancelled')
         check(await listed.count() === 1 && await found.count() === 1, 'Both the membership list and recovery link retain the room')
         const live = await actor.request.get(roomList)
-        check(writeCount === 1 && (await live.json()).rooms.filter((room) => room.name === name).length === 1,
-          'Recovery does not replay the write')
+        const rooms = (await live.json()).rooms
+        check(writeCount === 1 && rooms.length === 1 && rooms[0].name === name, 'Recovery does not replay the write')
+        if (creating && failRead) {
+          await found.press('Enter')
+          await actor.getByRole('heading', { level: 1, name, exact: true }).waitFor()
+          check(actor.url() === base + '/rooms/' + rooms[0].id && writeCount === 1,
+            'The recovery link opens the saved room without another creation')
+        }
       } finally { release(); releaseCurrent() }
     }
 
