@@ -194,14 +194,14 @@ async (page) => {
     try {
       const [pending, memberships] = await Promise.all([tab.waitForRequest(preview), tab.waitForResponse(rooms), tab.goto(returnUrl)])
       const loading = role(tab, 'dialog', 'Повернення до кімнати')
-      await role(loading, 'button', 'Скасувати').click()
-      await tab.waitForURL(base + '/')
-      await loading.waitFor({ state: 'hidden' })
-      // Chromium reports the terminal request event once the intercepted response is released.
+      // The abort can arrive before dismissal or when Chromium releases the response.
       const settled = Promise.race([
         tab.waitForEvent('requestfailed', request => request === pending),
         tab.waitForEvent('requestfinished', request => request === pending),
       ])
+      await role(loading, 'button', 'Скасувати').click()
+      await tab.waitForURL(base + '/')
+      await loading.waitFor({ state: 'hidden' })
       release.resolve()
       await settled
       check(pending.failure() !== null, 'Cancellation aborts the pending return preview')
