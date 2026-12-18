@@ -28,7 +28,8 @@ import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
 import { RecoveryDialog } from './recovery'
-import { DeleteRoomDialog, LifecycleControl, RoomPeople } from './room-management'
+import { DeleteRoomDialog, RoomPeople } from './room-management'
+import { MembershipControl } from './rooms/MembershipControl'
 import { AddRoomPerson } from './rooms/FreeProfiles'
 import type { RoomAction } from './rooms/FreeProfiles'
 import { Landing, RoomParticipantIcons } from './room-entry'
@@ -77,7 +78,7 @@ function Memberships({ rooms, focus, guest, navigate }: { rooms: ListedMembershi
           <Icon name="enter" />
         </a>
           {room.isOrganizer && <DeleteRoomButton room={room} />}
-          <LifecycleControl guest={guest} room={room} finished={(action, unfinished) => {
+          <MembershipControl guest={guest} room={room} finished={(action, unfinished) => {
             if (action === 'leave' && unfinished) navigate(financePath(room.id))
             else heading.current?.focus({ preventScroll: true })
           }} />
@@ -635,7 +636,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   }
   return <RoomShell key={historyScope(guest, query.data)} guest={guest} data={query.data} readError={query.error === historyFailure.current ? undefined : query.error} historyError={query.error} fetching={query.isFetching} transfer={transfer}
     sync={sync}
-    leaveControl={<LifecycleControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
+    leaveControl={<MembershipControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
     navigate={navigate}
     personal={{
       data: query.data.personal,
