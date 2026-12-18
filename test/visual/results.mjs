@@ -30,8 +30,54 @@ const fields = new Set(`
   independentContexts removedBeforeBrowser droppedCommittedResponses activeListAfterDelete freeProfileCounts
   legacyProfiles pixelDecode problems calculations confirmedAndFailedRead staleRead retryAndFocus competingName
   ambiguousReceipt lostMembership restoredGeneration
+  createLostReceipt joinLostReceipt durableReadRetry staleWakeCancellation coalescedWake identitySwitch lateCreate createReadRetry
+  label hint scenario phase actor conditional documents screens
+  resultBytes dbBytes elapsed session authorization changes diagnostics returned
 `.trim().split(/\s+/))
-const labels = new Set(['PASS', 'GET', 'POST', 'PATCH', 'DELETE', 'PUT', 'read-only', 'landscape', '200%'])
+
+// Exact matches only. In particular, never pass through arbitrary SP- or PASS-prefixed text.
+const labels = new Set([
+  'PASS', 'GET', 'POST', 'PATCH', 'DELETE', 'PUT', 'read-only', 'landscape', '200%',
+
+  // History observations and expense lifecycle cases.
+  'cold settled history', 'settled reconnect', 'visible tab focus', 'peer rename',
+  'warm reopen', 'manual retry', 'returned membership starts cold',
+  'finalized', 'deleted', 'revoked', 'pending', 'impact',
+
+  // Capacity, invitation and expense traffic.
+  'landing', 'create', 'history', 'calculation', 'back', 'reopen', 'invite', 'leave-warm', 'leave-changed', 'old-worker',
+  'initial', 'wake-closed', 'save', 'failed-refresh', 'manual-retry', 'overlap', 'late-receipt', 'uncertain',
+  'explicit-retry', 'finalize', 'peer', 'owner setup', 'owner tab', 'owner held GET (underlying)', 'owner lost POST (underlying)',
+
+  // Sync recovery.
+  'SP-001 authoritative roster for consumers', 'SP-001 authoritative roster for payer',
+  'SP-001 acknowledged read retry and stale scope', 'SP-009 expense', 'SP-009 settlement',
+  ...['payer', 'consumers'].flatMap(role => ['left', 'kicked', 'active'].map(state =>
+    `SP-001 claimed profile retry · ${role} · ${state}`)),
+
+  // Text scaling and room lifecycle.
+  'home', 'my rooms', 'join', 'room', 'people', 'Видалити кімнату?', 'Запросити друзів', 'Люди', 'Додати витрату',
+  'people with one and two actions at 100%', 'people with one and two actions at 200%',
+  'people with departed member at 100%', 'people with departed member at 200%',
+  'settlement confirmation', 'finalized history', 'expanded calculations', 'recovery',
+  ...[320, 1440].map(width => `PASS ${width}px · join overlays, early physical deletion, kick/grant/return, leave, private finance`),
+
+  // Calculation reuse returns one fixed label per completed assertion.
+  'No balance entry in an empty room',
+  'Cold empty response is complete',
+  'Warm response carries fresh pending involvement',
+  'Peer finalization invalidates both financial fields',
+  'First dialog read fetches settled balances',
+  'Warm read returns current room name',
+  'Personal calculations omit the redundant room badge',
+  'Peer roster mutation refreshes the financial projection',
+  'Another member gets their own authoritative projection',
+  'A failed refresh hides cached financial data',
+  'Manual recovery revalidates the cached result using only GET',
+  'Active panels never start a second standalone calculation read',
+  'Former participant retains the same personal financial history',
+  'Deleted room and unrelated session reject the hint',
+])
 
 export function safeResult(value) {
   if (value === null || typeof value === 'boolean' || Number.isFinite(value) || labels.has(value)) return value
