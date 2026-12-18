@@ -6,7 +6,9 @@ Start at the repository root with [Node and npm ci](../README.md#run-locally). U
 
 After one `npm ci`, [CI](../.github/workflows/ci.yml) runs [quality](../scripts/quality.py) on Linux. Typecheck, lint, unit tests, normal build and smoke, then public build and smoke run in order because both builds replace `dist`. In parallel, the [three D1 runs](#identity-and-local-d1) run one at a time. Either path failing stops the job. Logs are grouped by command with elapsed seconds. [Release](../scripts/public-release.test.mjs) and [migration](../scripts/public-migrations.test.mjs) tests exercise guards offline.
 
-To reproduce the combined check on Linux, use Python 3.11+ and run `python3 scripts/quality.py` from a clean checkout after installing dependencies. The runner checks all five ports before starting. It uses Linux child adoption and `/proc` to stop detached Wrangler processes before removing temporary state. Keep the Vitest, Vite, smoke and D1 completion messages in sync with the runner's evidence checks. On other platforms run the commands separately.
+To reproduce the combined check, run `python3 scripts/quality.py` from a clean checkout after installing dependencies. It requires Python 3.11+, Linux child adoption and read access to `/proc/thread-self/children` to stop detached Wrangler processes before removing temporary state. The runner checks these cleanup capabilities and all five ports before starting either path. Keep the Vitest, Vite, smoke and D1 completion messages in sync with the runner's evidence checks.
+
+If your host lacks these prerequisites, run `npm run typecheck`, `npm run lint` and `npm test` separately, then run both build and smoke checks below and all [three local D1 modes](#identity-and-local-d1) one at a time.
 
 | Check | Setup |
 | --- | --- |

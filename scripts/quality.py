@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+CHILDREN = Path("/proc/thread-self/children")
+
 
 async def check(label, *command, timeout=None, env=None, evidence=()):
     print(f"Starting {label}", flush=True)
@@ -72,14 +74,22 @@ async def quality():
 def reap_descendants():
     # Wrangler starts a separate session. Killing a shell process group misses it.
     # Adopted children cannot reuse a PID until we reap them.
-    children = Path("/proc/thread-self/children")
-    while pids := children.read_text().split():
+    while pids := CHILDREN.read_text().split():
         for pid in map(int, pids):
             os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
 
 
 def main():
+    # A kernel can support child adoption without exposing the adopted PIDs.
+    try:
+        CHILDREN.read_text()
+    except OSError as error:
+        raise RuntimeError(
+            f"Detached process cleanup requires read access to {CHILDREN}. "
+            "Run the checks separately as described in test/README.md."
+        ) from error
+
     for port in (4173, 8793, 8794, 8797, 8798):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
