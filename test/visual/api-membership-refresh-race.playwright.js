@@ -45,6 +45,36 @@ async (page) => {
       'The daily limit blocks creation but keeps the read-only check available')
   }
 
+  async function checkLateMemberPreview(actor, replacement, invitationUrl) {
+    const { guestId } = await (await replacement.request.get(base + '/api/session')).json()
+    const preview = base + '/api/invitations/preview'
+    const captured = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    await actor.route(preview, async route => {
+      const response = await route.fetch()
+      captured.resolve(await response.json())
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      await actor.goto(invitationUrl)
+      const member = await captured.promise
+      check(member.activeMember === true, 'The original guest would redirect to their room')
+      const [list] = await Promise.all([
+        actor.waitForResponse(r => r.url() === roomList && r.request().headers()['x-expected-guest-id'] === guestId),
+        switchGuest(actor, replacement),
+      ])
+      check(guestId && list.ok() && !(await list.json()).rooms.length, 'The replacement guest has no rooms')
+      const delivered = actor.waitForResponse(preview)
+      release.resolve()
+      check((await delivered).ok(), 'The previous member’s preview reached the client')
+      await actor.waitForURL(base + '/')
+      await actor.getByText(/Сесія змінилася/).first().waitFor()
+      check(await actor.getByText(member.room.name).count() === 0 && !await actor.getByRole('dialog').count(),
+        'The previous guest’s room and invitation stay hidden')
+    } finally { release.resolve() }
+  }
+
   async function checkLateCreate() {
     const [actor, replacement] = await Promise.all([client(), client()])
     const { guestId } = await (await replacement.request.get(base + '/api/session')).json()
@@ -216,7 +246,9 @@ async (page) => {
     const created = await host.request.post(roomList, {
       headers: { Origin: base }, data: { name: 'Кімната попередньої сесії', displayName: 'Організатор' },
     })
-    await original.goto((await created.json()).invitationUrl)
+    const { invitationUrl } = await created.json()
+    await checkLateMemberPreview(host, replacement, invitationUrl)
+    await original.goto(invitationUrl)
     await role(original, 'textbox', 'Як тебе називати?').fill('Іра')
     let committed = false
     let captured

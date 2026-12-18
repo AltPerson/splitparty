@@ -124,7 +124,8 @@ async (page) => {
 
     const other = await joinSameNamedRoom(tab, room.name)
     const returnUrl = base + '/#return-' + room.id
-    const [before] = await Promise.all([tab.waitForResponse(rooms), tab.goto(returnUrl)])
+    const before = await checkCancelledReturn(tab, returnUrl)
+    await tab.goto(returnUrl)
     const active = (await before.json()).rooms
     check(before.ok() && active.length === 1 && active[0].id === other.roomId && other.roomId !== room.id,
       'Only the other room is active before restore')
@@ -174,6 +175,43 @@ async (page) => {
     await open.click()
     await tab.getByRole('heading', { level: 1, name: room.name, exact: true }).waitFor()
     check(tab.url() === base + roomPath && restores === 1, 'Opening the original room never replays restore')
+  }
+
+  async function checkCancelledReturn(tab, returnUrl) {
+    const preview = base + '/api/invitations/preview'
+    const release = Promise.withResolvers()
+    let writes = 0
+    const countRestore = request => {
+      if (request.url() === base + '/api/invitations/restore') writes++
+    }
+    tab.on('request', countRestore)
+    await tab.route(preview, async route => {
+      const response = await route.fetch()
+      check(response.ok(), 'The former room is available before cancellation')
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      const [pending, memberships] = await Promise.all([tab.waitForRequest(preview), tab.waitForResponse(rooms), tab.goto(returnUrl)])
+      const loading = role(tab, 'dialog', 'Повернення до кімнати')
+      // The abort can arrive before dismissal or when Chromium releases the response.
+      const settled = Promise.race([
+        tab.waitForEvent('requestfailed', request => request === pending),
+        tab.waitForEvent('requestfinished', request => request === pending),
+      ])
+      await role(loading, 'button', 'Скасувати').click()
+      await tab.waitForURL(base + '/')
+      await loading.waitFor({ state: 'hidden' })
+      release.resolve()
+      await settled
+      check(pending.failure() !== null, 'Cancellation aborts the pending return preview')
+      check(tab.url() === base + '/' && writes === 0 && await tab.locator('dialog[open], .notification').count() === 0,
+        'A cancelled preview cannot reopen the sheet, report an error or restore membership')
+      return memberships
+    } finally {
+      release.resolve()
+      tab.off('request', countRestore)
+    }
   }
 
   async function checkLateSuccessAfterBack(tab) {
@@ -267,7 +305,7 @@ async (page) => {
     await checkLateSuccessAfterBack(guest)
     check(guestErrors === 0, 'The guest page raised no uncaught errors')
     return { preflight: true, createRequestLost: true, createResponseLost: true, joinResponseLost: true,
-      wrongRoomOnRestore: true, lateSuccess: true, mutationReplays: 0 }
+      cancelledReturn: true, wrongRoomOnRestore: true, lateSuccess: true, mutationReplays: 0 }
   } finally {
     await Promise.all([ownerContext.close(), guestContext.close()])
   }

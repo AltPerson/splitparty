@@ -1,8 +1,8 @@
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api, ApiError, asOverview, formatRoomTime, invitationTokenPattern, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
+import { api, ApiError, asOverview, formatRoomTime, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
@@ -14,6 +14,7 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
+import { LinkEntry } from './rooms/join/LinkEntry'
 import { ProfileInvitationEntry } from './rooms/join/ProfileInvitationEntry'
 import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
 import type { JoinDraft } from './rooms/join/JoinRoom'
@@ -21,7 +22,7 @@ import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
 import { financePath, returnPath, roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
-import { canRetryRead, RouteFailure } from './route-failure'
+import { canRetryRead, RouteFailure, useRateLimitDeadline } from './route-failure'
 import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
@@ -41,11 +42,6 @@ function useRetryPending(retryAt?: number) {
     return () => window.clearTimeout(timer)
   }, [retryAt])
   return retryAt !== undefined && elapsed !== retryAt
-}
-
-function useRateLimitDeadline(error: unknown) {
-  return useMemo(() => error instanceof ApiError && error.status === 429
-    ? error.retryAt ?? Date.now() + 60_000 : undefined, [error])
 }
 
 function QueryProblem({ error, retry, busy, announce = true, savedNotice }: {
@@ -246,58 +242,6 @@ function RoomCreationLimits({ guest, allowance, availability }: {
       </div>}
     </Sheet>}
   </div>
-}
-
-function LinkEntry({ token, returnRoomId, navigate, currentGuest, background, reportFailure }: {
-  token?: string; returnRoomId?: string; navigate: Navigate; currentGuest: string | null | undefined; background: ReactNode; reportFailure: ReportFailure
-}) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const [draft, setDraft] = useState<JoinDraft>()
-  const [error, setError] = useState<unknown>()
-  const limitedUntil = useRateLimitDeadline(error)
-  const valid = returnRoomId !== undefined ? isId(returnRoomId) : invitationTokenPattern.test(token ?? '')
-  useEffect(() => {
-    if (!valid) return
-    const request = new AbortController()
-    // Let a discarded setup finish cleanup before it can start shared guest initialization.
-    void Promise.resolve().then(() => {
-      request.signal.throwIfAborted()
-      return openInvitation(returnRoomId === undefined ? { token: token ?? '' } : { roomId: returnRoomId }, request.signal)
-    }).then(({ draft, member }) => {
-      if (request.signal.aborted) return
-      if (member) navigate(roomPath(draft.preview.room.id), true)
-      else setDraft(draft)
-    }).catch((failure) => {
-      if (!request.signal.aborted) setError(failure)
-    })
-    return () => request.abort()
-  }, [navigate, token, returnRoomId, valid])
-  const lost = Boolean(draft && currentGuest !== undefined && draft.guest !== currentGuest)
-  const showLoadingPrompt = useLoadingPromptDelay(valid && !draft && !error)
-  useEffect(() => {
-    if (!lost) return
-    setDraft(undefined)
-    setError(identityChanged)
-  }, [lost])
-
-  if (draft && !lost) return <JoinRoom draft={draft} navigate={navigate} background={background} reportFailure={reportFailure} />
-  if (!valid || error || lost) {
-    const sessionFailed = queryClient.getQueryState(guestSession.options.queryKey)?.error === error
-    const retry = sessionFailed ? 'session' : true
-    return <>
-      {background}
-      <RouteFailure report={reportFailure} message={!valid ? copy("Відкрий повне запрошення або введи код кімнати на головній.", "Open the full invitation or enter the room code on the homepage.") :
-        apiMessage(lost ? identityChanged : error)} retry={valid && !lost && (limitedUntil !== undefined || canRetryRead(error)) ? retry : undefined}
-        retryAt={limitedUntil} />
-    </>
-  }
-  return <>
-    <div inert>{background}</div>
-    {showLoadingPrompt
-      ? <LoadingPrompt title={returnRoomId ? copy("Повернення до кімнати", "Returning to room") : copy("Запрошення до кімнати", "Room invitation")} status={copy("Шукаємо кімнату…", "Looking for the room…")} icon={returnRoomId ? "enter" : "link"} cancel={() => navigate('/', true)} />
-      : <p className="sr-only" role="status">{copy("Шукаємо кімнату…", "Looking for the room…")}</p>}
-  </>
 }
 
 function RoomInvitation({ guest, id }: { guest: string; id: string }) {
