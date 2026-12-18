@@ -51,13 +51,57 @@ async (page, financeHeaders) => {
     const close = role(dialog, 'button', 'Закрити вікно')
     await dialog.locator('button[aria-busy="true"]:disabled').waitFor()
     await tab.keyboard.press('Escape')
-    check(await dialog.isVisible(), 'Escape cannot dismiss an in-flight recovery write')
-    check(await close.isDisabled(), 'Close button is disabled during a recovery write')
+    check(await dialog.isVisible(), 'Escape cannot dismiss an in-flight write')
+    check(await close.isDisabled(), 'Close button is disabled during a pending write')
     const box = await close.boundingBox()
     await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     check(await dialog.isVisible(), 'Clicking Close cannot dismiss an in-flight recovery write')
     await tab.mouse.click(tab.viewportSize().width / 2, 2)
     check(await dialog.isVisible(), 'The backdrop cannot dismiss an in-flight recovery write')
+  }
+  async function checkRenameRecovery(tab, people, path) {
+    const endpoint = path + '/rename-profile'
+    const rename = 'Перейменувати вільний профіль'
+    const open = role(people, 'button', rename)
+    const dialog = role(tab, 'dialog', rename)
+    const field = role(dialog, 'textbox', 'Ім’я або нікнейм')
+    await open.click()
+    const lost = await hold(tab, endpoint, { loseResponse: true })
+    try {
+      await field.fill('Марія')
+      await field.press('Enter')
+      check(await lost.received === 200, 'Worker committed the rename before losing its receipt')
+      await checkLockedSheet(tab, dialog)
+      await dialog.locator('form').evaluate(form => form.requestSubmit())
+    } finally { lost.release() }
+    await dialog.getByText('Нове ім’я вже відображається у списку.', { exact: true }).waitFor()
+    check(lost.statuses.length === 1, 'Recovery observes the new name without replaying the rename')
+    await tab.unroute(base + endpoint)
+    await tab.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+
+    await open.click()
+    await field.fill('Марічка')
+    const overview = base + path + '/expenses?include=active**'
+    let writes = 0
+    const failRead = route => route.abort()
+    await tab.route(base + endpoint, async route => {
+      writes++
+      const response = await route.fetch()
+      check(response.status() === 200, 'Second rename is confirmed')
+      await tab.route(overview, failRead)
+      await route.fulfill({ response })
+    })
+    await field.press('Enter')
+    await dialog.getByText(/Зміну збережено/).waitFor()
+    check(await role(dialog, 'button', 'Зберегти').isDisabled(), 'An unverified roster blocks another write')
+    await tab.unroute(overview, failRead)
+    const retry = role(dialog, 'button', 'Перевірити стан кімнати')
+    const [read] = await Promise.all([tab.waitForResponse(overview), retry.click()])
+    await dialog.waitFor({ state: 'hidden' })
+    await people.getByText('Марічка', { exact: true }).waitFor()
+    check(read.ok() && read.request().method() === 'GET' && writes === 1, 'Checking the roster retries only the read')
+    await tab.unroute(base + endpoint)
   }
   const checkLockedNavigation = async (tab, url) => {
     await tab.getByRole('status').filter({ hasText: 'Відновлюємо' }).waitFor()
@@ -111,6 +155,7 @@ async (page, financeHeaders) => {
     await people.getByRole('status').filter({ hasText: 'Хто його додав, підтвердити не вдалося' }).waitFor()
     check(additions.length === 1 && additions[0] === 201, 'Lost response does not replay participant write')
     check((await (await api(owner, path)).json()).participants.filter(({ displayName }) => displayName === 'Мая').length === 1, 'Roster contains one added profile')
+    await checkRenameRecovery(owner, people, path)
     await owner.keyboard.press('Escape')
     await people.waitFor({ state: 'hidden' })
 

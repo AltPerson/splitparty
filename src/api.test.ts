@@ -601,6 +601,37 @@ describe('guest session', () => {
   })
 })
 
+it('binds free profile writes to the selected room, versions and receipt', async () => {
+  const participantId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
+  const displayName = 'Тарас'
+  const added = { id: participantId, displayName, claimed: false }
+  const renamed = { participantId, displayName }
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const headers = expect.objectContaining({ 'X-Expected-Guest-Id': first })
+  const add = () => api.addParticipant(first, second, displayName, 3)
+  const rename = () => api.renameProfile(first, second, participantId, 3, 7, displayName)
+
+  fetch.mockResolvedValueOnce(Response.json(added, { status: 201 }))
+  await expect(add()).resolves.toEqual(added)
+  expect(fetch).toHaveBeenLastCalledWith('/api/rooms/' + second + '/participants', expect.objectContaining({
+    method: 'POST', headers, body: JSON.stringify({ displayName, membershipVersion: 3 }),
+  }))
+  fetch.mockResolvedValueOnce(Response.json({ ...added, claimed: true }, { status: 201 }))
+  await expect(add()).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
+
+  fetch.mockResolvedValueOnce(Response.json(renamed))
+  await expect(rename()).resolves.toEqual(renamed)
+  expect(fetch).toHaveBeenLastCalledWith('/api/rooms/' + second + '/rename-profile', expect.objectContaining({
+    method: 'POST', headers, body: JSON.stringify({ participantId, actorVersion: 3, rosterVersion: 7, displayName }),
+  }))
+  for (const mismatch of [{ participantId: first }, { displayName: 'Іван' }]) {
+    fetch.mockResolvedValueOnce(Response.json({ ...renamed, ...mismatch }))
+    await expect(rename()).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
+  }
+  expect(fetch).toHaveBeenCalledTimes(5)
+})
+
 it('keeps scoped free-profile hints for successful and ambiguous overlapping mutations only', async () => {
   const body = { participantId: first, displayName: 'Олена' }
   const fetch = vi.fn()
