@@ -104,7 +104,7 @@ export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDeta
     if (!subject || subject.id === room.participantId || subject.membershipVersion === undefined ||
       room.membershipVersion === undefined || room.rosterVersion === undefined) return null
     if (!subject.claimed) return <div className="profile-actions">
-      {finalized && <ProfileInvitationButton guest={guest} room={room.id} subject={subject} />}
+      {finalized && <ProfileInvitationButton guest={guest} roomId={room.id} profile={subject} />}
       <RenameFreeProfile guest={guest} room={room} subject={subject} refresh={refresh} />
       {subject.canRemove && <LifecycleControl guest={guest} room={room} finished={() => void refresh().catch(() => undefined)}
         subject={{ action: 'remove-profile', subjectId: subject.id, subjectVersion: subject.membershipVersion, name: subject.displayName }} />}

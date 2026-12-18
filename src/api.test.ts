@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
-import { readRoomInvitation } from './rooms/api/room-invitation'
+import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-invitation'
 import { createRoom } from './rooms/api/create-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
@@ -58,7 +58,7 @@ describe('same-origin API', () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
     vi.stubGlobal('location', { origin })
     vi.stubGlobal('fetch', fetch)
-    const issue = () => api.issueProfileInvitation(first, 'room/id', participantId)
+    const issue = () => issueProfileInvitation(first, { roomId: 'room/id', participantId })
 
     await expect(issue()).resolves.toEqual(receipt)
     expect(fetch).toHaveBeenCalledWith('/api/rooms/room%2Fid/profile-invitation', expect.objectContaining({

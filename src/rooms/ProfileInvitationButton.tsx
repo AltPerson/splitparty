@@ -1,49 +1,53 @@
 import { useRef, useState } from 'react'
-import { api, localizedInvitationUrl } from '../api'
+import { localizedInvitationUrl } from '../api'
 import { CopyButton } from '../copy-button'
 import { guestSession } from '../guest-session'
 import { useApiCopy, useCopy, useLanguage } from '../language'
 import { ShareQr } from '../share-qr'
 import { Icon, Sheet } from '../ui'
+import { issueProfileInvitation } from './api/room-invitation'
 
-export function ProfileInvitationButton({ guest, room, subject }: {
-  guest: string; room: string; subject: { id: string; displayName: string }
+type InvitationState =
+  | { status: 'closed' | 'ready' | 'issuing' }
+  | { status: 'failed'; message: string }
+  | { status: 'issued'; invitationUrl: string }
+
+export function ProfileInvitationButton({ guest, roomId, profile }: {
+  guest: string
+  roomId: string
+  profile: { id: string; displayName: string }
 }) {
   const copy = useCopy()
   const language = useLanguage()
   const { apiMessage } = useApiCopy()
-  const [open, setOpen] = useState(false)
-  const [invitationUrl, setInvitationUrl] = useState<string>()
-  const url = invitationUrl && localizedInvitationUrl(invitationUrl, language)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submitting = useRef(false)
+  const [state, setState] = useState<InvitationState>({ status: 'closed' })
+  const submitLock = useRef(false)
+  const busy = state.status === 'issuing'
+  const url = state.status === 'issued' ? localizedInvitationUrl(state.invitationUrl, language) : undefined
+  const label = copy(`Запросити · ${profile.displayName}`, `Invite · ${profile.displayName}`)
 
   async function issue() {
-    if (submitting.current) return
-    submitting.current = true
-    setBusy(true)
-    setError('')
+    if (submitLock.current) return
+    submitLock.current = true
+    setState({ status: 'issuing' })
     try {
-      const { invitationUrl } = await guestSession.scoped(guest, (actor) => api.issueProfileInvitation(actor, room, subject.id))
-      setInvitationUrl(invitationUrl)
+      const { invitationUrl } = await guestSession.scoped(guest, actor =>
+        issueProfileInvitation(actor, { roomId, participantId: profile.id }))
+      setState({ status: 'issued', invitationUrl })
     } catch (failure) {
-      setError(apiMessage(failure))
+      setState({ status: 'failed', message: apiMessage(failure) })
     } finally {
-      submitting.current = false
-      setBusy(false)
+      submitLock.current = false
     }
   }
 
   return <>
-    <button className="icon-button profile-rename" type="button"
-      aria-label={copy(`Запросити · ${subject.displayName}`, `Invite · ${subject.displayName}`)}
-      title={copy(`Запросити · ${subject.displayName}`, `Invite · ${subject.displayName}`)}
-      aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name="link" size={18} /></button>
-    {open && <Sheet title={copy("Одноразове запрошення", "One-time invitation")} variant="compact" closingDisabled={busy}
-      onClose={() => { setOpen(false); setInvitationUrl(undefined); setError('') }}>
+    <button className="icon-button profile-rename" type="button" aria-label={label} title={label}
+      aria-haspopup="dialog" onClick={() => setState({ status: 'ready' })}><Icon name="link" size={18} /></button>
+    {state.status !== 'closed' && <Sheet title={copy("Одноразове запрошення", "One-time invitation")} variant="compact"
+      closingDisabled={busy} onClose={() => setState({ status: 'closed' })}>
       {() => <div className="form-stack">
-        <strong><bdi>{subject.displayName}</bdi></strong>
+        <strong><bdi>{profile.displayName}</bdi></strong>
         <p className="muted">{copy("Запрошення діє до першого вступу.", "This invitation can only be used once.")}</p>
         {url ? <>
           <ShareQr url={url} />
@@ -55,7 +59,7 @@ export function ProfileInvitationButton({ guest, room, subject }: {
             {copy("Створити посилання", "Create link")}
           </button>
         </>}
-        {error && <p className="field-error" role="alert">{error}</p>}
+        {state.status === 'failed' && <p className="field-error" role="alert">{state.message}</p>}
       </div>}
     </Sheet>}
   </>

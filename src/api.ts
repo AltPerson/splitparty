@@ -131,10 +131,11 @@ export function profile(value: unknown): value is Profile {
   return record(value) && isId(value.id) && typeof value.displayName === 'string'
 }
 
-export function credentialUrl(value: unknown, path: '/join' | '/recover' | '/connect') {
+export function credentialUrl(value: unknown, path: '/join' | '/recover' | '/connect', tokenPrefix = '') {
   const url = typeof value === 'string' ? URL.parse(value) : null
-  return !!url && url.origin === location.origin && url.pathname === path && !url.search
-    && invitationTokenPattern.test(url.hash.slice(1)) && !url.username && !url.password
+  const fragmentStart = '#' + tokenPrefix
+  return !!url && url.origin === location.origin && url.pathname === path && !url.search && !url.username && !url.password
+    && url.hash.startsWith(fragmentStart) && invitationTokenPattern.test(url.hash.slice(fragmentStart.length))
 }
 
 export function localizedInvitationUrl(value: string, language: ApiMessageLanguage, origin = location.origin) {
@@ -601,13 +602,6 @@ export const api = {
   rooms: (guest: string, signal?: AbortSignal) => request('/api/rooms', memberships, { guest, signal }),
   room: (guest: string, id: string, signal?: AbortSignal, includeFinalizedCount = false) =>
     request(`/api/rooms/${encodeURIComponent(id)}${includeFinalizedCount ? '?include=finalizedCount' : ''}`, details, { guest, signal }),
-  issueProfileInvitation: (guest: string, room: string, participantId: string) =>
-    request(`/api/rooms/${encodeURIComponent(room)}/profile-invitation`, (value): value is { invitationUrl: string } => {
-      const url = record(value) && typeof value.invitationUrl === 'string' ? URL.parse(value.invitationUrl) : null
-      return !!url && url.origin === location.origin && url.pathname === '/join' && !url.search && !url.username && !url.password
-        && url.hash.startsWith('#' + profileInvitationPrefix)
-        && invitationTokenPattern.test(url.hash.slice(1 + profileInvitationPrefix.length))
-    }, { guest, method: 'POST', body: { participantId } }),
   roomCreationAvailability: (signal?: AbortSignal) => request('/api/rooms/availability',
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
