@@ -73,8 +73,6 @@ export type CalculationPair = { peer: {id:string;name:string}; outgoing:number; 
 export type Calculation = {room: PreviewRoom & {closedAt:number|null; currency?: RoomCurrency}; participantId:string; revision:number; rosterVersion?:number;
   pendingInvolvement:boolean; hasFinalized:boolean; pairs:CalculationPair[]}
 export type RoomIntent = Pick<Membership, 'membershipVersion' | 'rosterVersion'>
-export type MembershipCommand = { action: 'leave'; actorVersion: number; rosterVersion: number }
-  | { action: 'kick' | 'grant' | 'revoke'; actorVersion: number; rosterVersion: number; subjectId: string; subjectVersion: number }
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, readonly retryAt?: number, readonly nameConflict?: NameConflict,
@@ -575,9 +573,6 @@ export const api = {
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
         timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
-  membershipAction: (guest: string, id: string, body: MembershipCommand) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/membership`, (value): value is { participantId: string } =>
-      record(value) && isId(value.participantId), { guest, method: 'POST', body }),
   renameRoom: (guest: string, id: string, name: string, actorVersion: number, nameRevision: number) =>
     request(`/api/rooms/${encodeURIComponent(id)}/rename`, (value): value is { name: string } =>
       record(value) && value.name === name, { guest, method: 'POST', body: { name, actorVersion, nameRevision } }),
