@@ -6,12 +6,13 @@ import { api, ApiError, asOverview, formatRoomTime, isAmbiguousWrite, isId, room
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
-import type { Calculation, Invitation, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
+import type { Calculation, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
 import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
+import { RoomInvitation } from './rooms/RoomInvitation'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
 import { LinkEntry } from './rooms/join/LinkEntry'
@@ -22,42 +23,17 @@ import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
 import { financePath, returnPath, roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
-import { canRetryRead, RouteFailure, useRateLimitDeadline } from './route-failure'
+import { canRetryRead, QueryProblem, RouteFailure, useRateLimitDeadline, useRetryPending } from './route-failure'
 import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
 import { RecoveryDialog } from './recovery'
 import { AddRoomPerson, DeleteRoomDialog, LifecycleControl, RoomPeople } from './room-management'
 import type { RoomAction } from './room-management'
-import { InvitationContent, Landing, RoomParticipantIcons } from './room-entry'
+import { Landing, RoomParticipantIcons } from './room-entry'
 import { Icon, LoadingPrompt, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
 import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
-
-function useRetryPending(retryAt?: number) {
-  const [elapsed, setElapsed] = useState<number>()
-  useEffect(() => {
-    if (retryAt === undefined) return
-    const timer = window.setTimeout(() => setElapsed(retryAt), Math.max(0, retryAt - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [retryAt])
-  return retryAt !== undefined && elapsed !== retryAt
-}
-
-function QueryProblem({ error, retry, busy, announce = true, savedNotice }: {
-  error: unknown; retry: MouseEventHandler<HTMLButtonElement>; busy?: boolean; announce?: boolean; savedNotice?: string
-}) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const limitedUntil = useRateLimitDeadline(error)
-  const waiting = useRetryPending(limitedUntil)
-  return <div className="form-stack">
-    {savedNotice ? <p className="field-error" role="status">{savedNotice}</p> :
-      !busy && <p className="field-error" role={announce ? 'alert' : undefined}>{apiMessage(error)}</p>}
-    {(limitedUntil !== undefined || canRetryRead(error)) && <button className="button soft" type="button" disabled={busy || waiting}
-      aria-busy={busy || undefined} onClick={retry}>{copy("Спробувати ще раз", "Try again")}</button>}
-  </div>
-}
 
 function navigateLink(navigate: Navigate): MouseEventHandler<HTMLAnchorElement> {
   return event => {
@@ -242,51 +218,6 @@ function RoomCreationLimits({ guest, allowance, availability }: {
       </div>}
     </Sheet>}
   </div>
-}
-
-function RoomInvitation({ guest, id }: { guest: string; id: string }) {
-  const copy = useCopy()
-  const [invitation, setInvitation] = useState<Invitation>()
-  const [error, setError] = useState<unknown>()
-  const [attempt, setAttempt] = useState(0)
-  const [retrying, setRetrying] = useState(false)
-  useEffect(() => {
-    let pending: AbortController | undefined
-    function load() {
-      if (pending || document.visibilityState === 'hidden') return
-      const request = new AbortController()
-      pending = request
-      setInvitation(undefined)
-      void guestSession.scoped(guest, (actor) => api.invitation(actor, id, request.signal), request.signal)
-        .then((result) => { if (!request.signal.aborted) { setInvitation(result); setError(undefined) } })
-        .catch((failure) => { if (!request.signal.aborted) setError(failure) })
-        .finally(() => {
-          if (pending === request) pending = undefined
-          if (!request.signal.aborted) setRetrying(false)
-        })
-    }
-    function visibility() {
-      if (document.visibilityState === 'hidden') {
-        pending?.abort()
-        pending = undefined
-        setInvitation(undefined)
-      } else load()
-    }
-    load()
-    document.addEventListener('visibilitychange', visibility)
-    window.addEventListener('focus', load)
-    window.addEventListener('online', load)
-    return () => {
-      pending?.abort()
-      document.removeEventListener('visibilitychange', visibility)
-      window.removeEventListener('focus', load)
-      window.removeEventListener('online', load)
-    }
-  }, [attempt, guest, id])
-  if (error != null) return <QueryProblem error={error} busy={retrying}
-    retry={() => { setRetrying(true); setAttempt((value) => value + 1) }} />
-  return invitation ? <InvitationContent guest={guest} code={invitation.joinCode} href={invitation.invitationUrl} /> :
-    <p role="status">{copy("Завантажуємо запрошення…", "Loading invitation…")}</p>
 }
 
 type RoomDialog = 'invite' | 'people'
@@ -513,7 +444,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
         </div>}
       </Sheet>}
       {dialog === 'invite' && canInvite && <Sheet title={copy("Запросити друзів", "Invite friends")} onClose={() => setDialog(null)}>
-        {() => <RoomInvitation guest={guest} id={room.id} />}
+        {() => <RoomInvitation guest={guest} roomId={room.id} />}
       </Sheet>}
       {transfer && <RecoveryDialog guest={guest} onClose={() => { setTransfer(false); profileAccessButton.current?.focus() }} onSessionLost={onSessionLost}
         qrVisible={qrVisible} onQrVisible={onQrVisible} />}

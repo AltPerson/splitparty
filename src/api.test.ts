@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
+import { readRoomInvitation } from './rooms/api/room-invitation'
 import { createRoom } from './rooms/api/create-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
@@ -25,6 +26,26 @@ describe('same-origin API', () => {
     for (const value of [origin + '/recover#' + token, origin + '/connect#' + token, 'https://other.test/join#' + token,
       origin + '/#join', origin + '/join#invalid', origin + '/join?token=demo#' + token]) {
       expect(localizedInvitationUrl(value, 'en', origin)).toBe(value)
+    }
+  })
+
+  it('reads one room invitation with cancellation and rejects credentials outside the fragment', async () => {
+    const origin = 'https://splitparty.test'
+    const token = 'a'.repeat(43)
+    const invitation = { joinCode: '0123-4567', invitationUrl: origin + '/join#' + token }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(invitation))
+    vi.stubGlobal('location', { origin })
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+
+    await expect(readRoomInvitation(first, 'room/id', controller.signal)).resolves.toEqual(invitation)
+    expect(fetch).toHaveBeenCalledWith('/api/rooms/room%2Fid/invitation', expect.objectContaining({ method: 'GET' }))
+    controller.abort()
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+
+    for (const suffix of ['?token=' + token, '?token=demo#' + token]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...invitation, invitationUrl: origin + '/join' + suffix }))
+      await expect(readRoomInvitation(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
 
@@ -208,7 +229,7 @@ describe('same-origin API', () => {
     const credential = { code: '0000-0000' }
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
-      () => api.rooms(first), () => api.room(first, second), () => api.invitation(first, second),
+      () => api.rooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
       () => api.addParticipant(first, second, 'Guest'),

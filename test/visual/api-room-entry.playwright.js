@@ -35,6 +35,50 @@ async (page) => {
     try { await tab.goto(url) }
     catch { throw new Error('Invitation link navigation failed') }
   }
+  async function checkInvitationRefresh(owner, dialog, endpoint, link) {
+    const credentials = dialog.locator('.invite-code, .invite-preview, .share-qr')
+    await owner.evaluate(() => {
+      const document = globalThis.document
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new globalThis.Event('visibilitychange'))
+    })
+    await dialog.getByText('Завантажуємо запрошення…').waitFor()
+    check(await credentials.count() === 0, 'Hiding the tab removes the invitation')
+
+    let reads = 0
+    const release = Promise.withResolvers()
+    const intercept = async route => {
+      reads++
+      if (reads > 1) return route.continue()
+      const response = await route.fetch()
+      await release.promise
+      await route.fulfill({ response, json: { ...await response.json(), joinCode: 'invalid' } })
+    }
+    await owner.route(endpoint, intercept)
+    try {
+      await Promise.all([
+        owner.waitForRequest(endpoint),
+        owner.evaluate(() => {
+          const document = globalThis.document
+          Reflect.deleteProperty(document, 'visibilityState')
+          document.dispatchEvent(new globalThis.Event('visibilitychange'))
+          globalThis.dispatchEvent(new globalThis.Event('focus'))
+          globalThis.dispatchEvent(new globalThis.Event('online'))
+        }),
+      ])
+      check(await credentials.count() === 0, 'Credentials stay hidden during refresh')
+      release.resolve()
+      await dialog.getByRole('alert').waitFor()
+      check(reads === 1 && await credentials.count() === 0, 'One refresh rejects an invalid invitation without exposing it')
+      await role(dialog, 'button', 'Спробувати ще раз').click()
+      await dialog.locator('.invite-preview code').waitFor()
+      check(reads === 2 && await dialog.locator('.invite-preview code').innerText() === link,
+        'Explicit retry reads the issued invitation once')
+    } finally {
+      release.resolve()
+      await owner.unroute(endpoint, intercept)
+    }
+  }
   const roomName = 'Кімната API'
   try {
     const owner = await makeTab()
@@ -82,6 +126,8 @@ async (page) => {
     await dialog.getByRole('status').filter({ hasText: 'Посилання скопійовано' }).waitFor()
     check(await owner.evaluate(() => globalThis.navigator.clipboard.readText()) === link, 'Copy link writes the displayed localized URL')
     await owner.evaluate(() => globalThis.navigator.clipboard.writeText(''))
+
+    await checkInvitationRefresh(owner, dialog, base + roomApi + '/invitation', link)
 
     await guest.goto(base)
     await enterCode(guest, 'invalid')

@@ -1,6 +1,5 @@
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
-import { normalizeRoomCode } from '../domain/room-codes'
 import { participantName, roomLabel } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
@@ -45,7 +44,6 @@ export type RoomOverview = RoomDetails & { syncRevision?: number; pending: RoomE
 export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: RoomOverview; readCount: number }, options?: { retry: false }) => Promise<RoomOverview>
 type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
 export type HistorySnapshot = ActiveSnapshot & { guest: string; rounds: SettlementRound[]; finalized: RoomExpense[] }
-export interface Invitation { invitationUrl: string; joinCode: string }
 export type PreviewRoom = { id: string; name: string }
 export type OfferedProfile = Profile & { rosterVersion?: number }
 type NameConflict = { displayName: string; claimed: true } | (OfferedProfile & { claimed: false })
@@ -133,14 +131,10 @@ export function profile(value: unknown): value is Profile {
   return record(value) && isId(value.id) && typeof value.displayName === 'string'
 }
 
-function credentialUrl(value: unknown, path: '/join' | '/recover' | '/connect') {
+export function credentialUrl(value: unknown, path: '/join' | '/recover' | '/connect') {
   const url = typeof value === 'string' ? URL.parse(value) : null
   return !!url && url.origin === location.origin && url.pathname === path && !url.search
     && invitationTokenPattern.test(url.hash.slice(1)) && !url.username && !url.password
-}
-
-export function isInvitation(value: unknown): value is Invitation {
-  return record(value) && Boolean(normalizeRoomCode(value.joinCode)) && credentialUrl(value.invitationUrl, '/join')
 }
 
 export function localizedInvitationUrl(value: string, language: ApiMessageLanguage, origin = location.origin) {
@@ -607,8 +601,6 @@ export const api = {
   rooms: (guest: string, signal?: AbortSignal) => request('/api/rooms', memberships, { guest, signal }),
   room: (guest: string, id: string, signal?: AbortSignal, includeFinalizedCount = false) =>
     request(`/api/rooms/${encodeURIComponent(id)}${includeFinalizedCount ? '?include=finalizedCount' : ''}`, details, { guest, signal }),
-  invitation: (guest: string, id: string, signal?: AbortSignal) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/invitation`, isInvitation, { guest, signal }),
   issueProfileInvitation: (guest: string, room: string, participantId: string) =>
     request(`/api/rooms/${encodeURIComponent(room)}/profile-invitation`, (value): value is { invitationUrl: string } => {
       const url = record(value) && typeof value.invitationUrl === 'string' ? URL.parse(value.invitationUrl) : null
