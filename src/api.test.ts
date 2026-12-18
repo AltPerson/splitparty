@@ -122,7 +122,8 @@ describe('same-origin API', () => {
     const fetch = vi.fn().mockResolvedValueOnce(financialResponse({details:{room,participants:fresh}, expenses:[],
       syncRevision:4, expenseUsage:{edits:0,additions:0}, finalizedCount:0}))
     vi.stubGlobal('fetch',fetch)
-    const result = await readRoomOverview({ guest: first, roomId: first, previous: { room, participants, pending: [], syncRevision: 3, finalizedCount: 0 } })
+    const previous = { room, participants, pending: [], syncRevision: 3, finalizedCount: 0 }
+    const result = await readRoomOverview({ guest: first, roomId: first, previous })
     expect(fetch).toHaveBeenCalledWith(`/api/rooms/${first}/expenses?include=active&since=3&free=01`,expect.anything())
     expect(result.participants).toEqual(fresh)
     expect(participants[0].id).toBe(second)

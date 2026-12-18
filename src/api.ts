@@ -35,7 +35,8 @@ export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; ro
 })[] }
 type ExpenseUsage = { additions: number; edits: number }
 export type RoomOverview = RoomDetails & { syncRevision?: number; pending: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage; expenseLoadError?: ApiError; history?: HistorySnapshot; personal?: Calculation }
-export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: RoomOverview; readCount: number }, options?: { retry: false }) => Promise<RoomOverview>
+export type OverviewReceipt = { snapshot: RoomOverview; previous: RoomOverview; readCount: number }
+export type RefreshOverview = (provided?: OverviewReceipt, options?: { retry: false }) => Promise<RoomOverview>
 export type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
 export type HistorySnapshot = ActiveSnapshot & { guest: string; rounds: SettlementRound[]; finalized: RoomExpense[] }
 export type PreviewRoom = { id: string; name: string }
