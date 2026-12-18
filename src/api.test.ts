@@ -4,7 +4,7 @@ import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpense
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
 import { createRoom } from './rooms/api/create-room'
-import { appendInvitationPage, joinRoom, previewInvitation, previewInvitationPage } from './rooms/api/join-room'
+import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
 
@@ -156,39 +156,6 @@ describe('same-origin API', () => {
       await expect(api.sessionStatus(first, signal)).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
-  it('validates bounded invitation previews and rejects duplicate or mis-scoped continuation rows', async () => {
-    const room = { id: first, name: 'Карпати' }
-    const header = { room, participantCount: 52, claimedCount: 51 }
-    const claimedDisplayNames = Array.from({ length: 50 }, (_, index) => 'Учасник ' + index)
-    const snapshot = { ...header, claimedDisplayNames, unclaimedParticipants: [{ id: second, displayName: 'Іра' }] }
-    const credential = { code: '0000-0000' }
-    const fetch = vi.fn()
-    vi.stubGlobal('fetch', fetch)
-    fetch.mockResolvedValueOnce(Response.json(snapshot))
-    const verified = await previewInvitation(first, credential)
-    expect(verified).toEqual(snapshot)
-    for (const invalid of [
-      { ...snapshot, guestId: second }, { ...snapshot, claimedCount: 53 },
-      { ...snapshot, claimedDisplayNames: ['ІРА', ...claimedDisplayNames.slice(1)] },
-      { ...snapshot, unclaimedParticipants: [{ id: second, displayName: 'Іра', claimed: false }] },
-    ]) {
-      fetch.mockResolvedValueOnce(Response.json(invalid))
-      await expect(previewInvitation(first, credential)).rejects.toMatchObject({ code: 'invalid_response' })
-    }
-    const page = { group: 'claimed', offset: 50, participantCount: 52, claimedCount: 51 } as const
-    const next = { ...header, ...page, claimedDisplayNames: ['Максим'] }
-    fetch.mockResolvedValueOnce(Response.json(next))
-    const continued = await previewInvitationPage(first, credential, page, room, new AbortController().signal)
-    expect(appendInvitationPage(verified, continued).claimedDisplayNames.at(-1)).toBe('Максим')
-    expect(() => appendInvitationPage(verified, { ...next, claimedDisplayNames: ['ІРА'] })).toThrow('invalid_response')
-    for (const invalid of [{ ...next, room: { ...room, id: second } }, { ...next, offset: 51 },
-      { ...next, claimedDisplayNames: [] }, { ...next, unclaimedParticipants: [] }]) {
-      fetch.mockResolvedValueOnce(Response.json(invalid))
-      await expect(previewInvitationPage(first, credential, page, room, new AbortController().signal))
-        .rejects.toMatchObject({ code: 'invalid_response' })
-    }
-  })
-
   it('honors duplicate detail only for the exact normalized name and eligible profile shape', async () => {
     const profile = { displayName: 'Максим', claimed: false, id: first }
     const fetch = vi.fn()

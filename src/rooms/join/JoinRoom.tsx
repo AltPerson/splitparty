@@ -10,7 +10,7 @@ import { RoomParticipantIcons } from '../../room-entry'
 import { RouteFailure } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { Sheet } from '../../ui'
-import { appendInvitationPage, joinRoom, previewInvitation, previewInvitationPage, restoreMembership } from '../api/join-room'
+import { appendInvitationPage, joinRoom, loadInvitationPage, previewInvitation, restoreMembership } from '../api/join-room'
 import type { InvitationPreview, JoinIdentity, ReturnTarget } from '../api/join-room'
 import { roomPath } from '../navigation'
 import type { Navigate } from '../navigation'
@@ -100,11 +100,9 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
         await refreshPreview(signal)
         return
       }
-      const offset = group === 'claimed' ? preview.claimedDisplayNames.length : preview.unclaimedParticipants.length
-      const { room, participantCount, claimedCount, rosterVersion } = preview
       try {
-        const page = await guestSession.scoped(guest, actor => previewInvitationPage(actor, credential,
-          { group, offset, participantCount, claimedCount, rosterVersion }, room, signal), signal)
+        const page = await guestSession.scoped(guest, actor =>
+          loadInvitationPage({ guest: actor, credential, preview, group, signal }), signal)
         setPreview(appendInvitationPage(preview, page))
       } catch (error) {
         if (!(error instanceof ApiError) || error.code !== 'preview_changed') throw error
@@ -132,7 +130,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
     if (identity === 'restore') {
       const { returning, rosterVersion } = preview
       if (!returning || rosterVersion === undefined) throw new ApiError(409, 'membership_changed')
-      return restoreMembership(actor, credential, returning.membershipVersion, rosterVersion)
+      return restoreMembership(actor, credential, { membershipVersion: returning.membershipVersion, rosterVersion })
     }
     if ('roomId' in credential) throw new ApiError(409, 'membership_changed')
     return joinRoom(actor, credential, identity)

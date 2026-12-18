@@ -325,7 +325,8 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
     void Promise.resolve().then(async () => {
       signal.throwIfAborted()
       const guest = await guestSession.ensure()
-      const preview = await guestSession.scoped(guest, (actor) => previewProfileInvitation(actor, token, signal), signal)
+      const preview = await guestSession.scoped(guest, actor =>
+        previewProfileInvitation({ guest: actor, profileToken: token }, signal), signal)
       if (!signal.aborted) setDraft({ guest, preview })
     }).catch((failure) => { if (!signal.aborted) setError(failure) })
     return () => request.abort()
@@ -340,7 +341,8 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
     setBusy(true)
     setError(undefined)
     try {
-      const result = await guestSession.scoped(guest, (actor) => redeemProfileInvitation(actor, token))
+      const result = await guestSession.scoped(guest, actor =>
+        redeemProfileInvitation({ guest: actor, profileToken: token }))
       if (result.roomId !== preview.room.id || result.participantId !== preview.profile.id) throw new ApiError(200, 'invalid_response')
       void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
       if (sameRoute() && sameGuest()) navigate(roomPath(result.roomId), true)
