@@ -21,31 +21,47 @@ export function ProfileInvitationButton({ guest, roomId, profile }: {
   const language = useLanguage()
   const { apiMessage } = useApiCopy()
   const [state, setState] = useState<InvitationState>({ status: 'closed' })
-  const submitLock = useRef(false)
+  const activeDialog = useRef<{ submitting: boolean } | null>(null)
   const busy = state.status === 'issuing'
   const url = state.status === 'issued' ? localizedInvitationUrl(state.invitationUrl, language) : undefined
   const label = copy(`Запросити · ${profile.displayName}`, `Invite · ${profile.displayName}`)
 
+  function open() {
+    activeDialog.current = { submitting: false }
+    setState({ status: 'ready' })
+  }
+
+  function dismiss() {
+    // The sheet still accepts keyboard events until its closing animation ends.
+    activeDialog.current = null
+  }
+
+  function close() {
+    dismiss()
+    setState({ status: 'closed' })
+  }
+
   async function issue() {
-    if (submitLock.current) return
-    submitLock.current = true
+    const dialog = activeDialog.current
+    if (!dialog || dialog.submitting) return
+    dialog.submitting = true
     setState({ status: 'issuing' })
     try {
       const { invitationUrl } = await guestSession.scoped(guest, actor =>
         issueProfileInvitation(actor, { roomId, participantId: profile.id }))
-      setState({ status: 'issued', invitationUrl })
+      if (activeDialog.current === dialog) setState({ status: 'issued', invitationUrl })
     } catch (failure) {
-      setState({ status: 'failed', message: apiMessage(failure) })
+      if (activeDialog.current === dialog) setState({ status: 'failed', message: apiMessage(failure) })
     } finally {
-      submitLock.current = false
+      dialog.submitting = false
     }
   }
 
   return <>
     <button className="icon-button profile-rename" type="button" aria-label={label} title={label}
-      aria-haspopup="dialog" onClick={() => setState({ status: 'ready' })}><Icon name="link" size={18} /></button>
+      aria-haspopup="dialog" onClick={open}><Icon name="link" size={18} /></button>
     {state.status !== 'closed' && <Sheet title={copy("Одноразове запрошення", "One-time invitation")} variant="compact"
-      closingDisabled={busy} onClose={() => setState({ status: 'closed' })}>
+      closingDisabled={busy} onDismiss={dismiss} onClose={close}>
       {() => <div className="form-stack">
         <strong><bdi>{profile.displayName}</bdi></strong>
         <p className="muted">{copy("Запрошення діє до першого вступу.", "This invitation can only be used once.")}</p>
