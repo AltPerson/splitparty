@@ -12,19 +12,16 @@ import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, quer
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
-import { previewProfileInvitation, redeemProfileInvitation } from './rooms/api/join-room'
-import type { ProfileInvitationPreview } from './rooms/api/join-room'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
+import { ProfileInvitationEntry } from './rooms/join/ProfileInvitationEntry'
 import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
 import type { JoinDraft } from './rooms/join/JoinRoom'
 import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
 import { financePath, returnPath, roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
-import { useEntryReconciliation } from './rooms/use-entry-reconciliation'
-import { JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
-import { RouteFailure } from './route-failure'
+import { canRetryRead, RouteFailure } from './route-failure'
 import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
@@ -35,9 +32,6 @@ import { InvitationContent, Landing, RoomParticipantIcons } from './room-entry'
 import { Icon, LoadingPrompt, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
 import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
-
-const canRetryRead = (error: unknown) =>
-  !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
 
 function useRetryPending(retryAt?: number) {
   const [elapsed, setElapsed] = useState<number>()
@@ -303,90 +297,6 @@ function LinkEntry({ token, returnRoomId, navigate, currentGuest, background, re
     {showLoadingPrompt
       ? <LoadingPrompt title={returnRoomId ? copy("Повернення до кімнати", "Returning to room") : copy("Запрошення до кімнати", "Room invitation")} status={copy("Шукаємо кімнату…", "Looking for the room…")} icon={returnRoomId ? "enter" : "link"} cancel={() => navigate('/', true)} />
       : <p className="sr-only" role="status">{copy("Шукаємо кімнату…", "Looking for the room…")}</p>}
-  </>
-}
-
-function ProfileInvitationEntry({ token, navigate, currentGuest, background, reportFailure }: {
-  token: string; navigate: Navigate; currentGuest: string | null | undefined; background: ReactNode; reportFailure: ReportFailure
-}) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const [draft, setDraft] = useState<{ guest: string; preview: ProfileInvitationPreview }>()
-  const [error, setError] = useState<unknown>()
-  const [busy, setBusy] = useState(false)
-  const submitting = useRef(false)
-  const reconciliation = useEntryReconciliation((room) =>
-    room.id === draft?.preview.room.id && room.participantId === draft.preview.profile.id, navigate)
-
-  useEffect(() => {
-    if (!invitationTokenPattern.test(token)) return
-    const request = new AbortController()
-    const { signal } = request
-    void Promise.resolve().then(async () => {
-      signal.throwIfAborted()
-      const guest = await guestSession.ensure()
-      const preview = await guestSession.scoped(guest, actor =>
-        previewProfileInvitation({ guest: actor, profileToken: token }, signal), signal)
-      if (!signal.aborted) setDraft({ guest, preview })
-    }).catch((failure) => { if (!signal.aborted) setError(failure) })
-    return () => request.abort()
-  }, [token])
-
-  async function join() {
-    if (!draft || submitting.current || reconciliation.blocked) return
-    const { guest, preview } = draft
-    const sameRoute = reconciliation.routeScope()
-    const sameGuest = guestSession.feedbackScope(guest)
-    submitting.current = true
-    setBusy(true)
-    setError(undefined)
-    try {
-      const result = await guestSession.scoped(guest, actor =>
-        redeemProfileInvitation({ guest: actor, profileToken: token }))
-      if (result.roomId !== preview.room.id || result.participantId !== preview.profile.id) throw new ApiError(200, 'invalid_response')
-      void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-      if (sameRoute() && sameGuest()) navigate(roomPath(result.roomId), true)
-    } catch (failure) {
-      if (!sameRoute() || !sameGuest()) return
-      if (isAmbiguousWrite(failure)) {
-        await reconciliation.reconcile(guest)
-      } else setError(failure)
-    } finally {
-      submitting.current = false
-      if (sameRoute()) setBusy(false)
-    }
-  }
-
-  const lost = Boolean(draft && currentGuest !== undefined && draft.guest !== currentGuest)
-  const valid = invitationTokenPattern.test(token)
-  const unavailable = error instanceof ApiError && error.code === 'invitation_not_found'
-  if (!valid || lost || unavailable || !draft && error) return <>
-    {background}
-    <RouteFailure report={reportFailure} message={apiMessage(lost ? identityChanged : error ?? new ApiError(404, 'invitation_not_found'))}
-      retry={valid && !lost && canRetryRead(error) ? true : undefined} />
-  </>
-  if (!draft) return <><div inert>{background}</div><p role="status">{copy("Відкриваємо запрошення…", "Opening invitation…")}</p></>
-
-  return <>
-    {background}
-    <Sheet title={copy("Приєднатися до кімнати", "Join a room")} blurBackdrop closingDisabled={busy} onClose={() => navigate('/', true)}>
-      {(close) => <JoinPreviewLayout room={{ name: draft.preview.room.name, finalized: draft.preview.finalized }}>
-        <JoinRoster count={draft.preview.claimedCount}>
-          <ul className="join-names" role="list">
-            {draft.preview.claimedDisplayNames.map(displayName => <JoinProfileChip key={displayName} displayName={displayName} />)}
-          </ul>
-        </JoinRoster>
-        <div className="surface panel form-stack">
-          {error != null && <p className="field-error" role="alert">{apiMessage(error)}</p>}
-          {reconciliation.followUp}
-          <button className="button primary" type="button" disabled={busy || reconciliation.blocked}
-            aria-busy={busy || undefined} onClick={() => void join()}>
-            <span>{copy("Приєднатися як", "Join as")} <bdi>{draft.preview.profile.displayName}</bdi></span>
-          </button>
-          <button className="button quiet" type="button" disabled={busy} onClick={close}>{copy("Скасувати", "Cancel")}</button>
-        </div>
-      </JoinPreviewLayout>}
-    </Sheet>
   </>
 }
 

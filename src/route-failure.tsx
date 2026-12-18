@@ -1,4 +1,9 @@
 import { useEffect } from 'react'
+import { ApiError } from './api'
+
+export function canRetryRead(error: unknown) {
+  return !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
+}
 
 export type RouteRetry = true | 'session' | 'check-rooms' | (() => void)
 export type ReportFailure = (message: string, retry?: RouteRetry, toastOnly?: 'error' | 'info', retryAt?: number) => void

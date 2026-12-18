@@ -96,18 +96,21 @@ async (page, financeHeaders) => {
       let checkedMembership = false
       await visitor.route(origin + '/api/invitations/join', async route => {
         writes++
+        // Keep a duplicate from racing the real claim. The read and final checks count every attempt.
+        if (writes > 1) return route.fulfill({ status: 409, json: { error: { code: 'already_joined' } } })
         assert(route.request().headers()['x-expected-guest-id'] === guestId, 'Claim changed guest')
         const response = await route.fetch()
         const receipt = await response.json()
         assert(response.ok() && receipt.roomId === room.id && receipt.participantId === profile.id,
-          'The Worker must claim the invited profile before the simulated ' + fault)
+          'Expected a committed profile claim before injecting receipt fault ' + fault)
 
         if (fault === 'lost') return route.abort('failed')
         await route.fulfill({ response, json: { ...receipt, [fault]: globalThis.crypto.randomUUID() } })
       })
 
       await visitor.route(origin + '/api/rooms', async read => {
-        assert(writes === 1 && read.request().headers()['x-expected-guest-id'] === guestId, 'Check the same guest after one write')
+        assert(writes === 1, 'Duplicate profile claim during recovery test for ' + fault)
+        assert(read.request().headers()['x-expected-guest-id'] === guestId, 'Membership check changed guest')
         const response = await read.fetch()
         const { rooms } = await response.json()
         const [joined] = rooms
@@ -134,7 +137,7 @@ async (page, financeHeaders) => {
       assert(await open.getAttribute('href') === '/rooms/' + room.id, 'Recovery chose the wrong room')
       await open.click()
       await visitor.waitForURL(origin + '/rooms/' + room.id)
-      assert(writes === 1 && checkedMembership, 'Recovery must check membership without replaying ' + fault)
+      assert(writes === 1 && checkedMembership, 'Expected a membership check without replay for ' + fault)
       await visitor.close()
     }
 
