@@ -100,6 +100,6 @@ export function failureLocation(error, file) {
   for (const frame of stack.split('\n')) {
     if (!frame.trimStart().startsWith('at ')) continue
     const position = frame.slice(frame.lastIndexOf('/') + 1).match(/([\w.-]+):(\d+):(\d+)\)?$/)
-    if (position && [file, 'run.mjs', 'room-fixture.mjs', 'finance.mjs'].includes(position[1])) return position[0].replace(/\)$/, '')
+    if (position && [file, 'scenario.mjs', 'run.mjs', 'room-fixture.mjs', 'finance.mjs'].includes(position[1])) return position[0].replace(/\)$/, '')
   }
 }
