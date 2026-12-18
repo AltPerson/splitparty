@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import console from 'node:console'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { runInThisContext } from 'node:vm'
 import { financeHeaders } from './finance.mjs'
+import { failureLocation, safeResult } from './results.mjs'
 import { roomFixture } from './room-fixture.mjs'
 import { prepareAllocationUpgrade } from '../identity/allocation-upgrade.mjs'
 
@@ -28,6 +29,7 @@ const scenarios = all.filter(file => !requested.size || requested.has(file.split
 assert.ok(scenarios.length && (!requested.size || scenarios.length === requested.size), 'Unknown scenario name')
 const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' }
+const scenarioTimeout = new Error('Scenario exceeded five minutes')
 const results = []
 const deferredCleanup = new Set()
 
@@ -64,7 +66,7 @@ async function availablePort() {
   return port
 }
 
-async function test(file, state) {
+async function test(file, state, report) {
   const name = file.split('.')[0]
   const config = join(state, 'wrangler.json')
   const assets = join(source, 'dist/client')
@@ -96,40 +98,49 @@ async function test(file, state) {
   const worker = spawn(process.execPath, [cli, 'dev', '--config', config, '--local', '--ip', '127.0.0.1',
     '--port', String(port), '--inspector-port', '0', '--persist-to', state], {cwd:source, env, windowsHide:true, stdio:'ignore'})
   let browser
-  let timer
-  let onUnhandled
+  const events = Promise.withResolvers()
+  const onUnhandled = error => {
+    report.unhandledRejections++
+    events.reject(error)
+  }
   try {
+    report.phase = 'readiness'
     let ready = false
     for (let i = 0; i < 120 && worker.exitCode === null; i++) {
       if (await globalThis.fetch(origin + '/api/health').then(response => response.ok).catch(() => false)) { ready = true; break }
       await delay(250)
     }
     assert.ok(ready, 'Disposable Worker did not become ready')
+    report.phase = 'browser launch'
     browser = await chromium.launch({args:['--lang=uk-UA'], headless: process.env.SPLITPARTY_HEADED !== '1',
       ...(process.env.SPLITPARTY_BROWSER_CHANNEL && {channel:process.env.SPLITPARTY_BROWSER_CHANNEL}),
       ...(process.env.SPLITPARTY_BROWSER_EXECUTABLE && {executablePath:process.env.SPLITPARTY_BROWSER_EXECUTABLE})})
-    const page = await browser.newPage()
-    const dir = join(output, name)
-    mkdirSync(dir)
-    const decoder = join(dir, 'node_modules/jsqr/dist')
-    if (name === 'api-invitation-qr' || name === 'api-profile-access') {
-      mkdirSync(decoder, {recursive:true})
-      copyFileSync(require.resolve('jsqr'), join(decoder, 'jsQR.js'))
-    }
-    process.chdir(dir)
-    await page.goto(origin + (name.startsWith('api-') ? '/' : '/#preview'))
-    const body = readFileSync(join(visual, file), 'utf8').trimEnd().replace(/;$/, '')
-    const run = runInThisContext('(' + body + '\n)', {filename:file})
-    const eventFailure = new Promise((_, reject) => { onUnhandled = reject })
+    // Subscribe before even the initial page. Context web errors include popups
+    // and pages that a scenario closes before it returns.
+    const observed = new WeakSet()
+    browser.on('context', context => {
+      observed.add(context)
+      context.on('weberror', event => {
+        report.pageErrors++
+        events.reject(event.error())
+      })
+    })
     process.on('unhandledRejection', onUnhandled)
-    await Promise.race([run(page, financeHeaders, roomFixture), eventFailure, new Promise((_, reject) => {
-      timer = globalThis.setTimeout(() => reject(Error('Scenario exceeded five minutes')), 300000)
-    })])
+    const page = await Promise.race([browser.newPage(), events.promise])
+    if (!observed.has(page.context())) {
+      report.phase = 'unsupported Playwright context events'
+      throw Error(report.phase)
+    }
+    report.phase = 'navigation'
+    await Promise.race([page.goto(origin + (name.startsWith('api-') ? '/' : '/#preview')), events.promise])
+    report.phase = 'scenario'
+    const value = await runScenario(page, file, events.promise)
+    report.phase = 'teardown'
+    return value
   } finally {
-    globalThis.clearTimeout(timer)
-    if (onUnhandled) process.off('unhandledRejection', onUnhandled)
     process.chdir(source)
     try { await browser?.close() } finally {
+      process.off('unhandledRejection', onUnhandled)
       if (worker.exitCode === null && worker.pid) {
         if (process.platform === 'win32') stopWindowsWorker(worker.pid)
         else worker.kill('SIGTERM')
@@ -138,25 +149,53 @@ async function test(file, state) {
   }
 }
 
+async function runScenario(page, file, eventFailure) {
+  const name = file.split('.')[0]
+  const dir = join(output, name)
+  mkdirSync(dir)
+  const decoder = join(dir, 'node_modules/jsqr/dist')
+  if (name === 'api-invitation-qr' || name === 'api-profile-access') {
+    mkdirSync(decoder, {recursive:true})
+    copyFileSync(require.resolve('jsqr'), join(decoder, 'jsQR.js'))
+  }
+  process.chdir(dir)
+  const body = readFileSync(join(visual, file), 'utf8').trimEnd().replace(/;$/, '')
+  const run = runInThisContext('(' + body + '\n)', {filename:file})
+  let timer
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = globalThis.setTimeout(() => reject(scenarioTimeout), 300000)
+    })
+    return await Promise.race([run(page, financeHeaders, roomFixture), eventFailure, timeout])
+  } finally { globalThis.clearTimeout(timer) }
+}
+
 console.log('Local visual results:', output)
 for (const file of scenarios) {
   const started = Date.now()
-  let status = 'PASS'
-  let failure
+  const report = { file, status: 'PASS', phase: 'setup', pageErrors: 0, unhandledRejections: 0 }
   try {
     const state = mkdtempSync(join(tmpdir(), 'splitparty-visual-state-'))
-    try { await test(file, state) } finally {
+    try { report.result = safeResult(await test(file, state, report)) } finally {
       cleanState(state)
     }
   } catch (error) {
-    status = 'FAIL'
-    failure = String(error.stack ?? error).replace(/https?:\/\/[^\s]+/g, '<local URL>')
-      .replace(/[\w-]{32,}/g, '<redacted>').slice(0, 2500)
-    process.exitCode = 1
+    report.status = 'FAIL'
+    report.failure = error === scenarioTimeout ? scenarioTimeout.message : failureLocation(error, file) ?? 'No local frame'
   }
-  results.push({file, status, ms: Date.now() - started, ...(failure && {failure})})
+  // Events can still arrive while closing the browser after a successful return.
+  if (report.pageErrors || report.unhandledRejections) report.status = 'FAIL'
+  if (report.status === 'FAIL') process.exitCode = 1
+  else delete report.phase
+  const name = file.split('.')[0]
+  const dir = join(output, name)
+  report.artifacts = existsSync(dir)
+    ? readdirSync(dir).filter(path => /^[\w-]+\.png$/.test(path)).sort().map(path => name + '/' + path)
+    : []
+  report.ms = Date.now() - started
+  results.push(report)
   writeFileSync(join(output, 'results.json'), JSON.stringify(results, null, 2))
-  console.log(status, file)
+  console.log(report.status, file)
 }
 // Worker descendants and antivirus may briefly hold Windows cache files after process exit.
 for (const state of [...deferredCleanup]) cleanState(state)
