@@ -1,5 +1,7 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { MouseEventHandler } from 'react'
 import { ApiError } from './api'
+import { useApiCopy, useCopy } from './language'
 
 export function canRetryRead(error: unknown) {
   return !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
@@ -8,6 +10,31 @@ export function canRetryRead(error: unknown) {
 export function useRateLimitDeadline(error: unknown) {
   return useMemo(() => error instanceof ApiError && error.status === 429
     ? error.retryAt ?? Date.now() + 60_000 : undefined, [error])
+}
+
+export function useRetryPending(retryAt?: number) {
+  const [elapsed, setElapsed] = useState<number>()
+  useEffect(() => {
+    if (retryAt === undefined) return
+    const timer = window.setTimeout(() => setElapsed(retryAt), Math.max(0, retryAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [retryAt])
+  return retryAt !== undefined && elapsed !== retryAt
+}
+
+export function QueryProblem({ error, retry, busy, announce = true, savedNotice }: {
+  error: unknown; retry: MouseEventHandler<HTMLButtonElement>; busy?: boolean; announce?: boolean; savedNotice?: string
+}) {
+  const copy = useCopy()
+  const { apiMessage } = useApiCopy()
+  const limitedUntil = useRateLimitDeadline(error)
+  const waiting = useRetryPending(limitedUntil)
+  return <div className="form-stack">
+    {savedNotice ? <p className="field-error" role="status">{savedNotice}</p> :
+      !busy && <p className="field-error" role={announce ? 'alert' : undefined}>{apiMessage(error)}</p>}
+    {(limitedUntil !== undefined || canRetryRead(error)) && <button className="button soft" type="button" disabled={busy || waiting}
+      aria-busy={busy || undefined} onClick={retry}>{copy("Спробувати ще раз", "Try again")}</button>}
+  </div>
 }
 
 export type RouteRetry = true | 'session' | 'check-rooms' | (() => void)
