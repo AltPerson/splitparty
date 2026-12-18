@@ -1,7 +1,7 @@
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
 import { participantName, roomLabel } from '../domain/room-names'
-import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
+import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit } from '../domain/room-capacity'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { accessPath, accessStates, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
 import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
@@ -36,7 +36,7 @@ export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; ro
 type ExpenseUsage = { additions: number; edits: number }
 export type RoomOverview = RoomDetails & { syncRevision?: number; pending: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage; expenseLoadError?: ApiError; history?: HistorySnapshot; personal?: Calculation }
 export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: RoomOverview; readCount: number }, options?: { retry: false }) => Promise<RoomOverview>
-type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
+export type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
 export type HistorySnapshot = ActiveSnapshot & { guest: string; rounds: SettlementRound[]; finalized: RoomExpense[] }
 export type PreviewRoom = { id: string; name: string }
 export type OfferedProfile = Profile & { rosterVersion?: number }
@@ -237,7 +237,7 @@ const session = (value: unknown): value is { guestId: string } => record(value) 
 const validRoomViewer = ({ room, participants }: RoomDetails) =>
   participants.some(({ id, claimed }) => id === room.participantId && claimed)
 
-const details = (value: unknown): value is RoomDetails =>
+export const isRoomDetails = (value: unknown): value is RoomDetails =>
   record(value) && isMembership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
   && (value.hasPending === undefined || typeof value.hasPending === 'boolean') && Array.isArray(value.participants)
   && value.participants.every((item: unknown) => record(item) && typeof item.claimed === 'boolean'
@@ -296,7 +296,7 @@ function roomExpense(value: unknown, roomId: string): value is RoomExpense {
     (value.settlementRoundId === null || (isId(value.settlementRoundId) && value.deletedAt === null))
 }
 
-const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
+export const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
 const expensePath = (roomId: string, id: string) => `${expensesPath(roomId)}/${encodeURIComponent(id)}` as const
 
 export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy }) {
@@ -316,7 +316,7 @@ const expenseTombstone = (roomId: string, id: string) =>
     value.expense.roomId === roomId && timestamp(value.expense.revision) && value.expense.revision > 0 &&
     timestamp(value.expense.deletedAt)
 
-const expenseRecoveryResponse = (roomId: string, id: string) =>
+export const expenseRecoveryResponse = (roomId: string, id: string) =>
   (value: unknown): value is { expense: RoomExpense | ExpenseTombstone } =>
     expenseResponse(roomId, { id })(value) || expenseTombstone(roomId, id)(value)
 
@@ -328,8 +328,8 @@ function checkAndRememberPolicies(expenses: readonly RoomExpense[]) {
   return true
 }
 
-function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot {
-  return record(value) && details(value.details) && value.details.room.id === roomId && validRoomViewer(value.details)
+export function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot {
+  return record(value) && isRoomDetails(value.details) && value.details.room.id === roomId && validRoomViewer(value.details)
     && (value.syncRevision === undefined || timestamp(value.syncRevision))
     && timestamp(value.finalizedCount) && roomExpenses(value.expenses,roomId)
     && value.expenses.every(item => item.deletedAt === null && item.settlementRoundId === null)
@@ -342,59 +342,6 @@ function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot
 
 export function asOverview(snapshot: ActiveSnapshot): RoomOverview {
   return { ...snapshot.details, syncRevision: snapshot.syncRevision, pending: snapshot.expenses, finalizedCount: snapshot.finalizedCount, expenseUsage: snapshot.expenseUsage }
-}
-
-async function readRoomOverview(guest: string, roomId: string, signal?: AbortSignal, previous?: RoomOverview,
-  includePersonal = false, activity = false, cachedPersonal = previous?.personal): Promise<RoomOverview> {
-  const hint = includePersonal ? knownCalculation(cachedPersonal, roomId, previous?.room.participantId) : ''
-  const path = `${expensesPath(roomId)}?include=active${includePersonal ? '&personal=1' + hint : ''}` as const
-  const full = (value: unknown): value is ActiveSnapshot => activeSnapshot(value, roomId)
-  const overview = (snapshot: ActiveSnapshot, payload: unknown): RoomOverview => {
-    const data = asOverview(snapshot)
-    if (!includePersonal) return data
-    const personal = record(payload) && parseCalculation(payload.personal, roomId, data.room.participantId, hint ? cachedPersonal : undefined)
-    if (!personal || personal.rosterVersion !== data.room.rosterVersion ||
-        personal.room.name !== data.room.name || personal.room.closedAt !== data.room.closedAt ||
-        (cachedPersonal && cachedPersonal.participantId === personal.participantId && personal.revision < cachedPersonal.revision)) {
-      throw new ApiError(502, 'invalid_response')
-    }
-    return { ...data, personal }
-  }
-  if (previous?.room.id === roomId && previous.syncRevision !== undefined && !previous.expenseLoadError) {
-    const base = previous.syncRevision
-    const free = previous.participants.filter(profile => !profile.claimed)
-    const flags = free.length > 0 && free.length <= retainedRoomProfileLimit && free.every(profile => typeof profile.canRemove === 'boolean')
-      ? '&free=' + free.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-        .map(profile => Number(profile.canRemove)).join('')
-      : ''
-    const value = await request(`${path}&since=${base}${flags}`, record, { guest, signal, activity })
-    activity = false
-    if (full(value)) return overview(value, value)
-    if (value.baseRevision === base && value.viewer === previous.room.participantId &&
-      value.membershipVersion === previous.room.membershipVersion) {
-      let pending = previous.pending
-      const change = value.change
-      const next = value.syncRevision
-      const unchanged = next === base && change === null
-      const updated = next === base + 1 && record(change) && isId(change.id) &&
-        expenseRecoveryResponse(roomId, change.id)({ expense: change })
-      if (unchanged || updated) {
-        if (updated) {
-          const expense = change as RoomExpense | ExpenseTombstone
-          pending = pending.filter(item => item.id !== expense.id)
-          if (expense.deletedAt === null && 'description' in expense) {
-            pending.push(expense)
-            pending.sort((a,b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-          }
-        }
-        const snapshot = { details: { room: previous.room, participants: previous.participants }, expenses: pending,
-          syncRevision: next, expenseUsage: value.expenseUsage, finalizedCount: previous.finalizedCount }
-        if (full(snapshot)) return overview(snapshot, value)
-      }
-    }
-  }
-  const snapshot = await request(path, full, { guest, signal, activity })
-  return overview(snapshot, snapshot)
 }
 
 type ExpenseMutation<T> = {
@@ -451,7 +398,7 @@ function settlementRound(value: unknown, roomId: string): value is SettlementRou
     timestamp(value.expenseCount) && value.expenseCount > 0 && value.expenseCount <= 150
 }
 
-function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string, count: number): boolean {
+export function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string, count: number): boolean {
   if (!Array.isArray(rounds) || rounds.length > count || !rounds.every(round => settlementRound(round, roomId)) ||
       !roomExpenses(finalized, roomId) || finalized.length !== count || !checkAndRememberPolicies(finalized)) return false
   const sizes = new Map<string, number>()
@@ -466,26 +413,6 @@ function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string
 export function sameRoomViewer(first: Membership, second: Membership) {
   return first.id === second.id && first.participantId === second.participantId &&
     first.membershipVersion === second.membershipVersion && first.isOrganizer === second.isOrganizer
-}
-
-async function readRoomHistory(guest: string, roomId: string, previous?: HistorySnapshot, signal?: AbortSignal): Promise<HistorySnapshot> {
-  const cached = previous?.guest === guest && previous.details.room.id === roomId &&
-    previous.details.room.membershipVersion !== undefined &&
-    completeHistoryPair(previous.rounds, previous.finalized, roomId, previous.finalizedCount) ? previous : undefined
-  const hint = cached ? '&knownFinalized=' + cached.finalizedCount : ''
-  type Wire = ActiveSnapshot & { rounds: SettlementRound[] | null; finalized: RoomExpense[] | null }
-  const snapshot = await request(`${expensesPath(roomId)}?include=active${hint}&pairedHistory=1`,
-    (value): value is Wire => {
-      if (!activeSnapshot(value, roomId) || !('finalized' in value) || !('rounds' in value)) return false
-      if (value.finalized === null && value.rounds === null) return cached?.finalizedCount === value.finalizedCount
-      return completeHistoryPair(value.rounds, value.finalized, roomId, value.finalizedCount)
-    }, { guest, signal })
-  if (snapshot.rounds !== null && snapshot.finalized !== null) return { ...snapshot, guest, rounds: snapshot.rounds, finalized: snapshot.finalized }
-  if (!cached || !sameRoomViewer(cached.details.room, snapshot.details.room)) {
-    // A concurrent return/rebind can change generation without changing the immutable count.
-    return readRoomHistory(guest, roomId, undefined, signal)
-  }
-  return { ...snapshot, guest, rounds: cached.rounds, finalized: cached.finalized }
 }
 
 function settlementDetail(value: unknown, roomId: string, id: string): value is SettlementDetail {
@@ -532,13 +459,13 @@ function calculation(value: unknown, room: string, viewer?: string): value is Ca
       return BigInt(pair.outgoing)===(balance>0n?balance:0n) && BigInt(pair.incoming)===(balance<0n?-balance:0n)
     }) && new Set(value.pairs.map(({peer})=>peer.id)).size===value.pairs.length
 }
-function knownCalculation(cached: Calculation | undefined, room: string, viewer?: string) {
+export function knownCalculation(cached: Calculation | undefined, room: string, viewer?: string) {
   return calculation(cached, room, viewer) && cached.rosterVersion !== undefined
     ? '&knownCalculation=' + encodeURIComponent(calculationCacheKey(cached.participantId, cached.revision, cached.rosterVersion))
     : ''
 }
 
-function parseCalculation(value: unknown, room: string, viewer?: string, cached?: Calculation): Calculation | undefined {
+export function parseCalculation(value: unknown, room: string, viewer?: string, cached?: Calculation): Calculation | undefined {
   if (calculation(value, room, viewer)) return value
   if (cached && calculationMetadata(value, room, cached.participantId) && (!viewer || value.participantId === viewer) &&
       value.pairs === null && value.hasFinalized === null && value.revision === cached.revision &&
@@ -553,8 +480,6 @@ export const api = {
     (value): value is { guestId: string } => record(value) && exactKeys(value, 'guestId') && session(value) && value.guestId === guest,
     { guest, signal, timeoutMs: 5_000 }),
   createSession: () => request('/api/session', session, { method: 'POST' }),
-  room: (guest: string, id: string, signal?: AbortSignal, includeFinalizedCount = false) =>
-    request(`/api/rooms/${encodeURIComponent(id)}${includeFinalizedCount ? '?include=finalizedCount' : ''}`, details, { guest, signal }),
   roomCreationAvailability: (signal?: AbortSignal) => request('/api/rooms/availability',
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
@@ -573,8 +498,6 @@ export const api = {
   expenses: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
       record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal }),
-  roomOverview: readRoomOverview,
-  roomHistory: readRoomHistory,
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
     request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
   editExpense: (guest: string, roomId: string, id: string, fields: ExpenseFields, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>

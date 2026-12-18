@@ -1,8 +1,9 @@
+import { readRoomDetails, readRoomHistory, readRoomOverview } from './rooms/api/room-overview'
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError, asOverview, formatRoomTime, isId, roomReadRetryAt, sameRoomViewer } from './api'
+import { ApiError, asOverview, formatRoomTime, isId, roomReadRetryAt, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
@@ -354,11 +355,11 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
           activity = false
           if (needsPersonal || !needsHistory) {
             const cached = needsPersonal ? queryClient.getQueryData<Calculation>(personalFinanceKey(actor, id)) : undefined
-            return api.roomOverview(actor, id, signal, previous, needsPersonal, explicit, cached)
+            return readRoomOverview({ guest: actor, roomId: id, signal, previous, includePersonal: needsPersonal, activity: explicit, cachedPersonal: cached })
           }
           const prior = queryClient.getQueryData<RoomOverview>(prefix)
           const cached = prior?.history
-          const history = await api.roomHistory(actor, id, cached && sameRoomViewer(cached.details.room, prior.room) ? cached : undefined, signal).catch(error => {
+          const history = await readRoomHistory({ guest: actor, roomId: id, previous: cached && sameRoomViewer(cached.details.room, prior.room) ? cached : undefined, signal }).catch(error => {
               if (!signal.aborted) historyFailure.current = error
               throw error
             })
@@ -372,7 +373,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
           // Keep an accessible room usable if only its financial read is unavailable.
           if (previous || signal.aborted || !(failure instanceof ApiError) ||
               !(canRetryRead(failure) || failure.code === 'financial_client_update_required' || failure.code === 'invalid_financial_protocol')) throw failure
-          const details = await api.room(actor, id, signal, true)
+          const details = await readRoomDetails({ guest: actor, roomId: id, signal, includeFinalizedCount: true })
           if (details.finalizedCount === undefined) throw failure
           return { ...details, pending: [], finalizedCount: details.finalizedCount, expenseLoadError: failure }
         })

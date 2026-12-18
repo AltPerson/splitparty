@@ -1,5 +1,5 @@
+import { readRoomHistory } from './rooms/api/room-overview'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
 import type { HistorySnapshot } from './api'
 
 const uid = (n: number) => '863249b3-180c-42b8-9fab-' + String(n).padStart(12, '0')
@@ -28,8 +28,8 @@ describe('paired room history', () => {
       const full = sample(sizes)
       const fetch = vi.fn().mockResolvedValueOnce(reply(full)).mockResolvedValueOnce(reply({...full, rounds:null, finalized:null}))
       vi.stubGlobal('fetch',fetch)
-      const first = await api.roomHistory(guest, room)
-      const warm = await api.roomHistory(guest, room, first)
+      const first = await readRoomHistory({ guest, roomId: room })
+      const warm = await readRoomHistory({ guest, roomId: room, previous: first })
       expect(fetch.mock.calls[0][0]).toBe('/api/rooms/'+room+'/expenses?include=active&pairedHistory=1')
       expect(fetch.mock.calls[1][0]).toContain('&knownFinalized='+full.finalizedCount+'&pairedHistory=1')
       expect(warm.rounds).toBe(first.rounds)
@@ -45,7 +45,7 @@ describe('paired room history', () => {
       {...good, rounds:good.rounds.slice(1)}, {...good, rounds:[good.rounds[1],good.rounds[0]]},
       {...good, finalized:good.finalized.slice(1)}, {...good, guest:uid(11)},
       {...good, details:{...good.details,room:{...good.details.room,id:uid(9)}}}]) {
-      await api.roomHistory(guest,room,cached as HistorySnapshot | undefined)
+      await readRoomHistory({ guest, roomId: room, previous: cached as HistorySnapshot | undefined })
     }
     expect(fetch.mock.calls.every(([url])=>!url.includes('knownFinalized'))).toBe(true)
   })
@@ -58,7 +58,7 @@ describe('paired room history', () => {
         participants:[{id,displayName:'Оля',claimed:true}]}}
       const fetch = vi.fn().mockResolvedValueOnce(reply({...changed, rounds:null, finalized:null})).mockResolvedValueOnce(reply(changed))
       vi.stubGlobal('fetch',fetch)
-      const result = await api.roomHistory(guest, room, cached)
+      const result = await readRoomHistory({ guest, roomId: room, previous: cached })
       expect(fetch.mock.calls).toHaveLength(2)
       expect(fetch.mock.calls[1][0]).not.toContain('knownFinalized')
       expect(result.rounds).not.toBe(cached.rounds)
@@ -71,12 +71,12 @@ describe('paired room history', () => {
     const changed = sample([1,2])
     const fetch = vi.fn().mockResolvedValueOnce(reply(changed))
     vi.stubGlobal('fetch',fetch)
-    expect((await api.roomHistory(guest,room,{...initial,guest})).finalizedCount).toBe(3)
+    expect((await readRoomHistory({ guest, roomId: room, previous: {...initial,guest} })).finalizedCount).toBe(3)
     for (const body of [{...changed,rounds:null}, {...changed,finalized:null}, {...initial,rounds:null,finalized:null},
       {...changed,rounds:[changed.rounds[1],changed.rounds[1]]},
       {...changed,rounds:changed.rounds.map(round=>({...round,expenseCount:1}))}]) {
       fetch.mockResolvedValueOnce(reply(body))
-      await expect(api.roomHistory(guest,room)).rejects.toMatchObject({code:'invalid_response'})
+      await expect(readRoomHistory({ guest, roomId: room })).rejects.toMatchObject({code:'invalid_response'})
     }
   })
 })
