@@ -186,6 +186,15 @@ describe('same-origin API', () => {
     expect((await api.roomOverview(first, first, undefined, previous, true)).personal).toEqual(personal)
     expect(fetch.mock.calls[1][0]).toContain(`&knownCalculation=${second}.5.2&since=3`)
 
+    // A delta for another membership must fall back without recording activity twice.
+    fetch.mockResolvedValueOnce(financialResponse({ ...change, membershipVersion:1, personal }))
+      .mockResolvedValueOnce(financialResponse({ ...base, syncRevision:4, personal }))
+    const refreshed = await api.roomOverview(first, first, undefined, previous, true, true)
+    expect(refreshed.syncRevision).toBe(4)
+    expect(fetch.mock.calls[2][1].headers['X-Session-Activity']).toBe('explicit')
+    expect(fetch.mock.calls[3][0]).toBe(`/api/rooms/${first}/expenses?include=active&personal=1&knownCalculation=${second}.5.2`)
+    expect(fetch.mock.calls[3][1].headers).not.toHaveProperty('X-Session-Activity')
+
     for (const invalid of [{ ...personal, participantId:first }, { ...personal, rosterVersion:1 },
       { ...personal, revision:4 }, undefined]) {
       fetch.mockResolvedValueOnce(financialResponse({ ...change, personal:invalid }))
