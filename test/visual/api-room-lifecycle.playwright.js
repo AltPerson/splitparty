@@ -23,6 +23,43 @@ async (page, financeHeaders) => {
     check(response.status() === status, method + ' ' + path + ' expected ' + status + ', got ' + response.status())
     return response.json()
   }
+  async function checkRevokeRecovery(owner, row, roomUrl) {
+    const endpoint = roomUrl + '/membership'
+    const dialog = role(owner, 'dialog', 'Відкликати дозвіл?')
+    const confirm = button(dialog, 'Підтвердити')
+    const retry = button(dialog, 'Перевірити стан')
+    const writes = []
+    const count = request => {
+      if (request.url() === endpoint && request.method() === 'POST') writes.push(request.postDataJSON().action)
+    }
+    owner.on('request', count)
+    await owner.emulateMedia({ reducedMotion: 'no-preference' })
+    const release = Promise.withResolvers()
+    try {
+      await button(row, 'Відкликати дозвіл').click()
+      await owner.route(endpoint, async route => {
+        await release.promise
+        const response = await route.fetch()
+        check(response.status() === 200, 'Revoke committed before its receipt was lost')
+        await route.abort('failed')
+      }, { times: 1 })
+      await Promise.all([owner.waitForRequest(endpoint), confirm.click()])
+      await owner.keyboard.press('Escape')
+      await confirm.evaluate(button => button.click())
+      check(await confirm.isDisabled() && await dialog.isVisible(), 'Pending revoke blocks dismissal and repeated confirmation')
+      release.resolve()
+      await retry.waitFor()
+      const [read] = await Promise.all([owner.waitForResponse(roomUrl), retry.click()])
+      check(read.ok() && read.request().method() === 'GET', 'Check status reads the current roster')
+      await dialog.waitFor({ state: 'hidden' })
+      await button(row, 'Дозволити повернення').waitFor()
+      check(writes.length === 1 && writes[0] === 'revoke', 'A lost revoke receipt must not replay the write')
+    } finally {
+      release.resolve()
+      owner.off('request', count)
+      await owner.emulateMedia({ reducedMotion: 'reduce' })
+    }
+  }
   async function capture(tab, file) {
     check(await tab.locator('html').evaluate((node) => node.scrollWidth <= node.ownerDocument.defaultView.innerWidth),
       'Horizontal overflow in ' + file)
@@ -102,6 +139,12 @@ async (page, financeHeaders) => {
       await capture(owner, 'sp049-member-grant-' + width)
       await button(role(owner, 'dialog', 'Дозволити повернення?'), 'Підтвердити').click()
       await button(row, 'Відкликати дозвіл').waitFor()
+      if (width === 320) {
+        await checkRevokeRecovery(owner, row, base + root)
+        await button(row, 'Дозволити повернення').click()
+        await button(role(owner, 'dialog', 'Дозволити повернення?'), 'Підтвердити').click()
+        await button(row, 'Відкликати дозвіл').waitFor()
+      }
       await member.goto(invitation)
       const returning = role(member, 'dialog', 'Повернутися до кімнати')
       await button(returning, 'Повернутися як Іра Довге Прізвище').waitFor()

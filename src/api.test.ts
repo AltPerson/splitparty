@@ -602,6 +602,26 @@ describe('guest session', () => {
   })
 })
 
+it('sends the reviewed membership versions and rejects an invalid receipt without replay', async () => {
+  const subjectId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ participantId: subjectId }))
+    .mockResolvedValueOnce(Response.json({ participantId: 'invalid' }))
+  vi.stubGlobal('fetch', fetch)
+  const headers = expect.objectContaining({ 'X-Expected-Guest-Id': first })
+  const versions = { actorVersion: 2, rosterVersion: 7 }
+  const kick = { action: 'kick', ...versions, subjectId, subjectVersion: 4 } as const
+  const leave = { action: 'leave', ...versions } as const
+
+  await expect(api.membershipAction(first, second, kick)).resolves.toEqual({ participantId: subjectId })
+  await expect(api.membershipAction(first, second, leave)).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  for (const [index, body] of [kick, leave].entries()) {
+    expect(fetch).toHaveBeenNthCalledWith(index + 1, '/api/rooms/' + second + '/membership',
+      expect.objectContaining({ method: 'POST', headers, body: JSON.stringify(body) }))
+  }
+})
+
 it('binds free profile writes to the selected room, versions and receipt', async () => {
   const participantId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
   const displayName = 'Тарас'
