@@ -104,11 +104,13 @@ async (page, financeHeaders) => {
         assert(response.ok() && receipt.roomId === room.id && receipt.participantId === profile.id,
           'Expected a committed profile claim before injecting receipt fault ' + fault)
 
+        // Earlier background refetches must not consume the one-shot recovery response.
+        await visitor.route(origin + '/api/rooms', serveRecoveryMembership, { times: 1 })
         if (fault === 'lost') return route.abort('failed')
         await route.fulfill({ response, json: { ...receipt, [fault]: globalThis.crypto.randomUUID() } })
       })
 
-      await visitor.route(origin + '/api/rooms', async read => {
+      async function serveRecoveryMembership(read) {
         assert(writes === 1, 'Duplicate profile claim during recovery test for ' + fault)
         assert(read.request().headers()['x-expected-guest-id'] === guestId, 'Membership check changed guest')
         const response = await read.fetch()
@@ -123,7 +125,7 @@ async (page, financeHeaders) => {
           { ...joined, id: globalThis.crypto.randomUUID() },
           joined,
         ] } })
-      }, { times: 1 })
+      }
 
       await join.evaluate(button => {
         button.click()
