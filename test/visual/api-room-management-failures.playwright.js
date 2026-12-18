@@ -55,9 +55,9 @@ async (page, financeHeaders) => {
     check(await close.isDisabled(), 'Close button is disabled during a pending write')
     const box = await close.boundingBox()
     await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-    check(await dialog.isVisible(), 'Clicking Close cannot dismiss an in-flight recovery write')
+    check(await dialog.isVisible(), 'Clicking Close cannot dismiss an in-flight write')
     await tab.mouse.click(tab.viewportSize().width / 2, 2)
-    check(await dialog.isVisible(), 'The backdrop cannot dismiss an in-flight recovery write')
+    check(await dialog.isVisible(), 'The backdrop cannot dismiss an in-flight write')
   }
   async function checkRenameRecovery(tab, people, path) {
     const endpoint = path + '/rename-profile'

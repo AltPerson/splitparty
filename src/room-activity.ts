@@ -1,5 +1,6 @@
 import { sameRoomViewer } from './api'
-import type { FreeProfileChange, RoomDetails, RoomOverview } from './api'
+import type { RoomDetails, RoomOverview } from './api'
+import type { FreeProfileChange } from './rooms/api/free-profiles'
 import type { RoomActivityEvent } from './notification-events'
 
 type Person = RoomDetails['participants'][number]

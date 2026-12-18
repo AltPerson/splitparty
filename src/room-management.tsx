@@ -5,6 +5,7 @@ import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
 import type { Calculation, Membership, MembershipCommand, RoomDetails } from './api'
 import { allowanceKey, formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from './guest-session'
 import { Participants } from './participants'
+import { removeProfile } from './rooms/api/free-profiles'
 import { RenameFreeProfile } from './rooms/FreeProfiles'
 import { ProfileInvitationButton } from './rooms/ProfileInvitationButton'
 import { Icon, Sheet } from './ui'
@@ -207,7 +208,7 @@ export function LifecycleControl({ guest, room, finished, subject, beginLeave }:
         if (currentAction === 'leave') await api.membershipAction(actor, selected.room.id, { action: 'leave', actorVersion, rosterVersion })
         else if (selected.subject) {
           const { subjectId, subjectVersion } = selected.subject
-          if (currentAction === 'remove-profile') await api.removeProfile(actor, room.id, subjectId, actorVersion, rosterVersion)
+          if (currentAction === 'remove-profile') await removeProfile(actor, { roomId: room.id, participantId: subjectId, actorVersion, rosterVersion })
           else await api.membershipAction(actor, room.id, { action: currentAction, actorVersion, rosterVersion, subjectId, subjectVersion })
         }
       })

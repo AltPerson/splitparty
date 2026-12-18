@@ -1,9 +1,10 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
+import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
 import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-invitation'
+import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfile } from './rooms/api/free-profiles'
 import { createRoom } from './rooms/api/create-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
@@ -261,7 +262,7 @@ describe('same-origin API', () => {
       () => api.rooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
-      () => api.addParticipant(first, second, 'Guest'),
+      () => addParticipant(first, { roomId: second, displayName: 'Guest' }),
       () => api.issueAccess(first, 'transfer'), () => api.revokeAccess(first, null), () => api.accessOptions(first),
       () => api.expenses(first, second), () => api.expense(first, second, first),
       () => createExpense({
@@ -609,8 +610,8 @@ it('binds free profile writes to the selected room, versions and receipt', async
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
   const headers = expect.objectContaining({ 'X-Expected-Guest-Id': first })
-  const add = () => api.addParticipant(first, second, displayName, 3)
-  const rename = () => api.renameProfile(first, second, participantId, 3, 7, displayName)
+  const add = () => addParticipant(first, { roomId: second, displayName, membershipVersion: 3 })
+  const rename = () => renameProfile(first, { roomId: second, participantId, actorVersion: 3, rosterVersion: 7, displayName })
 
   fetch.mockResolvedValueOnce(Response.json(added, { status: 201 }))
   await expect(add()).resolves.toEqual(added)
@@ -640,15 +641,16 @@ it('keeps scoped free-profile hints for successful and ambiguous overlapping mut
     .mockRejectedValueOnce(new TypeError('connection lost'))
     .mockResolvedValueOnce(Response.json({ error: { code: 'no_access' } }, { status: 403 }))
   vi.stubGlobal('fetch', fetch)
-  const accepted = api.renameProfile(first, second, first, 1, 1, body.displayName)
-  const denied = api.renameProfile(first, second, first, 1, 1, body.displayName)
+  const target = { roomId: second, participantId: first, actorVersion: 1, rosterVersion: 1 }
+  const accepted = renameProfile(first, { ...target, displayName: body.displayName })
+  const denied = renameProfile(first, { ...target, displayName: body.displayName })
   await expect(accepted).resolves.toEqual(body)
   await expect(denied).rejects.toMatchObject({ status: 403 })
   expect(recentlyChangedFreeProfile(first, second, ['rename', first, body.displayName])).toBe(true)
   expect(recentlyChangedFreeProfile(second, second, ['rename', first, body.displayName])).toBe(false)
   expect(recentlyChangedFreeProfile(first, second, ['rename', first, 'Інше ім’я'])).toBe(false)
-  await expect(api.removeProfile(first, second, first, 1, 1)).rejects.toMatchObject({ status: 0 })
-  await expect(api.removeProfile(first, second, second, 1, 1)).rejects.toMatchObject({ status: 403 })
+  await expect(removeProfile(first, target)).rejects.toMatchObject({ status: 0 })
+  await expect(removeProfile(first, { ...target, participantId: second })).rejects.toMatchObject({ status: 403 })
   expect(recentlyChangedFreeProfile(first, second, ['remove', first])).toBe(true)
   expect(recentlyChangedFreeProfile(first, second, ['remove', second])).toBe(false)
 })

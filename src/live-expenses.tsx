@@ -20,6 +20,7 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { LiveSettlementDialog, LiveSettlementHistory } from './live-settlements'
 import type { SettlementAttempt } from './live-settlements'
+import { addParticipant } from './rooms/api/free-profiles'
 import { uncertainParticipantAddition } from './rooms/FreeProfiles'
 import { Empty, Icon, Sheet } from './ui'
 import { useNotifications } from './notifications'
@@ -614,9 +615,11 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         ? copy("Список людей оновлено. Перевір ім’я перед наступною дією.", "The participant list has been refreshed. Check the name before continuing.")
         : uncertainParticipantAddition(details, profileReview.name, language))
     }
-    let person: Awaited<ReturnType<typeof api.addParticipant>>
+    let person: Awaited<ReturnType<typeof addParticipant>>
     try {
-      person = await guestSession.scoped(guest, (actor) => api.addParticipant(actor, room.id, profile.display, room.membershipVersion))
+      person = await guestSession.scoped(guest, (actor) => addParticipant(actor, {
+        roomId: room.id, displayName: profile.display, membershipVersion: room.membershipVersion,
+      }))
     } catch (failure) {
       if (!mounted.current) throw failure
       if (isAmbiguousWrite(failure)) {

@@ -2,15 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { retainedRoomProfileLimit } from '../../domain/room-capacity'
 import { newParticipantName, participantName } from '../../domain/room-names'
-import { api, ApiError, isAmbiguousWrite } from '../api'
+import { ApiError, isAmbiguousWrite } from '../api'
 import type { Membership, RoomDetails } from '../api'
 import { guestSession } from '../guest-session'
 import { useApiCopy, useCopy, useLanguage } from '../language'
 import { ParticipantNameField } from '../participant-name-field'
 import { Icon, Sheet } from '../ui'
+import { addParticipant, renameProfile } from './api/free-profiles'
 
 type Refresh = () => Promise<RoomDetails>
-type Check = (details: RoomDetails) => string
+type ProfileWrite = {
+  write: () => Promise<void>
+  describeUncertain: (details: RoomDetails) => string
+  onConfirmed: () => void
+}
+type RosterCheck =
+  | { outcome: 'confirmed'; onConfirmed: () => void }
+  | { outcome: 'uncertain'; describe: (details: RoomDetails) => string }
 export type RoomAction = 'write' | 'check'
 
 export function uncertainParticipantAddition(details: RoomDetails, normalizedName: string, language: 'uk' | 'en' = 'uk') {
@@ -22,65 +30,77 @@ export function uncertainParticipantAddition(details: RoomDetails, normalizedNam
   return details.room.closedAt === null ? 'Профілю з таким ім’ям немає в списку. Можеш спробувати ще раз.' : 'Кімнату закрито.'
 }
 
-function useRoomOperation(refresh: Refresh, onBusy: (action?: RoomAction) => void) {
+function useProfileWrite(refresh: Refresh, onBusy?: (action?: RoomAction) => void) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const lock = useRef(false)
   const [pending, setPending] = useState<RoomAction>()
   const busy = Boolean(pending)
-  const [check, setCheck] = useState<Check>()
+  const [check, setCheck] = useState<RosterCheck>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [writeConfirmed, setWriteConfirmed] = useState(false)
 
-  async function reconcile(check: Check) {
-    setCheck(() => check)
+  function validateName(value: string) {
+    const name = newParticipantName(value)
+    if (!name) setError(copy("Введи ім’я до 80 символів.", "Enter a name of up to 80 characters."))
+    return name
+  }
+
+  async function reconcile(result: RosterCheck) {
+    // A retry retains the outcome and repeats only the roster read.
+    setCheck(result)
     try {
-      setMessage(check(await refresh()))
+      const latest = await refresh()
+      if (result.outcome === 'confirmed') {
+        result.onConfirmed()
+      } else {
+        setMessage(result.describe(latest))
+      }
       setCheck(undefined)
       setError('')
-      setWriteConfirmed(false)
-      return true
-    } catch (error) {
-      setError(copy("Не вдалося перевірити стан кімнати. ", "Could not check the room status. ") + apiMessage(error))
-      return false
+    } catch (failure) {
+      setError(copy("Не вдалося перевірити стан кімнати. ", "Could not check the room status. ") + apiMessage(failure))
     }
   }
 
-  async function attempt(kind: RoomAction, action: () => Promise<unknown>) {
+  async function attempt(kind: RoomAction, action: () => Promise<void>) {
     if (lock.current) return
     lock.current = true
     setPending(kind)
-    onBusy(kind)
-    try { await action() }
-    finally { lock.current = false; setPending(undefined); onBusy() }
+    onBusy?.(kind)
+    try {
+      await action()
+    } finally {
+      lock.current = false
+      setPending(undefined)
+      onBusy?.()
+    }
   }
 
-  function submit(write: () => Promise<void>, uncertain: Check, onConfirmed?: () => void) {
+  function submit({ write, describeUncertain, onConfirmed }: ProfileWrite) {
     if (check) return
     void attempt('write', async () => {
       setMessage('')
       setError('')
-      try { await write() }
-      catch (error) {
-        if (isAmbiguousWrite(error)) await reconcile(uncertain)
-        else setError(apiMessage(error))
+      try {
+        await write()
+      } catch (failure) {
+        if (isAmbiguousWrite(failure)) await reconcile({ outcome: 'uncertain', describe: describeUncertain })
+        else setError(apiMessage(failure))
         return
       }
-      if (!await reconcile(() => {
-        onConfirmed?.()
-        return ''
-      })) setWriteConfirmed(true)
+      await reconcile({ outcome: 'confirmed', onConfirmed })
     })
   }
 
+  const alert = error && check?.outcome === 'confirmed'
+    ? copy("Зміну збережено. Перед наступною дією перевір актуальний стан кімнати.", "Change saved. Check the current room before taking another action.")
+    : error
   return {
-    busy, writing: pending === 'write', blocked: busy || Boolean(check), submit, setError,
+    busy, writing: pending === 'write', blocked: busy || Boolean(check), submit, validateName, setError,
     feedback: <>
       <div role="status" className="local-action-feedback">{message && <p>{message}</p>}</div>
-      {error && <p role="alert" className="field-error">
-        {writeConfirmed ? copy("Зміну збережено. Перед наступною дією перевір актуальний стан кімнати.", "Change saved. Check the current room before taking another action.") : error}
-      </p>}
+      {alert && <p role="alert" className="field-error">{alert}</p>}
       {check && pending !== 'write' && <button className="button soft" type="button" disabled={busy} aria-busy={busy || undefined}
         onClick={() => void attempt('check', () => reconcile(check))}>
         {copy("Перевірити стан кімнати", "Check room status")}
@@ -94,29 +114,46 @@ export function RenameFreeProfile({ guest, room, subject, refresh }: {
 }) {
   const copy = useCopy()
   const [draft, setDraft] = useState<{ value: string; actorVersion: number; rosterVersion: number }>()
-  const operation = useRoomOperation(refresh, () => undefined)
-  const { membershipVersion, rosterVersion } = room
+  const operation = useProfileWrite(refresh)
+  const label = copy("Перейменувати вільний профіль", "Rename available profile")
+
+  function open() {
+    const { membershipVersion, rosterVersion } = room
+    if (membershipVersion === undefined || rosterVersion === undefined) return
+    operation.setError('')
+    setDraft({ value: subject.displayName, actorVersion: membershipVersion, rosterVersion })
+  }
+
+  function save(event: FormEvent<HTMLFormElement>, close: () => void) {
+    event.preventDefault()
+    if (!draft) return
+    if (draft.value === subject.displayName) return close()
+    const name = operation.validateName(draft.value)
+    if (!name) return
+    if (name.display === subject.displayName) return close()
+
+    const { actorVersion, rosterVersion } = draft
+    operation.submit({
+      async write() {
+        await guestSession.scoped(guest, actor => renameProfile(actor, {
+          roomId: room.id, participantId: subject.id, actorVersion, rosterVersion, displayName: name.display,
+        }))
+      },
+      describeUncertain(details) {
+        const current = details.participants.find(person => person.id === subject.id)
+        return current?.displayName === name.display
+          ? copy("Нове ім’я вже відображається у списку.", "The new name is already in the list.")
+          : copy("Зміну не підтверджено. Закрий вікно й перевір актуальний профіль.", "The change couldn’t be confirmed. Close this dialog and check the profile.")
+      },
+      onConfirmed: close,
+    })
+  }
+
   return <>
-    <button className="icon-button profile-rename" type="button" aria-label={copy("Перейменувати вільний профіль", "Rename available profile")}
-      title={copy("Перейменувати вільний профіль", "Rename available profile")} aria-haspopup="dialog" onClick={() => {
-        if (membershipVersion !== undefined && rosterVersion !== undefined) {
-          operation.setError('')
-          setDraft({ value: subject.displayName, actorVersion: membershipVersion, rosterVersion })
-        }
-      }}><Icon name="edit" size={18} /></button>
-    {draft && <Sheet title={copy("Перейменувати вільний профіль", "Rename available profile")} variant="compact" closingDisabled={operation.busy} onClose={() => setDraft(undefined)}>
-      {(close) => <form className="form-stack" onSubmit={(event) => {
-        event.preventDefault()
-        if (draft.value === subject.displayName) { close(); return }
-        const name = newParticipantName(draft.value)
-        if (!name) { operation.setError(copy("Введи ім’я до 80 символів.", "Enter a name of up to 80 characters.")); return }
-        if (name.display === subject.displayName) { close(); return }
-        operation.submit(async () => {
-          await guestSession.scoped(guest, (actor) => api.renameProfile(actor, room.id, subject.id,
-            draft.actorVersion, draft.rosterVersion, name.display))
-        }, (details) => details.participants.find(({ id }) => id === subject.id)?.displayName === name.display
-          ? copy("Нове ім’я вже відображається у списку.", "The new name is already in the list.") : copy("Зміну не підтверджено. Закрий вікно й перевір актуальний профіль.", "The change couldn’t be confirmed. Close this dialog and check the profile."), close)
-      }}>
+    <button className="icon-button profile-rename" type="button" aria-label={label}
+      title={label} aria-haspopup="dialog" onClick={open}><Icon name="edit" size={18} /></button>
+    {draft && <Sheet title={label} variant="compact" closingDisabled={operation.busy} onClose={() => setDraft(undefined)}>
+      {close => <form className="form-stack" onSubmit={event => save(event, close)}>
         <ParticipantNameField value={draft.value} maxLength={80} readOnly={operation.busy}
           onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
         <button className="button primary" type="submit" disabled={operation.blocked} aria-busy={operation.writing || undefined}>{copy("Зберегти", "Save")}</button>
@@ -137,7 +174,7 @@ export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
   const [expanded, setExpanded] = useState(false)
   const [added, setAdded] = useState(false)
   const cooldown = useRef<number | undefined>(undefined)
-  const operation = useRoomOperation(refresh, onBusy)
+  const operation = useProfileWrite(refresh, onBusy)
   const open = room.closedAt === null
   const hasSpace = data.participants.length < retainedRoomProfileLimit
 
@@ -154,17 +191,25 @@ export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!available || !open || !hasSpace || operation.blocked || cooldown.current !== undefined) return
-    const profile = newParticipantName(name)
-    if (!profile) { operation.setError(copy("Введи ім’я до 80 символів.", "Enter a name of up to 80 characters.")); return }
-    operation.submit(async () => {
-      try {
-        await guestSession.scoped(guest, (actor) => api.addParticipant(actor, room.id, profile.display, room.membershipVersion))
-      } catch (error) {
-        if (error instanceof ApiError && ['roster_full', 'profile_creation_finalized'].includes(error.code)) await Promise.allSettled([refresh()])
-        throw error
-      }
-      setName('')
-    }, (latest) => uncertainParticipantAddition(latest, profile.normalized, language), confirmAddition)
+    const profile = operation.validateName(name)
+    if (!profile) return
+    operation.submit({
+      async write() {
+        try {
+          await guestSession.scoped(guest, actor => addParticipant(actor, {
+            roomId: room.id, displayName: profile.display, membershipVersion: room.membershipVersion,
+          }))
+        } catch (error) {
+          if (error instanceof ApiError && ['roster_full', 'profile_creation_finalized'].includes(error.code)) {
+            await Promise.allSettled([refresh()])
+          }
+          throw error
+        }
+        setName('')
+      },
+      describeUncertain: latest => uncertainParticipantAddition(latest, profile.normalized, language),
+      onConfirmed: confirmAddition,
+    })
   }
 
   if (!expanded) return hasSpace ? <button type="button" className="button room-add-person-action"
