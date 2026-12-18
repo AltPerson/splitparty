@@ -5,6 +5,7 @@ import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './
 import { createExpense } from './expenses/api/create-expense'
 import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-invitation'
 import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfile } from './rooms/api/free-profiles'
+import { changeMembership } from './rooms/api/change-membership'
 import { createRoom } from './rooms/api/create-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
@@ -613,8 +614,8 @@ it('sends the reviewed membership versions and rejects an invalid receipt withou
   const kick = { action: 'kick', ...versions, subjectId, subjectVersion: 4 } as const
   const leave = { action: 'leave', ...versions } as const
 
-  await expect(api.membershipAction(first, second, kick)).resolves.toEqual({ participantId: subjectId })
-  await expect(api.membershipAction(first, second, leave)).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
+  await expect(changeMembership(first, { roomId: second, ...kick })).resolves.toEqual({ participantId: subjectId })
+  await expect(changeMembership(first, { roomId: second, ...leave })).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
   expect(fetch).toHaveBeenCalledTimes(2)
   for (const [index, body] of [kick, leave].entries()) {
     expect(fetch).toHaveBeenNthCalledWith(index + 1, '/api/rooms/' + second + '/membership',

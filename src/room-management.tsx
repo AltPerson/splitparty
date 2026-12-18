@@ -14,27 +14,46 @@ type Refresh = () => Promise<RoomDetails>
 
 export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDetails; guest: string; refresh: Refresh; finalized: boolean }) {
   const { room, participants } = data
-  return <Participants highlightViewer viewer={room.participantId} roster={participants.map(({ id, displayName, claimed, membershipState }) => ({
-    id, name: displayName, claimed,
-    role: id === room.participantId && room.isOrganizer ? 'Організатор' : membershipState === 'left' ? 'Вийшов із кімнати' :
-      membershipState === 'kicked' ? 'Видалено з кімнати' : claimed ? 'У кімнаті' : 'Вільний профіль',
-  }))} actions={room.closedAt === null ? (person) => {
-    const subject = participants.find(({ id }) => id === person.id)
-    if (!subject || subject.id === room.participantId || subject.membershipVersion === undefined ||
+  type Participant = RoomDetails['participants'][number]
+
+  function role(person: Participant) {
+    if (person.id === room.participantId && room.isOrganizer) return 'Організатор'
+    if (person.membershipState === 'left') return 'Вийшов із кімнати'
+    if (person.membershipState === 'kicked') return 'Видалено з кімнати'
+    return person.claimed ? 'У кімнаті' : 'Вільний профіль'
+  }
+
+  function memberAction(person: Participant) {
+    if (person.membershipState === 'kicked') {
+      if (!person.returnGranted) return 'grant'
+      return person.canRevokeReturn ? 'revoke' : null
+    }
+    return room.isOrganizer && person.membershipState === 'active' ? 'kick' : null
+  }
+
+  function actions({ id }: { id: string }) {
+    const person = participants.find(participant => participant.id === id)
+    if (!person || id === room.participantId || person.membershipVersion === undefined ||
       room.membershipVersion === undefined || room.rosterVersion === undefined) return null
-    if (!subject.claimed) return <div className="profile-actions">
-      {finalized && <ProfileInvitationButton guest={guest} roomId={room.id} profile={subject} />}
-      <RenameFreeProfile guest={guest} room={room} subject={subject} refresh={refresh} />
-      {subject.canRemove && <MembershipControl guest={guest} room={room} finished={() => void refresh().catch(() => undefined)}
-        subject={{ action: 'remove-profile', subjectId: subject.id, subjectVersion: subject.membershipVersion, name: subject.displayName }} />}
+
+    const subject = { subjectId: id, subjectVersion: person.membershipVersion, name: person.displayName }
+    const refreshRoster = () => void refresh().catch(() => undefined)
+    if (!person.claimed) return <div className="profile-actions">
+      {finalized && <ProfileInvitationButton guest={guest} roomId={room.id} profile={person} />}
+      <RenameFreeProfile guest={guest} room={room} subject={person} refresh={refresh} />
+      {person.canRemove && <MembershipControl guest={guest} room={room} finished={refreshRoster}
+        subject={{ ...subject, action: 'remove-profile' }} />}
     </div>
-    const action = subject.membershipState === 'kicked'
-      ? subject.returnGranted ? subject.canRevokeReturn ? 'revoke' : null : 'grant'
-      : room.isOrganizer && subject.membershipState === 'active' ? 'kick' : null
-    if (!action) return null
-    return <MembershipControl guest={guest} room={room} finished={() => void refresh().catch(() => undefined)}
-      subject={{ action, subjectId: subject.id, subjectVersion: subject.membershipVersion, name: subject.displayName }} />
-  } : undefined} />
+
+    const action = memberAction(person)
+    return action && <MembershipControl guest={guest} room={room} finished={refreshRoster} subject={{ ...subject, action }} />
+  }
+
+  const roster = participants.map(person => ({
+    id: person.id, name: person.displayName, claimed: person.claimed, role: role(person),
+  }))
+  return <Participants highlightViewer viewer={room.participantId} roster={roster}
+    actions={room.closedAt === null ? actions : undefined} />
 }
 
 export function DeleteRoomDialog({ guest, id, onClose, onAccepted }: {
