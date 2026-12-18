@@ -1,5 +1,5 @@
-import { execFileSync, fork } from 'node:child_process'
 import assert from 'node:assert/strict'
+import { execFileSync, fork } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -39,19 +39,15 @@ async function stopTree(child, closed, deadline) {
   }
 }
 
-async function launchBrowser(child) {
+async function launchBrowser() {
   const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-  const server = await chromium.launchServer({
+  return chromium.launchServer({
     host: '127.0.0.1', timeout: 15000, args: ['--lang=uk-UA'],
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     headless: process.env.SPLITPARTY_HEADED !== '1',
     ...(process.env.SPLITPARTY_BROWSER_CHANNEL && { channel: process.env.SPLITPARTY_BROWSER_CHANNEL }),
     ...(process.env.SPLITPARTY_BROWSER_EXECUTABLE && { executablePath: process.env.SPLITPARTY_BROWSER_EXECUTABLE }),
   })
-  if (child.connected) child.send(server.wsEndpoint(), error => {
-    if (error) child.emit('error', error)
-  })
-  return server
 }
 
 // A graceful disconnect may hang. Reserve a separate budget for forced cleanup.
@@ -105,8 +101,10 @@ export async function supervise(file, dir, signal, limits = {}) {
     if (message.failure) fail(message.failure)
     if (message.phase) begin(message.phase)
     if (message.phase === 'readiness') {
-      resources.browser = launchBrowser(resources.child)
-      resources.browser.catch(() => finished.reject('Browser launch failed'))
+      resources.browser = launchBrowser()
+      resources.browser.then(server => {
+        if (resources.child.connected) resources.child.send(server.wsEndpoint())
+      }).catch(() => finished.reject('Browser launch failed'))
     }
     if (message.result !== undefined) report.result = message.result
     if (message.done) finished.resolve()

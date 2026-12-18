@@ -52,3 +52,5 @@ assert.deepEqual(safeResult({
 }), { screens: ['home', null], traffic: [{ conditional: false }] })
 const privateLabels = ['SP-009 expense private', 'SP-001 claimed profile retry · payer · Alice', 'PASS: secret']
 assert.deepEqual(safeResult(privateLabels), [null, null, null])
+assert.equal(failureLocation({ stack: 'Error: private\n    at startWorker (file:///secret/scenario.mjs:64:7)' },
+  'demo.playwright.js'), 'scenario.mjs:64:7')

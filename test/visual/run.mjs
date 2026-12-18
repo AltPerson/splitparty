@@ -44,4 +44,6 @@ for (const file of scenarios) {
 if (pending.size) {
   writeFileSync(join(output, 'cleanup-pending.json'), JSON.stringify([...pending], null, 2))
   console.warn('Unconfirmed cleanup. Check cleanup-pending.json before removing temporary state.')
+  // A failed shutdown may still hold a socket or child handle after the deadline.
+  process.exit(1)
 }

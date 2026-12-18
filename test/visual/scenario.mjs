@@ -17,7 +17,6 @@ const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const visual = join(source, 'test/visual')
 const cli = join(source, 'node_modules/wrangler/bin/wrangler.js')
 const require = createRequire(import.meta.url)
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const [file, state, dir] = process.argv.slice(2)
 const name = file.split('.')[0]
 const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
@@ -85,6 +84,7 @@ process.on('unhandledRejection', error => {
 
 let browser
 async function execute() {
+  const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
   const config = prepareDatabase()
   process.send({ phase: 'readiness' })
   const [origin, address] = await Promise.all([startWorker(config), endpoint.promise])
