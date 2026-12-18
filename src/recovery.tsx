@@ -9,6 +9,7 @@ import { ShareQr } from './share-qr'
 import { useRecoverySessionStatus } from './recovery-session-status'
 import { useNotificationDialog, useNotifications } from './notifications'
 import { CopyButton } from './copy-button'
+import { canRetryRead } from './route-failure'
 import type { ReportFailure } from './route-failure'
 
 const terminalNotes = {
@@ -336,8 +337,7 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
       if (controller.signal.aborted) return
       const message = apiMessage(error)
       const limited = error instanceof ApiError && error.status === 429
-      const retryable = !(error instanceof ApiError) || limited || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
-      if (!retryable) { onFailure(message); return }
+      if (!limited && !canRetryRead(error)) { onFailure(message); return }
 
       // Landing may retain the original link only after the receiving session is verified.
       const verified = await queryClient.fetchQuery(guestSession.options).then(() => true, () => false)
