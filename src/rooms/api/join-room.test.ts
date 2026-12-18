@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  appendInvitationPage, loadInvitationPage, previewInvitation, previewProfileInvitation, redeemProfileInvitation, restoreMembership,
+  appendInvitationPage, joinRoom, loadInvitationPage, previewInvitation, previewProfileInvitation,
+  redeemProfileInvitation, restoreMembership,
 } from './join-room'
 
 const guest = '56c780fb-7d23-4b7f-8983-cd4f011da698'
@@ -76,8 +77,13 @@ describe('invitation previews', () => {
     const continued = await loadInvitationPage({ guest, credential, preview: verified, group: 'claimed', signal })
     expect(appendInvitationPage(verified, continued).claimedDisplayNames.at(-1)).toBe('Максим')
     expect(() => appendInvitationPage(verified, { ...next, claimedDisplayNames: ['ІРА'] })).toThrow('invalid_response')
-    for (const invalid of [{ ...next, room: { ...room, id: participantId } }, { ...next, offset: 51 },
-      { ...next, claimedDisplayNames: [] }, { ...next, unclaimedParticipants: [] }]) {
+    for (const invalid of [
+      { ...next, room: { ...room, id: participantId } },
+      { ...next, group: 'unclaimed' },
+      { ...next, offset: 51 },
+      { ...next, claimedDisplayNames: [] },
+      { ...next, unclaimedParticipants: [] },
+    ]) {
       fetch.mockResolvedValueOnce(Response.json(invalid))
       await expect(loadInvitationPage({ guest, credential, preview: verified, group: 'claimed', signal }))
         .rejects.toMatchObject({ code: 'invalid_response' })
@@ -111,6 +117,21 @@ describe('invitation previews', () => {
 })
 
 describe('joining a room', () => {
+  it.each([
+    { version: 'zero', identity: { participantId, rosterVersion: 0 }, expected: { ...credential, participantId, rosterVersion: 0 } },
+    { version: 'omitted', identity: { participantId }, expected: { ...credential, participantId } },
+  ])('posts a selected participant with rosterVersion $version', async ({ identity, expected }) => {
+    const fetch = stubRequests().mockResolvedValueOnce(Response.json(receipt))
+
+    await expect(joinRoom(guest, credential, identity)).resolves.toEqual(receipt)
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const [path, request] = fetch.mock.calls[0]
+    expect(path).toBe('/api/invitations/join')
+    expect(request.method).toBe('POST')
+    expect(JSON.parse(request.body)).toStrictEqual(expected)
+  })
+
   it('sends both Restore versions in the body, including zero, and rejects malformed receipts', async () => {
     const target = { roomId: room.id }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(receipt))
