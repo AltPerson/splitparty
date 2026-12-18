@@ -125,13 +125,38 @@ async (page, financeHeaders, roomFixture) => {
     check(pending.status() === 201, 'Physical removal fixture has an actual pending expense')
     await other.goto(base + '/rooms/' + removedRoom.id)
     const remove = await openRoomDialog(other, 'Видалити кімнату')
+    const endpoint = base + removedPath + '/delete'
+    const confirm = role(remove, 'button', 'Видалити кімнату')
+    const verify = role(remove, 'button', 'Перевірити стан')
+    const methods = []
+    other.on('request', request => {
+      if (request.url() === endpoint) methods.push(request.method())
+    })
+
+    // A 404 leaves the outcome unknown. Only a verified available room permits reconfirmation.
+    await other.route(endpoint, route => route.fulfill({ status: 404, json: { error: { code: 'room_not_found' } } }), { times: 1 })
+    await confirm.click()
+    await verify.waitFor()
+    await other.route(endpoint, route => route.abort(), { times: 1 })
+    await verify.click()
+    await verify.click()
+    await remove.getByText('Кімната ще доступна. Можеш підтвердити видалення ще раз.').waitFor()
+    check(methods.join() === 'POST,GET,GET', 'A failed status check retries only the read')
+
     const lost = await hold(other, removedPath + '/delete', { loseResponse: true, method: 'POST' })
     try {
-      await role(remove, 'button', 'Видалити кімнату').click()
+      await confirm.click()
       check(await lost.received === 200, 'The deletion actually committed on D1')
+      await checkLockedSheet(other, remove)
+      await confirm.evaluate(button => button.click())
     } finally { lost.release() }
-    await role(remove, 'button', 'Перевірити стан').click()
+    await other.route(endpoint, route => route.fulfill({ json: { state: 'pending' } }), { times: 1 })
+    await verify.click()
+    await remove.getByText('Кімната вже недоступна. Видалення даних триває.').waitFor()
+    await other.waitForURL(base + '/')
+    await verify.click()
     await remove.getByText('Дані кімнати повністю видалено.').waitFor()
+    check(methods.join() === 'POST,GET,GET,POST,GET,GET', 'Only reconfirmation writes, even while purge is pending')
     check(lost.statuses.length === 1 && (await api(other, removedPath)).status() === 404,
       'A status check confirms the removal without another delete POST')
     await role(remove, 'button', 'Готово').click()

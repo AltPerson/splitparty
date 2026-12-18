@@ -1,5 +1,5 @@
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { api, ApiError, asOverview, formatRoomTime, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
@@ -28,7 +28,8 @@ import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
 import { RecoveryDialog } from './recovery'
-import { DeleteRoomDialog, RoomPeople } from './room-management'
+import { RoomPeople } from './rooms/RoomPeople'
+import { DeleteRoomButton, RoomDeletion } from './rooms/RoomDeletion'
 import { MembershipControl } from './rooms/MembershipControl'
 import { AddRoomPerson } from './rooms/FreeProfiles'
 import type { RoomAction } from './rooms/FreeProfiles'
@@ -46,14 +47,6 @@ function navigateLink(navigate: Navigate): MouseEventHandler<HTMLAnchorElement> 
     if (guest && navigator.onLine) void guestSession.recordActivity(guest).catch(() => undefined)
     navigate(pathname + search + hash)
   }
-}
-
-const DeleteRoomContext = createContext<(id: string) => void>(() => {})
-function DeleteRoomButton({ room }: { room: Membership }) {
-  const copy = useCopy()
-  const open = useContext(DeleteRoomContext)
-  return <button className="icon-button lifecycle-trigger lifecycle-delete" type="button" title={copy("Видалити кімнату", "Delete room")}
-    aria-label={copy("Видалити кімнату", "Delete room")} aria-haspopup="dialog" onClick={() => open(room.id)}><Icon name="trash" size={18} /></button>
 }
 
 function Memberships({ rooms, focus, guest, navigate }: { rooms: ListedMembership[]; focus: boolean; guest: string; navigate: Navigate }) {
@@ -77,7 +70,7 @@ function Memberships({ rooms, focus, guest, navigate }: { rooms: ListedMembershi
           aria-label={copy(`Увійти до кімнати: ${room.name}`, `Enter room: ${room.name}`)} aria-describedby={`membership-status-${room.id}`}>
           <Icon name="enter" />
         </a>
-          {room.isOrganizer && <DeleteRoomButton room={room} />}
+          <DeleteRoomButton room={room} />
           <MembershipControl guest={guest} room={room} finished={(action, unfinished) => {
             if (action === 'leave' && unfinished) navigate(financePath(room.id))
             else heading.current?.focus({ preventScroll: true })
@@ -380,7 +373,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
         onClick={() => { setDialog(null); setTransfer(true) }}>
         <Icon name="devices" size={20} />
       </button>
-      {room.isOrganizer && <DeleteRoomButton room={room} />}
+      <DeleteRoomButton room={room} />
       {leaveControl}
     </div>} />
     <main className="workspace workspace-room workspace-live-room" id="main" tabIndex={-1}>
@@ -720,7 +713,6 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   useEffect(() => {
     if (session.isSuccess && !recovering) clearOtherAttempts(session.data)
   }, [session.isSuccess, session.data, recovering])
-  const [deletion, setDeletion] = useState<{ guest: string; id: string }>()
   const match = pathname.match(/^\/rooms\/([^/]+)(\/settlements)?$/)
   const id = match?.[1]
   const overlayId = pathname === '/' && hash.startsWith('#calculations-') ? hash.slice('#calculations-'.length) :
@@ -844,10 +836,8 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   return <>
     <a className="skip-link" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>{copy('До вмісту', 'Skip to content')}</a>
     {(!roomView || personalRoom) && <RealHeader />}
-    <DeleteRoomContext.Provider value={id => { if (guest) setDeletion({ guest, id }) }}>{screen}</DeleteRoomContext.Provider>
-    {deletion && deletion.guest === guest && <DeleteRoomDialog key={guest + deletion.id} guest={guest} id={deletion.id}
-      onClose={() => setDeletion(undefined)} onAccepted={() => {
-        if (id === deletion.id) navigate('/', true)
-      }} />}
+    <RoomDeletion guest={guest} onAccepted={roomId => {
+      if (id === roomId) navigate('/', true)
+    }}>{screen}</RoomDeletion>
   </>
 }

@@ -576,9 +576,6 @@ export const api = {
   renameRoom: (guest: string, id: string, name: string, actorVersion: number, nameRevision: number) =>
     request(`/api/rooms/${encodeURIComponent(id)}/rename`, (value): value is { name: string } =>
       record(value) && value.name === name, { guest, method: 'POST', body: { name, actorVersion, nameRevision } }),
-  deleteRoom: (guest: string, id: string) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/delete`, (value): value is { purgePending: boolean } =>
-      record(value) && typeof value.purgePending === 'boolean', { guest, method: 'POST' }),
   formerRooms: (guest: string, after: string | null, signal: AbortSignal) =>
     request(`/api/rooms/former${after ? '?after=' + encodeURIComponent(after) : ''}`,
       (value): value is { rooms: (PreviewRoom & { pending: boolean; participantCount?: number; participantPreview?: string[]; finalized?: boolean; canReturn?: boolean })[]; nextAfter: string | null } =>
@@ -654,9 +651,6 @@ export const api = {
     request('/api/rooms/allowance',(value): value is RoomAllowance =>
       record(value) && value.limit === 1 && (value.remaining === 0 && timestamp(value.resetAt) ||
         value.remaining === 1 && value.resetAt === null), {guest,signal}),
-  deletionState: (guest:string,id:string)=>
-    request(`/api/rooms/${encodeURIComponent(id)}/delete`,(value): value is {state:'gone'|'pending'|'available'}=>
-      record(value)&&(value.state==='gone'||value.state==='pending'||value.state==='available'),{guest}),
 }
 export function isAmbiguousWrite(error: unknown) {
   return error instanceof ApiError && (error.status === 0 || error.status >= 500 ||
