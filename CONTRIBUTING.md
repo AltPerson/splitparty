@@ -92,6 +92,14 @@ Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `dom
 
 The live entry loads [demo.ts](src/demo.ts) through shared formatting, people and art imports even though [App.tsx](src/App.tsx) is lazy. Check the built entry as well as the import graph when separating these paths.
 
+## Pull request checks
+
+Before opening a PR, run the [local checks](README.md#run-locally) and [affected scenarios](test/README.md). A feature branch push alone does not start [CI](.github/workflows/ci.yml). Opening, updating the head or reopening a PR into any branch runs `quality` on the merge candidate, including for documentation and workflow changes.
+
+New PR events can supersede runs for the same PR. Manual reruns are isolated so retrying an old commit cannot cancel the current candidate. Pushes to `master`, `main` and tags retain separate coverage wherever this workflow is present. Only `master` pushes enter the production queue.
+
+Before merging, verify the current base and independently approved head against the candidate's parents. Match the checkout SHA in the PR run to that candidate and require a successful GitHub Actions `quality` result. Stop if the result is missing, skipped, stale or ambiguous. A push result alone is insufficient.
+
 ## Test discovery
 
 | Check | What it tells you |

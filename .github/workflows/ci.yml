@@ -1,10 +1,19 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master, main]
+    tags: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened]
 
+# Keep retries of older commits out of the current PR's cancellation group.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'splitparty-production' || format('splitparty-ci-{0}', github.run_id) }}
-  cancel-in-progress: false
+  group: >-
+    ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'splitparty-production'
+        || github.event_name == 'pull_request' && github.run_attempt == '1' && format('splitparty-ci-pr-{0}', github.event.number)
+        || format('splitparty-ci-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
