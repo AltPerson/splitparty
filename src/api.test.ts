@@ -7,6 +7,7 @@ import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-inv
 import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfile } from './rooms/api/free-profiles'
 import { changeMembership } from './rooms/api/change-membership'
 import { createRoom } from './rooms/api/create-room'
+import { deleteRoom, readDeletionState } from './rooms/api/delete-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
@@ -277,7 +278,7 @@ describe('same-origin API', () => {
       () => api.previewSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }]),
       () => api.finalizeSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }], first),
       () => api.calculation(first, second), () => api.roomAllowance(first),
-      () => api.deleteRoom(first, second), () => api.deletionState(first, second),
+      () => deleteRoom(first, second), () => readDeletionState(first, second),
     ]
     for (const operation of operations) {
       await expect(operation()).rejects.toMatchObject({ status: 409, code: 'identity_changed' })
