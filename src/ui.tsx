@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
-import type { MouseEvent, PointerEvent, ReactNode } from 'react'
+import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
 import { participantLabel, person, self } from './demo'
 import type { DemoPerson } from './demo'
 import { useNotificationDialog } from './notifications'
@@ -108,6 +108,7 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
   const ref = useRef<HTMLDialogElement>(null)
   const notificationSlot = useRef<HTMLDivElement>(null)
   const afterClose = useRef<(() => void) | undefined>(undefined)
+  const closing = useRef(false)
   const closeHandled = useRef(false)
   const swipe = useRef<{ id: number; startY: number; y: number; time: number; velocity: number } | undefined>(undefined)
   const titleId = useId()
@@ -125,7 +126,8 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
   }
   const closeAfter = (notify?: () => void, swipeDuration?: number) => {
     const dialog = ref.current
-    if (closingDisabled || !dialog?.open || dialog.classList.contains('closing')) return
+    if (closingDisabled || !dialog?.open || closing.current) return
+    closing.current = true
     afterClose.current = notify
     onDismiss?.()
     if (swipeDuration === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) closeDialog(dialog)
@@ -135,11 +137,18 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
     }
   }
   const close = () => closeAfter()
+  // Focus stays inside until native close. Block activation and direct form submissions during exit.
+  function blockClosingAction(event: SyntheticEvent) {
+    if (!closing.current) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
   const backdrop = useBackdropDismiss(close)
   const swipeHeader = {
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
       const dialog = ref.current
-      if (closingDisabled || !dialog || dialog.classList.contains('closing') || !event.isPrimary ||
+      if (closingDisabled || !dialog || closing.current || !event.isPrimary ||
         event.pointerType !== 'touch' || !window.matchMedia('(max-width: 39.99rem)').matches ||
         (event.target instanceof Element && event.target.closest('button, a, input, select, textarea'))) return
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -184,6 +193,7 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
   useLayoutEffect(() => {
     const dialog = ref.current
     if (dialog && !dialog.open) {
+      closing.current = false
       closeHandled.current = false
       dialog.showModal()
       if (variant === 'compact') dialog.querySelector('input')?.focus()
@@ -195,6 +205,8 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
   const dismissal = <button type="button" className="icon-button" aria-label={copy('Закрити вікно', 'Close dialog')} disabled={closingDisabled} onClick={close}><Icon name="close" /></button>
   return <dialog ref={ref} className={`sheet${variant ? ' sheet-' + variant : ''}${variant === 'route-loading' ? ' recovery-prompt' : ''}${blurBackdrop ? ' sheet-blurred' : ''}`} aria-labelledby={titleId}
     {...backdrop}
+    onClickCapture={blockClosingAction}
+    onSubmitCapture={blockClosingAction}
     onClose={(event) => {
       if (event.target === event.currentTarget) finishClose()
     }}

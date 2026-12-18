@@ -80,8 +80,11 @@ async (page, financeHeaders) => {
       await deliverAfterClose({ status: 201, reopen: true })
       assert(writes === 1 && await feedback.count() === 0 && await create.isEnabled(),
         'Late success cannot replace a newer dialog with the old credential')
+      await deliverAfterClose({ status: 409, reopen: true })
+      assert(writes === 2 && await feedback.count() === 0 && await create.isEnabled(),
+        'Late refusal cannot show an error in a newer dialog')
       await deliverAfterClose({ status: 409, reopen: false })
-      assert(writes === 2 && await sheet.count() === 0, 'Late refusal cannot reopen a closed dialog')
+      assert(writes === 3 && await sheet.count() === 0, 'Late refusal cannot reopen a closed dialog')
       await tab.keyboard.press('Escape')
       await invite.waitFor({ state: 'hidden' })
     } finally {
