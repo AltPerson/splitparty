@@ -1,9 +1,10 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, appendInvitationPage, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
+import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
 import { createRoom } from './rooms/api/create-room'
+import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
 
@@ -155,50 +156,17 @@ describe('same-origin API', () => {
       await expect(api.sessionStatus(first, signal)).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
-  it('validates bounded invitation previews and rejects duplicate or mis-scoped continuation rows', async () => {
-    const room = { id: first, name: 'Карпати' }
-    const header = { room, participantCount: 52, claimedCount: 51 }
-    const claimedDisplayNames = Array.from({ length: 50 }, (_, index) => 'Учасник ' + index)
-    const snapshot = { ...header, claimedDisplayNames, unclaimedParticipants: [{ id: second, displayName: 'Іра' }] }
-    const credential = { code: '0000-0000' }
-    const fetch = vi.fn()
-    vi.stubGlobal('fetch', fetch)
-    fetch.mockResolvedValueOnce(Response.json(snapshot))
-    const verified = await api.preview(first, credential)
-    expect(verified).toEqual(snapshot)
-    for (const invalid of [
-      { ...snapshot, guestId: second }, { ...snapshot, claimedCount: 53 },
-      { ...snapshot, claimedDisplayNames: ['ІРА', ...claimedDisplayNames.slice(1)] },
-      { ...snapshot, unclaimedParticipants: [{ id: second, displayName: 'Іра', claimed: false }] },
-    ]) {
-      fetch.mockResolvedValueOnce(Response.json(invalid))
-      await expect(api.preview(first, credential)).rejects.toMatchObject({ code: 'invalid_response' })
-    }
-    const page = { group: 'claimed', offset: 50, participantCount: 52, claimedCount: 51 } as const
-    const next = { ...header, ...page, claimedDisplayNames: ['Максим'] }
-    fetch.mockResolvedValueOnce(Response.json(next))
-    const continued = await api.previewPage(first, credential, page, room, new AbortController().signal)
-    expect(appendInvitationPage(verified, continued).claimedDisplayNames.at(-1)).toBe('Максим')
-    expect(() => appendInvitationPage(verified, { ...next, claimedDisplayNames: ['ІРА'] })).toThrow('invalid_response')
-    for (const invalid of [{ ...next, room: { ...room, id: second } }, { ...next, offset: 51 },
-      { ...next, claimedDisplayNames: [] }, { ...next, unclaimedParticipants: [] }]) {
-      fetch.mockResolvedValueOnce(Response.json(invalid))
-      await expect(api.previewPage(first, credential, page, room, new AbortController().signal))
-        .rejects.toMatchObject({ code: 'invalid_response' })
-    }
-  })
-
   it('honors duplicate detail only for the exact normalized name and eligible profile shape', async () => {
     const profile = { displayName: 'Максим', claimed: false, id: first }
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     for (const invalid of [{ ...profile, guestId: second }, { ...profile, claimed: true }, { ...profile, displayName: 'Мая' }]) {
       fetch.mockResolvedValueOnce(Response.json({ error: { code: 'name_taken', profile: invalid } }, { status: 409 }))
-      await expect(api.join(first, { code: '0000-0000' }, { displayName: 'МАКСИМ' }))
+      await expect(joinRoom(first, { code: '0000-0000' }, { displayName: 'МАКСИМ' }))
         .rejects.toMatchObject({ code: 'name_taken', nameConflict: undefined })
     }
     fetch.mockResolvedValueOnce(Response.json({ error: { code: 'name_taken', profile } }, { status: 409 }))
-    await expect(api.join(first, { code: '0000-0000' }, { displayName: 'МАКСИМ' })).rejects.toMatchObject({ nameConflict: profile })
+    await expect(joinRoom(first, { code: '0000-0000' }, { displayName: 'МАКСИМ' })).rejects.toMatchObject({ nameConflict: profile })
   })
 
   it('validates session responses and sends a cancellable credentialed read', async () => {
@@ -226,7 +194,7 @@ describe('same-origin API', () => {
       { status: 429, headers: { 'Retry-After': '12' } }))
       .mockRejectedValueOnce(new TypeError('network'))
     vi.stubGlobal('fetch', fetch)
-    const error = await api.preview(first, { code: '0000-0000' }).catch((error: ApiError) => error)
+    const error = await previewInvitation(first, { code: '0000-0000' }).catch((error: ApiError) => error)
     expect(error).toMatchObject({ status: 429, code: 'room_code_rate_limited' })
     expect(error).toHaveProperty('retryAt', expect.any(Number))
     if (error instanceof ApiError) expect(error.retryAt).toBeGreaterThanOrEqual(start + 12_000)
@@ -241,8 +209,8 @@ describe('same-origin API', () => {
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
       () => api.rooms(first), () => api.room(first, second), () => api.invitation(first, second),
-      () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => api.preview(first, credential),
-      () => api.join(first, credential, { participantId: second }),
+      () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
+      () => joinRoom(first, credential, { participantId: second }),
       () => api.addParticipant(first, second, 'Guest'),
       () => api.issueAccess(first, 'transfer'), () => api.revokeAccess(first, null), () => api.accessOptions(first),
       () => api.expenses(first, second), () => api.expense(first, second, first),

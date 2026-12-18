@@ -3,8 +3,7 @@ import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financia
 import { normalizeRoomCode } from '../domain/room-codes'
 import { participantName, roomLabel } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
-import { invitationPageSize, profileInvitationPrefix } from '../domain/invitation-preview'
-import type { InvitationPage } from '../domain/invitation-preview'
+import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { accessPath, accessStates, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
 import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
 import { calculateRoundBalances, isAllocationPolicy } from '../domain/settlement'
@@ -36,7 +35,7 @@ export interface ListedMembership extends Membership {
   participantPreview: string[]
 }
 
-interface Profile { id: string; displayName: string }
+export interface Profile { id: string; displayName: string }
 export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: (Profile & { claimed: boolean
   membershipState?: 'active' | 'left' | 'kicked'; membershipVersion?: number
   returnGranted?: boolean; canRevokeReturn?: boolean; canRemove?: boolean
@@ -47,35 +46,9 @@ export type RefreshOverview = (provided?: { snapshot: RoomOverview; previous: Ro
 type ActiveSnapshot = { syncRevision?: number; details: RoomDetails; expenses: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage }
 export type HistorySnapshot = ActiveSnapshot & { guest: string; rounds: SettlementRound[]; finalized: RoomExpense[] }
 export interface Invitation { invitationUrl: string; joinCode: string }
-type PreviewRoom = { id: string; name: string }
-export type ProfileInvitationPreview = {
-  room: PreviewRoom
-  finalized?: boolean
-  profile: Profile
-  claimedCount: number
-  claimedDisplayNames: string[]
-}
-export interface InvitationPreview {
-  finalized?: true
-  activeMember?: boolean
-  room: PreviewRoom
-  participantCount: number
-  retainedProfileCount?: number
-  claimedCount: number
-  claimedDisplayNames: string[]
-  unclaimedParticipants: Profile[]
-  rosterVersion?: number
-  returning?: { displayName: string; membershipVersion: number; allowed: boolean; participantCount?: number; participantPreview?: string[]; finalized?: boolean }
-}
-type InvitationContinuation = Pick<InvitationPreview, 'room'> & InvitationPage & (
-  | { group: 'claimed'; claimedDisplayNames: string[]; unclaimedParticipants?: never }
-  | { group: 'unclaimed'; unclaimedParticipants: Profile[]; claimedDisplayNames?: never }
-)
+export type PreviewRoom = { id: string; name: string }
 export type OfferedProfile = Profile & { rosterVersion?: number }
 type NameConflict = { displayName: string; claimed: true } | (OfferedProfile & { claimed: false })
-export type InvitationCredential = { token: string } | { code: string }
-export type ReturnTarget = InvitationCredential | { roomId: string }
-export type JoinIdentity = { participantId: string; rosterVersion?: number } | { displayName: string }
 export type ExpenseFields = Omit<Expense, 'allocationPolicy'> & { description: string }
 export type RoomExpense = ExpenseFields & Expense & {
   id: string; roomId: string; createdByParticipantId: string; revision: number
@@ -131,11 +104,11 @@ export function roomReadRetryAt(guest: string, room: string) {
   return pendingRoomReadLimit(roomReadScope(guest, room))?.retryAt
 }
 
-function record(value: unknown): value is Record<string, unknown> {
+export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function exactKeys(value: Record<string, unknown>, ...keys: string[]) {
+export function exactKeys(value: Record<string, unknown>, ...keys: string[]) {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
 }
 
@@ -143,7 +116,7 @@ export function isId(value: unknown): value is string {
   return typeof value === 'string' && idPattern.test(value)
 }
 
-function timestamp(value: unknown): value is number {
+export function timestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
@@ -156,7 +129,7 @@ export function isMembership(value: unknown): value is Membership {
     && (value.firstUsedAt == null || timestamp(value.firstUsedAt))
 }
 
-function profile(value: unknown): value is Profile {
+export function profile(value: unknown): value is Profile {
   return record(value) && isId(value.id) && typeof value.displayName === 'string'
 }
 
@@ -294,7 +267,7 @@ const details = (value: unknown): value is RoomDetails =>
     && [item.returnGranted, item.canRevokeReturn, item.canRemove].every((flag) => flag === undefined || typeof flag === 'boolean')
     && profile(item))
 
-function displayName(value: unknown): value is string {
+export function displayName(value: unknown): value is string {
   return typeof value === 'string' && roomLabel(value) === value
 }
 function validNameConflict(value: unknown, submitted: unknown): value is NameConflict {
@@ -304,78 +277,11 @@ function validNameConflict(value: unknown, submitted: unknown): value is NameCon
       value.claimed === false && isId(value.id) && (exactKeys(value, 'displayName', 'claimed', 'id') ||
         exactKeys(value, 'displayName', 'claimed', 'id', 'rosterVersion') && timestamp(value.rosterVersion)))
 }
-function previewHeader(value: unknown): value is Record<string, unknown> & Pick<InvitationPreview, 'room' | 'participantCount' | 'claimedCount'> {
-  return record(value) && record(value.room) && exactKeys(value.room, 'id', 'name') && isId(value.room.id) &&
-    displayName(value.room.name) && timestamp(value.participantCount) && timestamp(value.claimedCount) &&
-    value.claimedCount <= value.participantCount
-}
-const freeProfile = (value: unknown): value is Profile =>
-  record(value) && exactKeys(value, 'id', 'displayName') && isId(value.id) && displayName(value.displayName)
-function uniquePreviewNames(claimed: string[], unclaimed: Profile[]) {
-  const names = [...claimed, ...unclaimed.map(({ displayName }) => displayName)]
-  return new Set(names.map((name) => participantName(name)?.normalized)).size === names.length &&
-    new Set(unclaimed.map(({ id }) => id)).size === unclaimed.length
-}
-function preview(value: unknown): value is InvitationPreview {
-  return previewHeader(value) && (value.finalized === undefined || value.finalized === true) && (value.retainedProfileCount === undefined ||
-    timestamp(value.retainedProfileCount) && value.retainedProfileCount >= value.participantCount) &&
-    (value.rosterVersion === undefined || timestamp(value.rosterVersion)) &&
-    (value.activeMember === undefined || typeof value.activeMember === 'boolean') &&
-    exactKeys(value, 'room', 'participantCount', 'claimedCount', 'claimedDisplayNames', 'unclaimedParticipants',
-      ...(value.finalized ? ['finalized'] : []),
-      ...(value.activeMember === undefined ? [] : ['activeMember']),
-      ...(value.retainedProfileCount === undefined ? [] : ['retainedProfileCount']),
-      ...(value.rosterVersion === undefined ? [] : ['rosterVersion'])) &&
-    Array.isArray(value.claimedDisplayNames) && value.claimedDisplayNames.length === Math.min(invitationPageSize, value.claimedCount) &&
-    value.claimedDisplayNames.every(displayName) && Array.isArray(value.unclaimedParticipants) &&
-    value.unclaimedParticipants.length === Math.min(invitationPageSize, value.participantCount - value.claimedCount) &&
-    value.unclaimedParticipants.every(freeProfile) && uniquePreviewNames(value.claimedDisplayNames, value.unclaimedParticipants)
-}
-function optionalParticipantPreview(count: unknown, names: unknown): boolean {
+export function optionalParticipantPreview(count: unknown, names: unknown): boolean {
   return names === undefined || (timestamp(count) && Array.isArray(names) &&
     names.length === Math.min(count, 3) && names.every(displayName))
 }
 
-function returnPreview(value: unknown): value is Pick<InvitationPreview, 'room' | 'returning' | 'rosterVersion'> {
-  return record(value) && exactKeys(value, 'room', 'returning', 'rosterVersion') &&
-    record(value.room) && exactKeys(value.room, 'id', 'name') && isId(value.room.id) && displayName(value.room.name) &&
-    timestamp(value.rosterVersion) && record(value.returning) && exactKeys(value.returning, 'displayName', 'membershipVersion', 'allowed',
-      ...(value.returning.participantCount === undefined ? [] : ['participantCount']),
-      ...(value.returning.participantPreview === undefined ? [] : ['participantPreview']),
-      ...(value.returning.finalized === undefined ? [] : ['finalized'])) &&
-    displayName(value.returning.displayName) && timestamp(value.returning.membershipVersion) && typeof value.returning.allowed === 'boolean' &&
-    (value.returning.participantCount === undefined || timestamp(value.returning.participantCount)) &&
-    optionalParticipantPreview(value.returning.participantCount, value.returning.participantPreview) &&
-    (value.returning.finalized === undefined || typeof value.returning.finalized === 'boolean')
-}
-function continuation(value: unknown, page: InvitationPage, room: PreviewRoom): value is InvitationContinuation {
-  if (!previewHeader(value) || value.room.id !== room.id || value.room.name !== room.name || value.group !== page.group ||
-    value.offset !== page.offset || value.claimedCount !== page.claimedCount || value.participantCount !== page.participantCount ||
-    value.rosterVersion !== page.rosterVersion) return false
-  const claimed = page.group === 'claimed'
-  const field = claimed ? 'claimedDisplayNames' : 'unclaimedParticipants'
-  const count = claimed ? page.claimedCount : page.participantCount - page.claimedCount
-  const entries = value[field]
-  return page.offset > 0 && page.offset % invitationPageSize === 0 && page.offset < count &&
-    exactKeys(value, 'room', 'participantCount', 'claimedCount', 'offset', 'group', field,
-      ...(page.rosterVersion === undefined ? [] : ['rosterVersion'])) &&
-    Array.isArray(entries) && entries.length === Math.min(invitationPageSize, count - page.offset) &&
-    (claimed ? entries.every(displayName) && uniquePreviewNames(entries, []) :
-      entries.every(freeProfile) && uniquePreviewNames([], entries))
-}
-export function appendInvitationPage(current: InvitationPreview, page: InvitationContinuation): InvitationPreview {
-  const { room, participantCount, claimedCount, rosterVersion } = current
-  const offset = page.group === 'claimed' ? current.claimedDisplayNames.length : current.unclaimedParticipants.length
-  if (!continuation(page, { group: page.group, offset, participantCount, claimedCount, rosterVersion }, room)) {
-    throw new ApiError(200, 'invalid_response')
-  }
-  const claimedDisplayNames = [...current.claimedDisplayNames, ...(page.claimedDisplayNames ?? [])]
-  const unclaimedParticipants = [...current.unclaimedParticipants, ...(page.unclaimedParticipants ?? [])]
-  if (!uniquePreviewNames(claimedDisplayNames, unclaimedParticipants)) throw new ApiError(200, 'invalid_response')
-  return { ...current, claimedDisplayNames, unclaimedParticipants }
-}
-const joined = (value: unknown): value is { roomId: string; participantId: string } =>
-  record(value) && isId(value.roomId) && isId(value.participantId)
 const unclaimed = (value: unknown): value is Profile & { claimed: false } =>
   profile(value) && 'claimed' in value && value.claimed === false
 export type AccessCredential = { purpose: AccessPurpose; url: string; expiresAt: number; credentialId: string }
@@ -710,36 +616,10 @@ export const api = {
         && url.hash.startsWith('#' + profileInvitationPrefix)
         && invitationTokenPattern.test(url.hash.slice(1 + profileInvitationPrefix.length))
     }, { guest, method: 'POST', body: { participantId } }),
-  previewProfileInvitation: (guest: string, profileToken: string, signal: AbortSignal) =>
-    request('/api/invitations/preview', (value): value is ProfileInvitationPreview =>
-      record(value) && record(value.room) && isId(value.room.id) && typeof value.room.name === 'string' && profile(value.profile) &&
-      (value.finalized === undefined || typeof value.finalized === 'boolean') &&
-      timestamp(value.claimedCount) && Array.isArray(value.claimedDisplayNames) && value.claimedDisplayNames.every(displayName) &&
-      value.claimedDisplayNames.length === Math.min(invitationPageSize, value.claimedCount),
-    { guest, method: 'POST', body: { profileToken }, signal }),
-  redeemProfileInvitation: (guest: string, profileToken: string) =>
-    request('/api/invitations/join', joined, { guest, method: 'POST', body: { profileToken } }),
   roomCreationAvailability: (signal?: AbortSignal) => request('/api/rooms/availability',
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
         timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
-  preview: async (guest: string, credential: ReturnTarget, signal?: AbortSignal): Promise<InvitationPreview> => {
-    const value = await request('/api/invitations/preview',
-      (item): item is InvitationPreview | Pick<InvitationPreview, 'room' | 'returning' | 'rosterVersion'> =>
-        'roomId' in credential
-          ? returnPreview(item) && item.room.id === credential.roomId && item.returning?.allowed === true
-          : preview(item) || returnPreview(item), { guest, method: 'POST', body: { ...credential, versioned: true }, signal, includeMembership: true })
-    return 'participantCount' in value ? value : {
-      ...value, participantCount: 0, claimedCount: 0, claimedDisplayNames: [], unclaimedParticipants: [],
-    }
-  },
-  previewPage: (guest: string, credential: InvitationCredential, page: InvitationPage, room: PreviewRoom, signal: AbortSignal) =>
-    request('/api/invitations/preview', (value): value is InvitationContinuation => continuation(value, page, room),
-      { guest, method: 'POST', body: { ...credential, page }, signal }),
-  join: (guest: string, credential: InvitationCredential, identity: JoinIdentity) =>
-    request('/api/invitations/join', joined, { guest, method: 'POST', body: { ...credential, ...identity } }),
-  restoreMembership: (guest: string, credential: ReturnTarget, membershipVersion: number, rosterVersion: number) =>
-    request('/api/invitations/restore', joined, { guest, method: 'POST', body: { ...credential, membershipVersion, rosterVersion } }),
   membershipAction: (guest: string, id: string, body: MembershipCommand) =>
     request(`/api/rooms/${encodeURIComponent(id)}/membership`, (value): value is { participantId: string } =>
       record(value) && isId(value.participantId), { guest, method: 'POST', body }),

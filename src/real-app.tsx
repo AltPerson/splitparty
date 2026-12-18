@@ -6,12 +6,14 @@ import { api, ApiError, asOverview, formatRoomTime, invitationTokenPattern, isAm
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
-import type { Calculation, Invitation, ProfileInvitationPreview, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
+import type { Calculation, Invitation, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
 import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
+import { previewProfileInvitation, redeemProfileInvitation } from './rooms/api/join-room'
+import type { ProfileInvitationPreview } from './rooms/api/join-room'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
 import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
@@ -323,7 +325,8 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
     void Promise.resolve().then(async () => {
       signal.throwIfAborted()
       const guest = await guestSession.ensure()
-      const preview = await guestSession.scoped(guest, (actor) => api.previewProfileInvitation(actor, token, signal), signal)
+      const preview = await guestSession.scoped(guest, actor =>
+        previewProfileInvitation({ guest: actor, profileToken: token }, signal), signal)
       if (!signal.aborted) setDraft({ guest, preview })
     }).catch((failure) => { if (!signal.aborted) setError(failure) })
     return () => request.abort()
@@ -338,7 +341,8 @@ function ProfileInvitationEntry({ token, navigate, currentGuest, background, rep
     setBusy(true)
     setError(undefined)
     try {
-      const result = await guestSession.scoped(guest, (actor) => api.redeemProfileInvitation(actor, token))
+      const result = await guestSession.scoped(guest, actor =>
+        redeemProfileInvitation({ guest: actor, profileToken: token }))
       if (result.roomId !== preview.room.id || result.participantId !== preview.profile.id) throw new ApiError(200, 'invalid_response')
       void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
       if (sameRoute() && sameGuest()) navigate(roomPath(result.roomId), true)
