@@ -4,7 +4,9 @@ Start at the repository root with [Node and npm ci](../README.md#run-locally). U
 
 ## Build and smoke
 
-[CI](../.github/workflows/ci.yml) runs typecheck, lint and unit tests before these checks. [Release](../scripts/public-release.test.mjs) and [migration](../scripts/public-migrations.test.mjs) tests exercise guards offline.
+After one `npm ci`, [CI](../.github/workflows/ci.yml) runs [quality](../scripts/quality.py) on Linux. Typecheck, lint, unit tests, normal build and smoke, then public build and smoke run in order because both builds replace `dist`. In parallel, the [three D1 runs](#identity-and-local-d1) run one at a time. Either path failing stops the job. Logs are grouped by command with elapsed seconds. [Release](../scripts/public-release.test.mjs) and [migration](../scripts/public-migrations.test.mjs) tests exercise guards offline.
+
+To reproduce the combined check on Linux, use Python 3.11+ and run `python3 scripts/quality.py` from a clean checkout after installing dependencies. The runner checks all five ports before starting. It uses Linux child adoption and `/proc` to stop detached Wrangler processes before removing temporary state. Keep the Vitest, Vite, smoke and D1 completion messages in sync with the runner's evidence checks. On other platforms run the commands separately.
 
 | Check | Setup |
 | --- | --- |
@@ -14,7 +16,7 @@ Start at the repository root with [Node and npm ci](../README.md#run-locally). U
 
 ## Identity and local D1
 
-Run `node test/identity/run.mjs` with **one mode per invocation**. Check that its loopback ports are free. The [runner](identity/run.mjs) currently accepts a matching migration list from `/__ready` even when another process owns the port. It can ignore a typo or select just one of two requested modes. Check which suites actually ran.
+Run `node test/identity/run.mjs` with **one mode per invocation**. Check that its loopback ports are free. The [runner](identity/run.mjs) waits for its own Wrangler process to announce the expected address before checking migrations at `/__ready`. It can ignore a typo or select just one of two requested modes. Check which suites actually ran.
 
 | Mode | Ports | What runs |
 | --- | --- | --- |

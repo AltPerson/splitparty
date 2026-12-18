@@ -3,7 +3,7 @@ set -euo pipefail
 
 base_url=http://127.0.0.1:4173
 temp_dir=$(mktemp -d)
-node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort > "$temp_dir/preview.log" 2>&1 &
+NO_COLOR=1 node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort > "$temp_dir/preview.log" 2>&1 &
 preview_pid=$!
 
 cleanup() {
@@ -26,7 +26,9 @@ for (( attempt = 0; attempt < 30; attempt++ )); do
     echo 'Vite preview exited before becoming ready.' >&2
     exit 1
   fi
-  if curl --silent --fail --max-time 1 "$base_url/api/health" -o /dev/null; then
+  # A response from an existing listener must not satisfy readiness before Vite binds.
+  if grep -Fq "$base_url/" "$temp_dir/preview.log" &&
+    curl --silent --fail --max-time 1 "$base_url/api/health" -o /dev/null; then
     break
   fi
   sleep 1
