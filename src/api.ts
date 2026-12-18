@@ -573,9 +573,6 @@ export const api = {
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
         timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
-  renameRoom: (guest: string, id: string, name: string, actorVersion: number, nameRevision: number) =>
-    request(`/api/rooms/${encodeURIComponent(id)}/rename`, (value): value is { name: string } =>
-      record(value) && value.name === name, { guest, method: 'POST', body: { name, actorVersion, nameRevision } }),
   formerRooms: (guest: string, after: string | null, signal: AbortSignal) =>
     request(`/api/rooms/former${after ? '?after=' + encodeURIComponent(after) : ''}`,
       (value): value is { rooms: (PreviewRoom & { pending: boolean; participantCount?: number; participantPreview?: string[]; finalized?: boolean; canReturn?: boolean })[]; nextAfter: string | null } =>
