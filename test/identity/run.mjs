@@ -388,8 +388,16 @@ async function start(protocol, port, vars = [], state = storage) {
   }
   server = spawn(process.execPath, [wrangler, 'dev', '--config', 'test/identity/wrangler.jsonc',
     '--local', '--persist-to', state, '--ip', '127.0.0.1', '--port', String(port), '--local-protocol', protocol,
-    ...vars.flatMap((value) => ['--var', value])], { ...options, detached: process.platform !== 'win32', windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'] })
+    '--inspector-port', '0', ...vars.flatMap((value) => ['--var', value])], {
+    ...options, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  })
+  // Another local Worker can serve the same migrations. Wait for our own listener first.
+  let listening = false
+  server.on('message', message => {
+    let info
+    try { info = JSON.parse(message) } catch { return }
+    if (info?.event === 'DEV_SERVER_READY') listening = info.ip === '127.0.0.1' && info.port === port
+  })
   serverExited = new Promise((resolve) => {
     server.once('error', (error) => { serverLog += error.message })
     server.once('close', resolve)
@@ -400,7 +408,11 @@ async function start(protocol, port, vars = [], state = storage) {
   }
   // Cold workerd startup can exceed 20 seconds during concurrent local acceptance runs.
   const deadline = Date.now() + 90_000
-  while (Date.now() < deadline && server.exitCode === null) {
+  while (Date.now() < deadline && server.exitCode === null && server.signalCode === null) {
+    if (!listening) {
+      await delay(100)
+      continue
+    }
     const applied = await send('/__ready')
       .then(response => response.ok ? response.json() : null)
       .catch(() => null)
