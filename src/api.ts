@@ -28,12 +28,6 @@ export interface Membership {
   firstUsedAt?: number | null
 }
 
-export interface ListedMembership extends Membership {
-  finalized?: true
-  participantCount: number
-  participantPreview: string[]
-}
-
 export interface Profile { id: string; displayName: string }
 export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: (Profile & { claimed: boolean
   membershipState?: 'active' | 'left' | 'kicked'; membershipVersion?: number
@@ -240,13 +234,6 @@ export async function request<T>(
 }
 
 const session = (value: unknown): value is { guestId: string } => record(value) && isId(value.guestId)
-const listedMembership = (value: unknown): value is ListedMembership =>
-  record(value) && (value.finalized === undefined || value.finalized === true) && timestamp(value.participantCount) && value.participantCount > 0 && Array.isArray(value.participantPreview)
-  && value.participantPreview.length === Math.min(3, value.participantCount)
-  && value.participantPreview.every((name: unknown) => typeof name === 'string' && name.length > 0)
-  && isMembership(value)
-const memberships = (value: unknown): value is { rooms: ListedMembership[] } =>
-  record(value) && Array.isArray(value.rooms) && value.rooms.every(listedMembership)
 const validRoomViewer = ({ room, participants }: RoomDetails) =>
   participants.some(({ id, claimed }) => id === room.participantId && claimed)
 
@@ -566,23 +553,12 @@ export const api = {
     (value): value is { guestId: string } => record(value) && exactKeys(value, 'guestId') && session(value) && value.guestId === guest,
     { guest, signal, timeoutMs: 5_000 }),
   createSession: () => request('/api/session', session, { method: 'POST' }),
-  rooms: (guest: string, signal?: AbortSignal) => request('/api/rooms', memberships, { guest, signal }),
   room: (guest: string, id: string, signal?: AbortSignal, includeFinalizedCount = false) =>
     request(`/api/rooms/${encodeURIComponent(id)}${includeFinalizedCount ? '?include=finalizedCount' : ''}`, details, { guest, signal }),
   roomCreationAvailability: (signal?: AbortSignal) => request('/api/rooms/availability',
     (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
       (value.limit === undefined && value.remaining === undefined ||
         timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
-  formerRooms: (guest: string, after: string | null, signal: AbortSignal) =>
-    request(`/api/rooms/former${after ? '?after=' + encodeURIComponent(after) : ''}`,
-      (value): value is { rooms: (PreviewRoom & { pending: boolean; participantCount?: number; participantPreview?: string[]; finalized?: boolean; canReturn?: boolean })[]; nextAfter: string | null } =>
-        record(value) && (value.nextAfter === null || isId(value.nextAfter)) && Array.isArray(value.rooms) &&
-        value.rooms.length <= 20 && value.rooms.every((room: unknown) =>
-          record(room) && isId(room.id) && typeof room.name === 'string' && typeof room.pending === 'boolean' &&
-          (room.participantCount === undefined || timestamp(room.participantCount)) &&
-          optionalParticipantPreview(room.participantCount, room.participantPreview) &&
-          (room.canReturn === undefined || typeof room.canReturn === 'boolean') &&
-          (room.finalized === undefined || typeof room.finalized === 'boolean')), { guest, signal }),
   accessOptions: (guest: string, signal?: AbortSignal) => request('/api/profile-access', accessOptions, { guest, signal }),
   issueAccess: (guest: string, purpose: AccessPurpose) => request('/api/profile-access',
     (value): value is AccessCredential => accessCredential(value, purpose), { guest, method: 'POST', body: { purpose } }),

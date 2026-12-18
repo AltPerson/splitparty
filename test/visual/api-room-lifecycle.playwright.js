@@ -23,6 +23,39 @@ async (page, financeHeaders) => {
     check(response.status() === status, method + ' ' + path + ' expected ' + status + ', got ' + response.status())
     return response.json()
   }
+  async function checkFormerPages(tab, id) {
+    const endpoint = base + '/api/rooms/former'
+    const cursor = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
+    const previous = '56c780fb-7d23-4b7f-8983-cd4f011da698'
+    const room = { id, name: 'Попередня', pending: false }
+    const requests = []
+    const pages = [
+      { rooms: [], nextAfter: cursor }, { rooms: [], nextAfter: cursor },
+      { rooms: [], nextAfter: cursor }, { rooms: [], nextAfter: previous },
+      { rooms: [room], nextAfter: cursor },
+      { rooms: [{ ...room, name: 'Оновлена', canReturn: true }], nextAfter: null },
+    ]
+    const pattern = endpoint + '*'
+    await tab.route(pattern, route => {
+      requests.push(route.request().url())
+      return route.fulfill({ json: pages.shift() ?? { rooms: [], nextAfter: null } })
+    })
+    try {
+      await tab.goto(base + '/')
+      const retry = button(tab, 'Спробувати ще раз')
+      for (const reason of ['repeated', 'backward']) {
+        await retry.waitFor()
+        check(requests.splice(0).join() === [endpoint, endpoint + '?after=' + cursor].join(),
+          'Stop on a ' + reason + ' cursor until explicit retry')
+        await Promise.all([tab.waitForResponse(endpoint + '?after=' + cursor), retry.click()])
+      }
+      const list = role(tab, 'region', 'Розрахунки з попередніх кімнат')
+      await role(list, 'link', 'Повернутися до кімнати: Оновлена').waitFor()
+      check(await list.getByRole('listitem').count() === 1, 'Newest row replaces the same room across pages')
+    } finally {
+      await tab.unroute(pattern)
+    }
+  }
   async function checkRevokeRecovery(owner, row, roomUrl) {
     const endpoint = roomUrl + '/membership'
     const dialog = role(owner, 'dialog', 'Відкликати дозвіл?')
@@ -140,6 +173,7 @@ async (page, financeHeaders) => {
       await button(role(owner, 'dialog', 'Дозволити повернення?'), 'Підтвердити').click()
       await button(row, 'Відкликати дозвіл').waitFor()
       if (width === 320) {
+        await checkFormerPages(member, id)
         await checkRevokeRecovery(owner, row, base + root)
         await button(row, 'Дозволити повернення').click()
         await button(role(owner, 'dialog', 'Дозволити повернення?'), 'Підтвердити').click()
