@@ -92,6 +92,26 @@ async (page) => {
     check(reads === 3 && writes === 0 && await submit.isDisabled(), 'A fresh preflight finds the room and prevents a second creation')
   }
 
+  async function joinSameNamedRoom(tab, name) {
+    const host = await browser.newContext()
+    try {
+      const headers = { Origin: base }
+      const session = await host.request.post(base + '/api/session', { headers })
+      check(session.status() === 201, 'A separate organizer starts a session')
+      const created = await host.request.post(rooms, { headers, data: { name, displayName: 'Олена' } })
+      check(created.status() === 201, 'The organizer creates another room with the same name')
+      const { joinCode } = await created.json()
+      // API setup shares the guest cookie without passing through the page’s Join counter.
+      const joined = await tab.request.post(base + '/api/invitations/join', {
+        headers, data: { code: joinCode, displayName: guestName },
+      })
+      check(joined.status() === 201, 'The returning guest joins the other room')
+      return joined.json()
+    } finally {
+      await host.close()
+    }
+  }
+
   async function checkWrongRoomOnRestore(tab) {
     const roomPath = new globalThis.URL(tab.url()).pathname
     const detail = base + '/api' + roomPath
@@ -102,10 +122,12 @@ async (page) => {
     })
     check(left.status() === 200, 'The joined participant leaves before returning')
 
+    const other = await joinSameNamedRoom(tab, room.name)
     const returnUrl = base + '/#return-' + room.id
     const [before] = await Promise.all([tab.waitForResponse(rooms), tab.goto(returnUrl)])
-    check(before.ok() && !(await before.json()).rooms.some(item => item.id === room.id),
-      'The active room list excludes the departed participant’s room')
+    const active = (await before.json()).rooms
+    check(before.ok() && active.length === 1 && active[0].id === other.roomId && other.roomId !== room.id,
+      'Only the other room is active before restore')
     const guestId = before.request().headers()['x-expected-guest-id']
     const restore = role(tab, 'button', 'Повернутися як ' + guestName)
     let restores = 0
@@ -117,6 +139,13 @@ async (page) => {
       const receipt = await response.json()
       check(response.status() === 200 && receipt.roomId === room.id && receipt.participantId === room.participantId,
         'The Worker restores the original participant')
+      // Order the real memberships for this recovery read only, regardless of creation time.
+      await tab.route(rooms, async read => {
+        const response = await read.fetch()
+        const list = await response.json()
+        if (list.rooms[0]?.id === room.id) list.rooms.reverse()
+        await read.fulfill({ response, json: list })
+      }, { times: 1 })
       // Keep a valid receipt shape so only the comparison with the preview can reject it.
       await route.fulfill({ response, json: { ...receipt, roomId: globalThis.crypto.randomUUID() } })
     })
@@ -129,8 +158,12 @@ async (page) => {
     check(after?.ok() && read.headers()['x-expected-guest-id'] === guestId,
       'Recovery reads the same guest’s memberships')
     const memberships = (await after.json()).rooms
-    check(memberships.some(item => item.id === room.id && item.participantId === room.participantId),
-      'The membership read finds the restored participant')
+    const [first, restored] = memberships
+    check(memberships.length === 2 && first.id === other.roomId && restored.id === room.id,
+      'Recovery receives the other room first and the restored room second')
+    check(first.name === room.name && restored.name === room.name, 'The room names are indistinguishable')
+    check(first.participantId === other.participantId && restored.participantId === room.participantId,
+      'Both memberships belong to the expected participants')
     check(tab.url() === returnUrl, 'A mismatched receipt cannot redirect the guest')
 
     const open = role(tab, 'link', 'Відкрити кімнату · ' + room.name)
