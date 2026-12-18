@@ -79,6 +79,69 @@ async (page, financeHeaders) => {
     const profileToken = new globalThis.URL(await issue(extra.id)).hash.slice('#profile-'.length)
     const results=await Promise.all([outsider,competitor].map(ctx=>request(ctx,'/api/invitations/join','POST',{profileToken},[200,404])))
     assert(results.filter(body=>body.participantId===extra.id).length===1,'Exactly one claimant must win')
+
+    async function checkProfileRecovery(displayName, fault) {
+      const profile = before.participants.find(person => person.displayName === displayName)
+      const link = await issue(profile.id)
+      const visitor = await (await guest()).newPage()
+      const [preview] = await Promise.all([
+        visitor.waitForResponse(origin + '/api/invitations/preview'),
+        visitor.goto(link),
+      ])
+      const guestId = preview.request().headers()['x-expected-guest-id']
+      assert(guestId, 'Preview must identify the guest')
+      const join = visitor.getByRole('button', { name: 'Приєднатися як ' + displayName, exact: true })
+      await join.waitFor()
+      let writes = 0
+      let checkedMembership = false
+      await visitor.route(origin + '/api/invitations/join', async route => {
+        writes++
+        assert(route.request().headers()['x-expected-guest-id'] === guestId, 'Claim changed guest')
+        const response = await route.fetch()
+        const receipt = await response.json()
+        assert(response.ok() && receipt.roomId === room.id && receipt.participantId === profile.id,
+          'The Worker must claim the invited profile before the simulated ' + fault)
+
+        if (fault === 'lost') return route.abort('failed')
+        await route.fulfill({ response, json: { ...receipt, [fault]: globalThis.crypto.randomUUID() } })
+      })
+
+      await visitor.route(origin + '/api/rooms', async read => {
+        assert(writes === 1 && read.request().headers()['x-expected-guest-id'] === guestId, 'Check the same guest after one write')
+        const response = await read.fetch()
+        const { rooms } = await response.json()
+        const [joined] = rooms
+        assert(rooms.length === 1 && joined.id === room.id && joined.participantId === profile.id,
+          'The membership read must confirm the committed claim')
+        checkedMembership = true
+        // Prepend two partial matches so neither ID alone can identify the recovered membership.
+        await read.fulfill({ response, json: { rooms: [
+          { ...joined, participantId: max.id, name: 'Інший профіль' },
+          { ...joined, id: globalThis.crypto.randomUUID() },
+          joined,
+        ] } })
+      }, { times: 1 })
+
+      await join.evaluate(button => {
+        button.click()
+        button.click()
+      })
+      const open = visitor.getByRole('dialog').getByRole('link')
+      await open.waitFor()
+      await join.and(visitor.locator('button:not([aria-busy])')).waitFor()
+      assert(visitor.url() === link && await join.isDisabled(), 'An uncertain claim must recover before navigation')
+      assert(await open.textContent() === 'Відкрити кімнату · ' + room.name, 'Recovery chose the wrong profile')
+      assert(await open.getAttribute('href') === '/rooms/' + room.id, 'Recovery chose the wrong room')
+      await open.click()
+      await visitor.waitForURL(origin + '/rooms/' + room.id)
+      assert(writes === 1 && checkedMembership, 'Recovery must check membership without replaying ' + fault)
+      await visitor.close()
+    }
+
+    await checkProfileRecovery('Гість 3', 'lost')
+    await checkProfileRecovery('Гість 4', 'roomId')
+    await checkProfileRecovery('Гість 5', 'participantId')
+
     const ownerTab=await owner.newPage()
     await ownerTab.goto(origin+'/rooms/'+room.id)
     await ownerTab.getByRole('button',{name:'Видалити кімнату',exact:true}).click()
@@ -146,7 +209,7 @@ async (page, financeHeaders) => {
     await remove.getByRole('button',{name:'Видалити кімнату'}).click()
     await remove.getByRole('button',{name:'Готово'}).click()
     assert(!(await request(pendingOwner,'/api/rooms')).rooms.length,'Pending-expense room still visible')
-    return 'PASS: single-use claim at 15/15, sealed balances, creation/finance guards, one claimant, direct deletion from both entry points, one lost-response write followed by status GET, stale add-person form refreshes after finalization'
+    return 'PASS: single-use claim at 15/15, lost and mismatched claim receipts, sealed balances, creation/finance guards, one claimant, direct deletion from both entry points, one lost-response write followed by status GET, stale add-person form refreshes after finalization'
   } finally {
     await Promise.all(contexts.map(ctx=>ctx.close()))
   }
