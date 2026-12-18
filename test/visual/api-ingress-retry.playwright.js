@@ -4,8 +4,8 @@ async (page) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
-  const tab = async () => {
-    const context = await browser.newContext({ reducedMotion: 'reduce' })
+  const tab = async (locale = 'uk-UA') => {
+    const context = await browser.newContext({ reducedMotion: 'reduce', locale })
     contexts.push(context)
     return context.newPage()
   }
@@ -27,11 +27,27 @@ async (page) => {
     })
     return () => calls
   }
-  const checkEntryLimit = async (dialog) => {
-    const alert = dialog.getByRole('alert').filter({ hasText: 'Забагато спроб' })
-    const status = dialog.getByRole('status').filter({ hasText: 'Забагато спроб' })
-    await Promise.all([alert.waitFor(), status.waitFor()])
-    check(await alert.innerText() === await status.innerText(), 'The alert and cooldown show the same retry delay')
+  const checkEntryLimit = async (client, action, calls, seconds = 2) => {
+    const dialog = client.getByRole('dialog')
+    const waitMessage = /Забагато спроб|Too many attempts/
+    const alert = dialog.getByRole('alert').filter({ hasText: waitMessage })
+    const refusal = dialog.getByText(waitMessage)
+    const expected = await client.locator('html').getAttribute('lang') === 'en'
+      ? `Too many attempts. Try again in ${seconds} sec.`
+      : `Забагато спроб. Спробуй через ${seconds} с.`
+
+    await action.and(client.locator('button:enabled')).waitFor()
+    await client.clock.pauseAt(new Date(await client.evaluate(() => Date.now() + 1_000)))
+    await action.press('Enter')
+    await alert.waitFor()
+    check(await alert.innerText() === expected && await refusal.count() === 1, 'Announce the refusal once with the retry delay')
+    await client.clock.fastForward(seconds * 1_000 - 1)
+    check(await action.isDisabled() && await alert.isVisible() && calls() === 1, 'The refusal blocks retry until the deadline')
+    await client.clock.fastForward(101)
+    await action.and(client.locator('button:enabled')).waitFor()
+    check(await refusal.count() === 0, 'Expiry removes the wait message and allows explicit retry')
+    check(calls() === 1, 'Expiry never replays the refused request')
+    await client.clock.resume()
   }
   const retry = async (client, calls, advance = 2_100, scope = routeFeedback(client)) => {
     const action = button(scope, 'Спробувати ще раз')
@@ -46,7 +62,7 @@ async (page) => {
     const owner = await tab()
     const guest = await tab()
     const receiver = await tab()
-    const create = await tab()
+    const create = await tab('en-GB')
     const initialRead = await tab()
     const directRoom = await tab()
     for (const client of [guest, receiver, create, initialRead, directRoom]) await client.clock.install()
@@ -78,19 +94,25 @@ async (page) => {
     check(await button(directRoom, 'Мої розрахунки').count() === 0, 'the empty room has no settlement entry')
 
     const createSession = await limitOnce(create, '/api/session', 'POST')
+    let creations = 0
+    create.on('request', req => {
+      if (req.url() === base + '/api/rooms' && req.method() === 'POST') creations++
+    })
     await create.goto(base + '/create')
-    const form = create.getByRole('dialog', { name: 'Створити кімнату' })
-    await form.getByRole('textbox', { name: 'Назва кімнати' }).fill('Збережена чернетка')
-    await form.getByRole('textbox', { name: 'Як тебе називати?' }).fill('Іра')
-    const createButton = button(form, 'Створити кімнату')
-    await createButton.click()
-    await createButton.and(create.locator('button:disabled')).waitFor()
-    await checkEntryLimit(form)
-    await create.clock.fastForward(2_100)
-    check(createSession() === 1, 'creation is not automatically repeated')
-    check(await form.getByRole('textbox', { name: 'Назва кімнати' }).inputValue() === 'Збережена чернетка', 'creation draft survives')
-    await createButton.click()
+    const english = globalThis.process.env.VITE_LANGUAGE_PREVIEW === '1'
+    const title = english ? 'Create a room' : 'Створити кімнату'
+    const form = create.getByRole('dialog', { name: title })
+    const roomName = form.getByRole('textbox', { name: english ? 'Room name' : 'Назва кімнати' })
+    const participant = form.getByRole('textbox', { name: english ? 'What should we call you?' : 'Як тебе називати?' })
+    await roomName.fill('Збережена чернетка')
+    await participant.fill('Іра')
+    const createButton = button(form, title)
+    await checkEntryLimit(create, createButton, createSession)
+    check(creations === 0 && await roomName.inputValue() === 'Збережена чернетка' && await participant.inputValue() === 'Іра',
+      'The entire creation draft survives without a room write')
+    await createButton.press('Enter')
     await create.waitForURL('**/rooms/*')
+    check(createSession() === 2 && creations === 1, 'One explicit retry starts the session and creates one room')
 
     const previews = await limitOnce(guest, '/api/invitations/preview', 'POST')
     const joins = await limitOnce(guest, '/api/invitations/join', 'POST', { json: true })
@@ -99,26 +121,21 @@ async (page) => {
     const name = guest.getByRole('textbox', { name: 'Як тебе називати?' })
     await name.fill('Гість')
     const join = button(guest, 'Приєднатися')
-    await join.click()
-    await join.and(guest.locator('button:disabled')).waitFor()
-    await checkEntryLimit(guest.getByRole('dialog'))
-    await guest.clock.fastForward(2_100)
-    check(joins() === 1 && await name.inputValue() === 'Гість', 'join draft survives without replay')
-    await join.click()
+    await checkEntryLimit(guest, join, joins)
+    check(await name.inputValue() === 'Гість', 'The join draft survives the cooldown')
+    await join.press('Enter')
     await guest.waitForURL(base + '/rooms/' + room.id)
+    check(joins() === 2, 'Only the explicit retry joins the room')
     const detail = '/api/rooms/' + room.id
     const membership = (await (await guest.request.get(base + detail)).json()).room
     await request(guest, detail + '/membership', { action: 'leave', actorVersion: membership.membershipVersion, rosterVersion: membership.rosterVersion }, 200)
-    const restores = await limitOnce(guest, '/api/invitations/restore', 'POST')
+    const restores = await limitOnce(guest, '/api/invitations/restore', 'POST', { retryAfter: null })
     await guest.goto(invitationUrl)
     const restore = button(guest, 'Повернутися як Гість')
-    await restore.click()
-    await checkEntryLimit(guest.getByRole('dialog'))
-    await restore.and(guest.locator('button:disabled')).waitFor()
-    await guest.clock.fastForward(2_100)
-    check(restores() === 1, 'restore is not automatically repeated')
-    await restore.click()
+    await checkEntryLimit(guest, restore, restores, 60)
+    await restore.press('Enter')
     await guest.waitForURL(base + '/rooms/' + room.id)
+    check(restores() === 2 && joins() === 2, 'Explicit retry restores the participant without another join')
 
     const status = await owner.request.get(base + '/api/session')
     const { guestId } = await status.json()

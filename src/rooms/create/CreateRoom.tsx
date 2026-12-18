@@ -33,7 +33,7 @@ export function CreateRoom({
 }: CreateRoomProps) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
-  const entry = useEntryReconciliation(isActiveOwnedRoom, navigate, activeOwned?.id)
+  const entry = useEntryReconciliation(isActiveOwnedRoom, navigate)
   // Binding a new session must not render before the parent observes its guest ID.
   const submittedGuest = useRef<string | null>(null)
 
@@ -56,11 +56,13 @@ export function CreateRoom({
       if (!existing) return { actor, current }
 
       entry.showExisting(existing, current)
-      return { message: apiMessage(new ApiError(409, 'active_room_exists')) }
     } catch (error) {
       if (!current()) return
       const message = apiMessage(error)
-      if (error instanceof ApiError && error.status === 429) entry.limit(message, error.retryAt)
+      if (error instanceof ApiError && error.status === 429) {
+        entry.limit(message, error.retryAt)
+        return
+      }
       return { message }
     }
   }
@@ -80,7 +82,13 @@ export function CreateRoom({
       if (!current()) return
       const recovery = recoverWrite(error, actor)
       if (recovery) await recovery
-      if (current()) return apiMessage(error)
+      if (!current()) return
+      const message = apiMessage(error)
+      // Membership confirms the room exists, but cannot validate a malformed receipt.
+      if (error instanceof ApiError && (error.code === 'network_failure' || error.code === 'active_room_exists')) {
+        return { untilConfirmed: message, current }
+      }
+      return message
     }
   }
 
@@ -97,19 +105,28 @@ export function CreateRoom({
   }
 
   const guestChanged = submittedGuest.current !== null && currentGuest !== undefined && submittedGuest.current !== currentGuest
-  let notice = activeOwned ? undefined : creationUnavailable
-  if (guestChanged) notice = apiMessage(identityChanged)
-  const blocked = guestChanged || Boolean(activeOwned || creationUnavailable || entry.blocked)
+  const existing = guestChanged ? undefined : activeOwned ?? entry.found?.room
+  const blocked = guestChanged || Boolean(existing || creationUnavailable || entry.blocked)
+
+  function followUp() {
+    if (guestChanged) return <p role="status">{apiMessage(identityChanged)}</p>
+    if (existing) return null
+    if (!creationUnavailable) return entry.followUp
+    return <>
+      <p role="status">{creationUnavailable}</p>
+      {entry.blocked && entry.followUp}
+    </>
+  }
 
   return <CreateRoomForm
     parseRoomName={newRoomLabel}
     onCreate={handleCreate}
     onClose={() => navigate('/', true)}
     blocked={blocked}
-    intro={activeOwned && <p>
+    confirmation={existing && <p role="status">
       {copy('У тебе вже є відкрита кімната.', 'You already have an open room.')}{' '}
-      <OpenRoomLink room={activeOwned} navigate={navigate} />
+      <OpenRoomLink room={existing} navigate={navigate} current={entry.found?.current} />
     </p>}
-    followUp={notice ? <p role="status">{notice}</p> : entry.followUp}
+    followUp={followUp()}
   />
 }

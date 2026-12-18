@@ -8,9 +8,11 @@ import { ParticipantNameField } from '../participant-name-field'
 import { Sheet } from '../ui'
 import type { CreateRoomRequest } from './api/create-room'
 
-type EntryResult = string | void | Promise<string | void>
+type EntryError = string | { untilConfirmed: string; current: () => boolean }
+type EntryResult = EntryError | void | Promise<EntryError | void>
 type EntryFeedback = {
   blocked?: boolean
+  confirmation?: ReactNode
   followUp?: ReactNode
   onClose?: () => void
 }
@@ -23,10 +25,9 @@ function readParticipantName(data: FormData, copy: ReturnType<typeof useCopy>) {
 
 export type CreateRoomInput = Required<CreateRoomRequest>
 
-export function CreateRoomForm({ onCreate, parseRoomName, intro, ...feedback }: EntryFeedback & {
+export function CreateRoomForm({ onCreate, parseRoomName, ...feedback }: EntryFeedback & {
   onCreate: (input: CreateRoomInput) => EntryResult
   parseRoomName: (value: string) => string | undefined
-  intro?: ReactNode
 }) {
   const copy = useCopy()
   const currencyId = useId()
@@ -43,7 +44,6 @@ export function CreateRoomForm({ onCreate, parseRoomName, intro, ...feedback }: 
 
   return <EntryForm {...feedback} title={copy('Створити кімнату', 'Create a room')} submit={submit}>
     {busy => <>
-      {intro}
       <label className="field">
         {copy('Назва кімнати', 'Room name')}
         <input name="room" placeholder={copy('Наприклад, вихідні з друзями', 'For example, a weekend with friends')}
@@ -106,7 +106,7 @@ export function PreviewJoinForm({ room, onJoin }: {
 }
 
 function EntryForm({
-  title, submitLabel = title, submit, children, blocked, followUp, onClose, roomName, needsName = true,
+  title, submitLabel = title, submit, children, blocked, confirmation, followUp, onClose, roomName, needsName = true,
 }: EntryFeedback & {
   title: string
   submitLabel?: string
@@ -116,7 +116,8 @@ function EntryForm({
   needsName?: boolean
 }) {
   const copy = useCopy()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<EntryError>('')
+  const message = typeof error === 'string' ? error : !confirmation && error.current() && error.untilConfirmed
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
 
@@ -139,9 +140,10 @@ function EntryForm({
 
   const form = (cancel?: () => void) => (
     <form className={cancel ? 'form-stack' : 'surface panel form-stack'} onSubmit={handleSubmit}>
+      {confirmation}
       {children(busy, () => setError(''))}
       {needsName && <ParticipantNameField own name="name" autoComplete="nickname" maxLength={80} readOnly={busy} required />}
-      {error && <p className="field-error" role="alert">{error}</p>}
+      {message && <p className="field-error" role="alert">{message}</p>}
       <button className="button primary" type="submit" aria-busy={busy || undefined} disabled={busy || blocked}>
         {submitLabel}
       </button>
