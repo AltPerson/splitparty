@@ -28,6 +28,24 @@ describe('same-origin API', () => {
     }
   })
 
+  it('reads one room invitation with cancellation and rejects credentials outside the fragment', async () => {
+    const origin = 'https://splitparty.test'
+    const token = 'a'.repeat(43)
+    const invitation = { joinCode: '0123-4567', invitationUrl: origin + '/join#' + token }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(invitation))
+    vi.stubGlobal('location', { origin })
+    vi.stubGlobal('fetch', fetch)
+    const controller = new AbortController()
+
+    await expect(api.invitation(first, 'room/id', controller.signal)).resolves.toEqual(invitation)
+    expect(fetch).toHaveBeenCalledWith('/api/rooms/room%2Fid/invitation', expect.objectContaining({ method: 'GET' }))
+    controller.abort()
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+
+    fetch.mockResolvedValueOnce(Response.json({ ...invitation, invitationUrl: origin + '/join?token=' + token }))
+    await expect(api.invitation(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
+  })
+
   it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
     const origin = 'https://splitparty.test'
     const fragment = '#' + 'A'.repeat(43)
