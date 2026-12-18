@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, appendInvitationPage } from '../../api'
+import { appendInvitationPage, previewInvitation, previewInvitationPage, previewProfileInvitation, redeemProfileInvitation, restoreMembership } from './join-room'
 
 const guest = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const room = { id: 'c3bb0848-fa31-4f67-abc4-40aac333c3f7', name: 'Trip' }
@@ -23,7 +23,7 @@ describe('invitation previews', () => {
     const denied = { ...returnPreview, returning: { ...returning, allowed: false } }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(denied))
 
-    await expect(api.preview(guest, credential)).resolves.toEqual({
+    await expect(previewInvitation(guest, credential)).resolves.toEqual({
       ...denied, participantCount: 0, claimedCount: 0, claimedDisplayNames: [], unclaimedParticipants: [],
     })
     expect(fetch).toHaveBeenCalledWith('/api/invitations/preview', expect.objectContaining({
@@ -36,7 +36,7 @@ describe('invitation previews', () => {
   it('requires a permitted return to the requested room when entering by room ID', async () => {
     const target = { roomId: room.id }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(returnPreview))
-    await expect(api.preview(guest, target)).resolves.toMatchObject(returnPreview)
+    await expect(previewInvitation(guest, target)).resolves.toMatchObject(returnPreview)
 
     for (const invalid of [
       { room, participantCount: 0, claimedCount: 0, claimedDisplayNames: [], unclaimedParticipants: [] },
@@ -47,7 +47,7 @@ describe('invitation previews', () => {
       { ...returnPreview, rosterVersion: -1 },
     ]) {
       fetch.mockResolvedValueOnce(Response.json(invalid))
-      await expect(api.preview(guest, target)).rejects.toMatchObject({ code: 'invalid_response' })
+      await expect(previewInvitation(guest, target)).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
 
@@ -61,7 +61,7 @@ describe('invitation previews', () => {
     const next = { ...page, room, unclaimedParticipants: [{ id: participantId, displayName: 'Max' }] }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(next))
 
-    const received = await api.previewPage(guest, credential, page, room, signal)
+    const received = await previewInvitationPage(guest, credential, page, room, signal)
     expect(fetch).toHaveBeenCalledWith('/api/invitations/preview', expect.objectContaining({
       method: 'POST', headers, body: JSON.stringify({ ...credential, page }),
     }))
@@ -69,7 +69,7 @@ describe('invitation previews', () => {
     expect(() => appendInvitationPage({ ...preview, rosterVersion: 4 }, received)).toThrow('invalid_response')
 
     fetch.mockResolvedValueOnce(Response.json({ ...next, rosterVersion: 2 }))
-    await expect(api.previewPage(guest, credential, page, room, signal)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(previewInvitationPage(guest, credential, page, room, signal)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 })
 
@@ -78,13 +78,13 @@ describe('joining a room', () => {
     const target = { roomId: room.id }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(receipt))
 
-    await expect(api.restoreMembership(guest, target, 0, 7)).resolves.toEqual(receipt)
+    await expect(restoreMembership(guest, target, 0, 7)).resolves.toEqual(receipt)
     expect(fetch).toHaveBeenCalledWith('/api/invitations/restore', expect.objectContaining({
       method: 'POST', headers, body: JSON.stringify({ ...target, membershipVersion: 0, rosterVersion: 7 }),
     }))
 
     fetch.mockResolvedValueOnce(Response.json({ roomId: room.id }))
-    await expect(api.restoreMembership(guest, target, 0, 7)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(restoreMembership(guest, target, 0, 7)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('keeps profile-token preview and redemption separate from ordinary credentials', async () => {
@@ -96,11 +96,11 @@ describe('joining a room', () => {
       .mockResolvedValueOnce(Response.json({ ...preview, claimedCount: 1 }))
 
     const signal = new AbortController().signal
-    await expect(api.previewProfileInvitation(guest, profileToken, signal)).resolves.toEqual(preview)
-    await expect(api.redeemProfileInvitation(guest, profileToken)).resolves.toEqual(receipt)
+    await expect(previewProfileInvitation(guest, profileToken, signal)).resolves.toEqual(preview)
+    await expect(redeemProfileInvitation(guest, profileToken)).resolves.toEqual(receipt)
     const post = expect.objectContaining({ method: 'POST', headers, body: JSON.stringify({ profileToken }) })
     expect(fetch).toHaveBeenNthCalledWith(1, '/api/invitations/preview', post)
     expect(fetch).toHaveBeenNthCalledWith(2, '/api/invitations/join', post)
-    await expect(api.previewProfileInvitation(guest, profileToken, signal)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(previewProfileInvitation(guest, profileToken, signal)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 })

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
-import { api, ApiError, appendInvitationPage, isAmbiguousWrite } from '../../api'
-import type { InvitationPreview, JoinIdentity, OfferedProfile, ReturnTarget } from '../../api'
+import { api, ApiError, isAmbiguousWrite } from '../../api'
+import type { OfferedProfile } from '../../api'
 import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../../guest-session'
 import { JoinPreview } from '../../join-preview'
 import { useApiCopy, useCopy } from '../../language'
@@ -10,6 +10,8 @@ import { RoomParticipantIcons } from '../../room-entry'
 import { RouteFailure } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { Sheet } from '../../ui'
+import { appendInvitationPage, joinRoom, previewInvitation, previewInvitationPage, restoreMembership } from '../api/join-room'
+import type { InvitationPreview, JoinIdentity, ReturnTarget } from '../api/join-room'
 import { roomPath } from '../navigation'
 import type { Navigate } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
@@ -22,7 +24,7 @@ export async function openInvitation(credential: ReturnTarget, signal: AbortSign
   const guest = await guestSession.ensure()
   signal.throwIfAborted()
   return guestSession.scoped(guest, async actor => {
-    const preview = await api.preview(actor, credential, signal)
+    const preview = await previewInvitation(actor, credential, signal)
     const draft = { credential, preview, guest }
     if (preview.returning) return { draft, member: false }
     const member = preview.activeMember ??
@@ -80,7 +82,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
   }
 
   async function refreshPreview(signal: AbortSignal) {
-    const fresh = await guestSession.scoped(guest, actor => api.preview(actor, credential, signal), signal)
+    const fresh = await guestSession.scoped(guest, actor => previewInvitation(actor, credential, signal), signal)
     if (fresh.room.id !== draft.preview.room.id) throw new ApiError(200, 'invalid_response')
     setPreview(fresh)
     setAvailable(true)
@@ -101,7 +103,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
       const offset = group === 'claimed' ? preview.claimedDisplayNames.length : preview.unclaimedParticipants.length
       const { room, participantCount, claimedCount, rosterVersion } = preview
       try {
-        const page = await guestSession.scoped(guest, actor => api.previewPage(actor, credential,
+        const page = await guestSession.scoped(guest, actor => previewInvitationPage(actor, credential,
           { group, offset, participantCount, claimedCount, rosterVersion }, room, signal), signal)
         setPreview(appendInvitationPage(preview, page))
       } catch (error) {
@@ -130,10 +132,10 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
     if (identity === 'restore') {
       const { returning, rosterVersion } = preview
       if (!returning || rosterVersion === undefined) throw new ApiError(409, 'membership_changed')
-      return api.restoreMembership(actor, credential, returning.membershipVersion, rosterVersion)
+      return restoreMembership(actor, credential, returning.membershipVersion, rosterVersion)
     }
     if ('roomId' in credential) throw new ApiError(409, 'membership_changed')
-    return api.join(actor, credential, identity)
+    return joinRoom(actor, credential, identity)
   }
 
   async function handleJoin(identity: JoinChoice) {
