@@ -130,6 +130,17 @@ async (page) => {
     const membership = (await (await guest.request.get(base + detail)).json()).room
     await request(guest, detail + '/membership', { action: 'leave', actorVersion: membership.membershipVersion, rosterVersion: membership.rosterVersion }, 200)
     const restores = await limitOnce(guest, '/api/invitations/restore', 'POST', { retryAfter: null })
+    const returnUrl = base + '/#return-' + room.id
+    const returnPreviews = await limitOnce(guest, '/api/invitations/preview', 'POST')
+    await guest.goto(returnUrl)
+    await retry(guest, returnPreviews)
+    const returning = guest.getByRole('dialog', { name: 'Повернутися до кімнати', exact: true })
+    await button(returning, 'Повернутися як Гість').waitFor()
+    check(guest.url() === returnUrl && returnPreviews() === 2 && restores() === 0,
+      'Explicit retry reopens the former room without restoring membership')
+    await button(returning, 'Скасувати').click()
+    await guest.waitForURL(base + '/')
+
     await guest.goto(invitationUrl)
     const restore = button(guest, 'Повернутися як Гість')
     await checkEntryLimit(guest, restore, restores, 60)
