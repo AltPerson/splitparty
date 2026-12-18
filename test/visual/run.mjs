@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { runInThisContext } from 'node:vm'
 import { financeHeaders } from './finance.mjs'
+import { roomFixture } from './room-fixture.mjs'
 import { prepareAllocationUpgrade } from '../identity/allocation-upgrade.mjs'
 
 const source = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -121,7 +122,7 @@ async function test(file, state) {
     const run = runInThisContext('(' + body + '\n)', {filename:file})
     const eventFailure = new Promise((_, reject) => { onUnhandled = reject })
     process.on('unhandledRejection', onUnhandled)
-    await Promise.race([run(page, financeHeaders), eventFailure, new Promise((_, reject) => {
+    await Promise.race([run(page, financeHeaders, roomFixture), eventFailure, new Promise((_, reject) => {
       timer = globalThis.setTimeout(() => reject(Error('Scenario exceeded five minutes')), 300000)
     })])
   } finally {
