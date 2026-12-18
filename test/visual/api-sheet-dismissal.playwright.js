@@ -45,7 +45,7 @@ async (page, financeHeaders, roomFixture) => {
     const free = await api(owner, root + '/participants', 'POST', { displayName: 'Степан' })
     check(free.status() === 201, 'Available profile created')
 
-    // Intercept unintended writes. Only the later deliberate delete reaches local D1.
+    // Intercept unintended writes. Deliberate writes below use local D1.
     for (const tab of [owner, member]) {
       await tab.route(base + root + '/*', route =>
         route.request().method() === 'GET' ? route.continue() : route.fulfill({ status: 400, json: { error: { code: 'invalid_request' } } }))
@@ -110,7 +110,9 @@ async (page, financeHeaders, roomFixture) => {
     }
     await people.getByRole('status').filter({ hasText: 'Людину додано' }).waitFor()
     check(writes.length === 1 && writes[0] === base + root + '/participants', 'Exactly one addition')
-    await owner.mouse.click(2, 2)
+    // A success notice can render before the write lock has been released.
+    await people.locator('button[aria-label="Закрити вікно"]:enabled').waitFor()
+    await owner.mouse.click(48, 48)
     await people.waitFor({ state: 'detached' })
 
     await openRoomDialog(owner, removeRoom)

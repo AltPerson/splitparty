@@ -89,6 +89,18 @@ async (page) => {
     check(await background(peopleOpener) === peopleOpenerBackground, 'Swipe dismissal left the people trigger highlighted')
 
     await peopleOpener.tap()
+    const people = dialog('Люди')
+    await people.waitFor()
+    await tab.keyboard.press('Escape')
+    check(await people.evaluate(node => node.matches('[open].closing')), 'Exit started with normal motion')
+    await tab.emulateMedia({ reducedMotion: 'reduce' })
+    check(await tab.evaluate(() => globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      Boolean(globalThis.document.querySelector('dialog[open].closing'))), 'Motion preference changed before exit finished')
+    await people.waitFor({ state: 'detached', timeout: 2500 })
+    check(await peopleOpener.evaluate(node => node.matches(':focus')), 'Motion change restores focus')
+    await tab.emulateMedia({ reducedMotion: 'no-preference' })
+
+    await peopleOpener.tap()
     await dismissBySwipe('Люди', button('Додати витрату', true), 'Додати витрату')
     await dialog('Додати витрату').getByRole('button', { name: 'Закрити вікно' }).tap()
     await dialog('Додати витрату').waitFor({ state: 'detached' })
