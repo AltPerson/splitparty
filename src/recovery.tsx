@@ -9,7 +9,7 @@ import { ShareQr } from './share-qr'
 import { useRecoverySessionStatus } from './recovery-session-status'
 import { useNotificationDialog, useNotifications } from './notifications'
 import { CopyButton } from './copy-button'
-import type { ReportFailure } from './real-app'
+import type { ReportFailure } from './route-failure'
 
 const terminalNotes = {
   expired: ['Термін дії посилання минув.', 'This link has expired.'],
@@ -140,6 +140,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       }
     }, Math.max(0, item.expiresAt * 1000 - Date.now())))
     return () => timers.forEach((timer) => window.clearTimeout(timer))
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Keep expiry tied to credentials and mode. The countdown recreates copy every second.
   }, [credentials, mode])
   useLayoutEffect(() => {
     if (mode) return
@@ -167,6 +168,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
   }, [cancelOptionsRead, mode, refreshOptions])
   useEffect(() => {
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- Invalidate the latest generation, including writes started after this effect ran.
       generation.current++
       cancelOptionsRead()
     }
@@ -344,6 +346,7 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
       else onFailure(message.replace(/ (?:Спробуй ще раз|Try again)\.$/, '') + copy(" Відкрий початкове приватне посилання ще раз.", " Open the original private link again."))
     })
     return () => controller.abort()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Keep the original request's language. Rendering feedback must not repeat accessPreview.
   }, [token, valid, onFailure])
 
   useLayoutEffect(() => {

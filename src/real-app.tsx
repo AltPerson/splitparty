@@ -2,11 +2,11 @@ import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expe
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api, ApiError, appendInvitationPage, asOverview, formatRoomTime, invitationTokenPattern, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
-import { useApiCopy, useCopy, useLanguage } from './language'
+import { api, ApiError, asOverview, formatRoomTime, invitationTokenPattern, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
+import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
-import type { Calculation, Invitation, InvitationPreview, ProfileInvitationPreview, ReturnTarget, JoinIdentity, ListedMembership, Membership, OfferedProfile, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
+import type { Calculation, Invitation, ProfileInvitationPreview, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
 import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
@@ -14,32 +14,25 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
+import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
+import type { JoinDraft } from './rooms/join/JoinRoom'
 import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
 import { financePath, returnPath, roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
 import { useEntryReconciliation } from './rooms/use-entry-reconciliation'
-import { JoinPreview, JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
+import { JoinPreviewLayout, JoinProfileChip, JoinRoster } from './join-preview'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
-import type { InvitationPage } from '../domain/invitation-preview'
+import { RouteFailure } from './route-failure'
+import type { LandingProblem, ReportFailure } from './route-failure'
 import { newRoomLabel } from '../domain/room-names'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
 import { RecoveryDialog } from './recovery'
 import { AddRoomPerson, DeleteRoomDialog, LifecycleControl, RoomPeople } from './room-management'
 import type { RoomAction } from './room-management'
-import { InvitationContent, Landing } from './room-entry'
+import { InvitationContent, Landing, RoomParticipantIcons } from './room-entry'
 import { Icon, LoadingPrompt, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
 import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
-
-export type RouteRetry = true | 'session' | 'check-rooms' | (() => void)
-export type ReportFailure = (message: string, retry?: RouteRetry, toastOnly?: 'error' | 'info', retryAt?: number) => void
-export type LandingProblem = { message: string; valid: () => boolean; retry?: () => void; retryAt?: number; ownsSession?: boolean; checkedRooms?: () => void }
-type JoinDraft = { credential: ReturnTarget; preview: InvitationPreview; guest: string }
-
-function RouteFailure({ report, message, retry, toastOnly, retryAt }: { report: ReportFailure; message: string; retry?: RouteRetry; toastOnly?: 'error' | 'info'; retryAt?: number }) {
-  useEffect(() => { report(message, retry, toastOnly, retryAt) }, [report, message, retry, toastOnly, retryAt])
-  return null
-}
 
 const canRetryRead = (error: unknown) =>
   !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
@@ -91,18 +84,6 @@ function DeleteRoomButton({ room }: { room: Membership }) {
   const open = useContext(DeleteRoomContext)
   return <button className="icon-button lifecycle-trigger lifecycle-delete" type="button" title={copy("Видалити кімнату", "Delete room")}
     aria-label={copy("Видалити кімнату", "Delete room")} aria-haspopup="dialog" onClick={() => open(room.id)}><Icon name="trash" size={18} /></button>
-}
-
-function RoomParticipantIcons({ count, names }: { count: number; names?: string[] }) {
-  const language = useLanguage()
-  const shown = names?.length ?? Math.min(count, 3)
-  const total = participantCount(count, language)
-  const label = names?.length ? `${total}: ${names.join(', ')}` : total
-  return <span className="membership-people" role="img" aria-label={label}>
-    {Array.from({ length: shown }, (_, index) =>
-      <span key={index} title={names?.[index]} aria-hidden="true"><Icon name="person" size={14} /></span>)}
-    {count > shown && <span aria-hidden="true">+{count - shown}</span>}
-  </span>
 }
 
 function Memberships({ rooms, focus, guest, navigate }: { rooms: ListedMembership[]; focus: boolean; guest: string; navigate: Navigate }) {
@@ -269,190 +250,6 @@ function RoomCreationLimits({ guest, allowance, availability }: {
       </div>}
     </Sheet>}
   </div>
-}
-
-function JoinRoom({ draft, navigate, background, reportFailure }: {
-  draft: JoinDraft; navigate: Navigate; background: ReactNode; reportFailure: ReportFailure
-}) {
-  const copy = useCopy()
-  const { apiMessage } = useApiCopy()
-  const { credential, guest } = draft
-  const [preview, setPreview] = useState(draft.preview)
-  const [available, setAvailable] = useState(true)
-  const [choice, setChoice] = useState('')
-  const [offered, setOffered] = useState<OfferedProfile>()
-  const [message, setMessage] = useState<ReactNode>('')
-  const [readError, setReadError] = useState<unknown>()
-  const [retryAt, setRetryAt] = useState(0)
-  const [reading, setReading] = useState<InvitationPage['group'] | 'refresh'>()
-  const [writing, setWriting] = useState(false)
-  const pending = useRef<AbortController | null>(null)
-  const mutation = useRef<AbortController | null>(null)
-  const reconciliation = useEntryReconciliation((room) => room.id === preview.room.id, navigate)
-  useEffect(() => () => { pending.current?.abort(); mutation.current?.abort() }, [])
-  useEffect(() => {
-    if (!retryAt) return
-    const timer = window.setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [retryAt])
-
-  function clearRoster() {
-    setAvailable(false)
-    setChoice((previous) => previous === 'new' ? previous : '')
-    setOffered(undefined)
-    setPreview((current) => ({ ...current, claimedDisplayNames: [], unclaimedParticipants: [] }))
-  }
-
-  async function read(group?: InvitationPage['group']) {
-    if (pending.current || retryAt > Date.now()) return
-    const request = new AbortController()
-    pending.current = request
-    const signal = request.signal
-    setReading(group ?? 'refresh')
-    setReadError(undefined)
-    const first = async () => {
-      const fresh = await guestSession.scoped(guest, (actor) => api.preview(actor, credential, signal), signal)
-      if (fresh.room.id !== draft.preview.room.id) throw new ApiError(200, 'invalid_response')
-      setPreview(fresh)
-      setAvailable(true)
-    }
-    try {
-      if (!group || 'roomId' in credential) await first()
-      else {
-        const offset = group === 'claimed' ? preview.claimedDisplayNames.length : preview.unclaimedParticipants.length
-        const { room, participantCount, claimedCount, rosterVersion } = preview
-        try {
-          const page = await guestSession.scoped(guest, (actor) => api.previewPage(actor, credential,
-            { group, offset, participantCount, claimedCount, rosterVersion }, room, signal), signal)
-          setPreview(appendInvitationPage(preview, page))
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.code !== 'preview_changed') throw error
-          clearRoster()
-          setMessage(copy("Список людей змінився. Перевір свій вибір.", "The participant list has changed. Check your selection."))
-          await first()
-        }
-      }
-    } catch (error) {
-      if (signal.aborted) return
-      if (error instanceof ApiError && ['invitation_not_found', 'profile_invitation_required'].includes(error.code)) {
-        reportFailure(apiMessage(error))
-        return
-      }
-      if (error instanceof ApiError && (error.status === 404 || error.status === 401 || error.code === 'identity_changed')) clearRoster()
-      if (error instanceof ApiError && error.status === 429) setRetryAt(error.retryAt ?? Date.now() + 60_000)
-      setReadError(error)
-    } finally {
-      pending.current = null
-      if (!signal.aborted) setReading(undefined)
-    }
-  }
-
-  async function join(identity: JoinIdentity | 'restore') {
-    if (mutation.current || pending.current || !available || reconciliation.blocked || retryAt > Date.now()) return
-    const operation = new AbortController()
-    mutation.current = operation
-    setWriting(true)
-    setMessage('')
-    setOffered(undefined)
-    const sameRoute = reconciliation.routeScope()
-    const sameGuest = guestSession.feedbackScope(guest)
-    const current = () => sameRoute() && sameGuest() && !operation.signal.aborted
-    try {
-      const result = await guestSession.scoped(guest, (actor) => identity === 'restore' && preview.returning && preview.rosterVersion !== undefined
-        ? api.restoreMembership(actor, credential, preview.returning.membershipVersion, preview.rosterVersion)
-        : identity === 'restore' || 'roomId' in credential ? Promise.reject(new ApiError(409, 'membership_changed')) : api.join(actor, credential, identity), operation.signal)
-      if (result.roomId !== preview.room.id) throw new ApiError(200, 'invalid_response')
-      void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-      void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
-      if (identity === 'restore') queryClient.removeQueries({ queryKey: roomKey(guest, result.roomId) })
-      if (current()) navigate(roomPath(result.roomId), true)
-    } catch (error) {
-      if (!current()) return
-      const errorMessage = apiMessage(error)
-      if (error instanceof ApiError && error.status === 429) {
-        reconciliation.limit(errorMessage, error.retryAt)
-        return
-      }
-      setMessage(errorMessage)
-      if (error instanceof ApiError) {
-        if (error.code === 'already_joined' || isAmbiguousWrite(error)) await reconciliation.reconcile(guest)
-        if (error.code === 'profile_unavailable' || error.code === 'preview_changed') {
-          clearRoster()
-          setMessage(error.code === 'profile_unavailable' ? copy("Цей профіль уже зайнято. Перевір доступні профілі.", "This profile is already taken. Check the available profiles.") :
-            copy("Список людей змінився. Перевір свій вибір.", "The participant list has changed. Check your selection."))
-          await read()
-        }
-        if (['membership_changed', 'roster_full', 'profile_creation_finalized', 'invitation_or_profile_not_found'].includes(error.code)) await read()
-        if (error.status === 404) clearRoster()
-        if (error.code === 'name_taken') {
-          const conflicting = error.nameConflict
-          if (conflicting?.claimed) setMessage(<>{copy("У кімнаті вже є", "The room already has")} <bdi>{conflicting.displayName}</bdi>{copy(". Додай прізвище або нікнейм, щоб вас можна було розрізнити.", ". Add a surname or nickname to tell you apart.")}</>)
-          else if (conflicting) {
-            setMessage(<>{copy("Профіль «", "The profile “")}<bdi>{conflicting.displayName}</bdi>{copy("» уже створено й він вільний. Якщо це ти, вибери його й підтвердь приєднання.", "” is available. If it’s yours, choose it and confirm.")}</>)
-            setOffered(conflicting)
-          } else setMessage(copy("Таке ім’я вже є в кімнаті. Додай прізвище або нікнейм.", "This name is already in the room. Add a surname or nickname."))
-        }
-      }
-    } finally {
-      mutation.current = null
-      if (!operation.signal.aborted) setWriting(false)
-    }
-  }
-
-  const retryable = !available && readError instanceof ApiError &&
-    (readError.status === 0 || readError.status === 429 || readError.status >= 500 || readError.code === 'invalid_response')
-  const feedback = <>
-      {message && <p className="field-error" role="alert">{message}</p>}
-      {readError != null && <p className="field-error" role="alert">{apiMessage(readError)}</p>}
-      {(retryable || !available && reading === 'refresh' && !writing) && <button type="button" className="button soft"
-        disabled={Boolean(reading || retryAt)} aria-busy={reading === 'refresh' || undefined}
-        onClick={() => void read()}>{copy("Оновити запрошення", "Refresh invitation")}</button>}
-      {reconciliation.followUp}
-    </>
-  const { returning } = preview
-  if (returning) {
-    if (!returning.allowed) return <><div inert>{background}</div>
-      <RouteFailure report={reportFailure} message={apiMessage(new ApiError(404, 'room_not_found'))} toastOnly="info" />
-    </>
-    return <>
-      {background}
-      <Sheet title={copy("Повернутися до кімнати", "Return to room")} blurBackdrop onClose={() => navigate('/', true)} closingDisabled={writing}>
-        {(close) => <div className="form-stack">
-          <div className="return-room-summary">
-            <div className="membership-title">
-              <h3><bdi>{preview.room.name}</bdi></h3>
-              {returning.finalized !== undefined && <span className="room-badge">{returning.finalized ? copy("Пораховано", "Settled") : copy("Відкрита", "Open")}</span>}
-            </div>
-            {returning.participantCount !== undefined && <RoomParticipantIcons count={returning.participantCount} names={returning.participantPreview} />}
-          </div>
-          {feedback}
-          <button type="button" className="button primary" onClick={() => void join('restore')}
-            disabled={!available || writing || Boolean(reading || retryAt) || reconciliation.blocked}
-            aria-busy={writing || undefined}><span>{copy("Повернутися як", "Return as")} <bdi>{returning.displayName}</bdi></span></button>
-          <button type="button" className="button quiet" onClick={close} disabled={writing}>{copy("Скасувати", "Cancel")}</button>
-        </div>}
-      </Sheet>
-    </>
-  }
-  return <>
-    {background}
-    <Sheet title={copy("Приєднатися до кімнати", "Join a room")} blurBackdrop onClose={() => navigate('/', true)} closingDisabled={writing}>
-      {(cancel) => <JoinPreview preview={preview} available={available} choice={choice}
-        choose={(value) => { setChoice(value); setMessage('') }} offered={offered}
-        blocked={writing || reconciliation.blocked || Boolean(retryAt)} loading={reading} submitting={writing}
-        loadMore={(group) => void read(group)} join={join} feedback={feedback} cancel={cancel} />}
-    </Sheet>
-  </>
-}
-async function openInvitation(credential: ReturnTarget, signal: AbortSignal) {
-  const guest = await guestSession.ensure()
-  signal.throwIfAborted()
-  return guestSession.scoped(guest, async (actor) => {
-    const preview = await api.preview(actor, credential, signal)
-    const member = preview.returning ? false : preview.activeMember ??
-      (await api.rooms(actor, signal)).rooms.some(({ id }) => id === preview.room.id)
-    return { draft: { credential, preview, guest }, member }
-  }, signal)
 }
 
 function LinkEntry({ token, returnRoomId, navigate, currentGuest, background, reportFailure }: {
