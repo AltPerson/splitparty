@@ -49,6 +49,35 @@ describe('same-origin API', () => {
     }
   })
 
+  it('issues one guest-bound invitation for the selected profile and validates its credential', async () => {
+    const origin = 'https://splitparty.test'
+    const token = 'p'.repeat(43)
+    const fragment = '#profile-' + token
+    const receipt = { invitationUrl: origin + '/join' + fragment }
+    const participantId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+    vi.stubGlobal('location', { origin })
+    vi.stubGlobal('fetch', fetch)
+    const issue = () => api.issueProfileInvitation(first, 'room/id', participantId)
+
+    await expect(issue()).resolves.toEqual(receipt)
+    expect(fetch).toHaveBeenCalledWith('/api/rooms/room%2Fid/profile-invitation', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ 'X-Expected-Guest-Id': first }),
+      body: JSON.stringify({ participantId }),
+    }))
+
+    const invalid = [
+      origin + '/join#' + token, origin + '/join#profile-short', origin + '/join?lang=uk' + fragment,
+      origin + '/connect' + fragment, 'https://other.test/join' + fragment, 'https://user@splitparty.test/join' + fragment,
+    ]
+    for (const invitationUrl of invalid) {
+      fetch.mockResolvedValueOnce(Response.json({ invitationUrl }, { status: 201 }))
+      await expect(issue()).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
+    }
+    expect(fetch).toHaveBeenCalledTimes(1 + invalid.length)
+  })
+
   it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
     const origin = 'https://splitparty.test'
     const fragment = '#' + 'A'.repeat(43)
