@@ -57,7 +57,7 @@ async (page) => {
         await tokenGuest.setViewportSize({ width, height: 850 })
         check(await tokenGuest.locator('html').evaluate((node) => node.scrollWidth <= node.clientWidth), 'Preview fits at ' + width)
         await tokenGuest.locator('html').evaluate(async (node) => { await node.ownerDocument.fonts.ready })
-        await tokenGuest.screenshot({ path: `join-preview-free-${count}-${width}.png`, fullPage: true })
+        await tokenGuest.screenshot({ path: `join-preview-free-${count}-${width}.png`, fullPage: true, animations: 'disabled' })
       }
     }
     await role(tokenGuest, 'button', 'Скасувати').press('Enter')

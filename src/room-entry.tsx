@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { formatRoomCode, normalizeRoomCode } from '../domain/room-codes'
-import { art } from './demo'
+import { art, participantCount } from './demo'
 import { Icon } from './ui'
 import { ShareQr } from './share-qr'
 import { CopyButton } from './copy-button'
@@ -110,6 +110,18 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
       {demo && <small className="demo-caption" id="demo-room-code">{copy('Демо · код працює лише в цій вкладці.', 'Demo · the code works in this tab only.')}</small>}
     </section>
   </main>
+}
+
+export function RoomParticipantIcons({ count, names }: { count: number; names?: string[] }) {
+  const language = useLanguage()
+  const shown = names?.length ?? Math.min(count, 3)
+  const total = participantCount(count, language)
+  const label = names?.length ? `${total}: ${names.join(', ')}` : total
+  return <span className="membership-people" role="img" aria-label={label}>
+    {Array.from({ length: shown }, (_, index) =>
+      <span key={index} title={names?.[index]} aria-hidden="true"><Icon name="person" size={14} /></span>)}
+    {count > shown && <span aria-hidden="true">+{count - shown}</span>}
+  </span>
 }
 
 export function InvitationContent({ code, href, guest, demo = false }: { code: string; href: string; guest?: string; demo?: boolean }) {

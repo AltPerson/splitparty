@@ -10,7 +10,7 @@ Work on the application from `master`. Start with [the local setup](README.md#ru
 | --- | --- | --- |
 | `/` and `/#my-rooms` | [Landing](src/room-entry.tsx) → `Memberships`, `FormerRooms` and `RoomCreationLimits`. Session verification gates the room list. Global availability and the guest’s daily allowance are separate reads. | `api-beta-room-daily-creation` |
 | `/create` | [CreateRoom](src/rooms/create/CreateRoom.tsx) connects [CreateRoomForm](src/rooms/EntryForm.tsx) to the guest session and [creation limits](src/rooms/create/use-creation-limits.ts). | `api-room-entry-network` |
-| `/join` and `/#return-<id>` | [JoinRoom](src/real-app.tsx) accepts a guest-scoped code draft or a preview from `LinkEntry`. Ordinary joins use [JoinPreview](src/join-preview.tsx). Returning members get a separate confirmation. If the receipt names a different room, [reconciliation](src/rooms/use-entry-reconciliation.tsx) checks the guest’s memberships for the previewed room. `ProfileInvitationEntry` handles profile links. | `api-invitation-preview`, [api-room-entry-network](test/visual/api-room-entry-network.playwright.js) |
+| `/join` and `/#return-<id>` | [RealApp](src/real-app.tsx) routes codes and links. [JoinRoom](src/rooms/join/JoinRoom.tsx) keeps the guest, credential and preview together. `writeMembership` chooses Join or Restore. `handleJoin` checks the receipt against the preview before updating caches or navigating. [JoinPreview](src/join-preview.tsx) handles profile selection. `ProfileInvitationEntry` handles separate profile links. | [api-invitation-preview](test/visual/api-invitation-preview.playwright.js), [api-room-entry-network](test/visual/api-room-entry-network.playwright.js) |
 | `/rooms/:id` | `RealRoom` reads the active snapshot. `RoomShell` composes [expenses](src/live-expenses.tsx), [people and membership actions](src/room-management.tsx), rename, delete and `RoomInvitation` with [QR sharing](src/share-qr.tsx). | `api-room-management` |
 | Expense editor and history | [LiveExpenseEditor](src/live-expenses.tsx) opens [ExpenseForm](src/expenses.tsx). [LiveSettlementDialog and LiveSettlementHistory](src/live-settlements.tsx) own selection, confirmation and round detail. | `api-expense-optimization`, `api-settlement-conflicts` |
 | `/#calculations-<id>` and `/rooms/:id/settlements` | [LiveCalculations](src/live-calculations.tsx) opens over the landing page. The in-room view uses the combined room snapshot. Both use [calculation views](src/calculations.tsx). | `api-calculation-reuse` |
@@ -69,7 +69,9 @@ The client methods `revokeAccess`, `pendingSettlement` and `settlementRounds` cu
 
 ## Changing dependencies
 
-`npm run lint` checks the Rules of Hooks and effect dependencies in `src/rooms/`, `App.tsx`, `participants.tsx`, `real-app.tsx` and `live-expenses.tsx`. Extend the [file list](eslint.config.js) as you extract or change React modules. Check what should restart each effect before adding dependencies.
+`npm run lint` checks the Rules of Hooks and effect dependencies in the [configured React modules](eslint.config.js). Extend the file list as you extract or change components. Check what should restart each effect before adding dependencies.
+
+[RouteFailure](src/route-failure.tsx) shares the reporting contract between the router, live screens and [recovery](src/recovery.tsx). Recovery can now report a failure without importing the app root. Room lists and the return dialog share [RoomParticipantIcons](src/room-entry.tsx).
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
@@ -78,7 +80,6 @@ Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `dom
 | Existing cycle | What to separate |
 | --- | --- |
 | [ui](src/ui.tsx) ↔ [notifications](src/notifications.tsx) | Both directions load at runtime. `Sheet` registers with notifications, which imports `Icon`. |
-| [real-app](src/real-app.tsx) ↔ [recovery](src/recovery.tsx) | Recovery imports `ReportFailure` as a type only. |
 | [expense-store](worker/expense-store.ts) ↔ [settlement-store](worker/settlement-store.ts) | Expenses use round queries and projections. Settlements import only the `ExpenseRow` type from expenses. |
 
 The live entry loads [demo.ts](src/demo.ts) through shared formatting, people and art imports even though [App.tsx](src/App.tsx) is lazy. Check the built entry as well as the import graph when separating these paths.

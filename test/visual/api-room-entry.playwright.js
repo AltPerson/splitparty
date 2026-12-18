@@ -115,6 +115,13 @@ async (page) => {
     await heading(linkGuest, 'Приєднатися до кімнати')
     check((await get(linkGuest, '/api/session')).status() === 200, 'Direct preview establishes the guest session')
     check(await role(linkGuest, 'radio', 'Софія Вільний').count() === 0, 'Claimed profiles disappear from later previews')
+    await newName(linkGuest, 'СОФІЯ')
+    const conflict = linkGuest.getByRole('alert').filter({ hasText: 'Додай прізвище або нікнейм' })
+    await conflict.waitFor()
+    check(await conflict.locator('bdi').innerText() === 'Софія' &&
+      await role(linkGuest, 'textbox', 'Як тебе називати?').inputValue() === 'СОФІЯ',
+      'A claimed name identifies the existing participant and preserves the typed draft')
+    check(await role(linkGuest, 'radio', 'Софія Вільний').count() === 0, 'A conflict cannot offer a claimed profile')
     await newName(linkGuest, 'Мая')
     await linkGuest.waitForURL((url) => url.pathname === roomUrl.pathname)
     await heading(linkGuest, roomName)
