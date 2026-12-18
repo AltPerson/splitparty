@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
-import { api, ApiError, isAmbiguousWrite } from '../../api'
+import { ApiError, isAmbiguousWrite } from '../../api'
+import { listRooms } from '../api/room-lists'
 import type { OfferedProfile } from '../../api'
 import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../../guest-session'
 import { JoinPreview } from '../../join-preview'
@@ -28,7 +29,7 @@ export async function openInvitation(credential: ReturnTarget, signal: AbortSign
     const draft = { credential, preview, guest }
     if (preview.returning) return { draft, member: false }
     const member = preview.activeMember ??
-      (await api.rooms(actor, signal)).rooms.some(({ id }) => id === preview.room.id)
+      (await listRooms(actor, signal)).rooms.some(({ id }) => id === preview.room.id)
     return { draft, member }
   }, signal)
 }

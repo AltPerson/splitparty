@@ -1,12 +1,12 @@
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { MouseEventHandler, ReactNode } from 'react'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, asOverview, formatRoomTime, isId, roomReadRetryAt, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
-import type { Calculation, ListedMembership, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
+import type { Calculation, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
 import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
 import { LiveExpenses } from './live-expenses'
@@ -20,7 +20,7 @@ import { ProfileInvitationEntry } from './rooms/join/ProfileInvitationEntry'
 import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
 import type { JoinDraft } from './rooms/join/JoinRoom'
 import { isActiveOwnedRoom, membershipOptions } from './rooms/memberships'
-import { financePath, returnPath, roomPath } from './rooms/navigation'
+import { financePath, navigateLink, roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { canRetryRead, QueryProblem, RouteFailure, useRateLimitDeadline, useRetryPending } from './route-failure'
@@ -33,99 +33,11 @@ import { DeleteRoomButton, RoomDeletion } from './rooms/RoomDeletion'
 import { MembershipControl } from './rooms/MembershipControl'
 import { AddRoomPerson } from './rooms/FreeProfiles'
 import type { RoomAction } from './rooms/FreeProfiles'
-import { Landing, RoomParticipantIcons } from './room-entry'
+import { Landing } from './room-entry'
 import { Icon, LoadingPrompt, RoomSkeleton, Sheet, useLoadingPromptDelay } from './ui'
 import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
-
-function navigateLink(navigate: Navigate): MouseEventHandler<HTMLAnchorElement> {
-  return event => {
-    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    const { pathname, search, hash } = event.currentTarget
-    const guest = queryClient.getQueryData<string | null>(guestSession.options.queryKey)
-    if (guest && navigator.onLine) void guestSession.recordActivity(guest).catch(() => undefined)
-    navigate(pathname + search + hash)
-  }
-}
-
-function Memberships({ rooms, focus, guest, navigate }: { rooms: ListedMembership[]; focus: boolean; guest: string; navigate: Navigate }) {
-  const copy = useCopy()
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    if (focus) heading.current?.focus()
-  }, [focus])
-  return <section className="surface panel form-stack" aria-labelledby="my-rooms">
-    <h2 id="my-rooms" tabIndex={-1} ref={heading}>{copy('Мої кімнати', 'My rooms')}</h2>
-    <ul className="list roster membership-list">
-      {rooms.map((room) => <li key={room.id}>
-        <div className="membership-title">
-          <strong><bdi>{room.name}</bdi></strong>
-          <span id={`membership-status-${room.id}`} className={room.closedAt === null ? 'room-badge' : 'room-badge room-badge-closed'}>
-            {room.finalized ? copy('Пораховано', 'Settled') : room.closedAt === null ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')}
-          </span>
-        </div>
-        <RoomParticipantIcons count={room.participantCount} names={room.participantPreview} />
-        <div className="membership-actions"><a className="icon-button membership-enter" onClick={navigateLink(navigate)} href={roomPath(room.id)} title={copy("Увійти до кімнати", "Enter room")}
-          aria-label={copy(`Увійти до кімнати: ${room.name}`, `Enter room: ${room.name}`)} aria-describedby={`membership-status-${room.id}`}>
-          <Icon name="enter" />
-        </a>
-          <DeleteRoomButton room={room} />
-          <MembershipControl guest={guest} room={room} finished={(action, unfinished) => {
-            if (action === 'leave' && unfinished) navigate(financePath(room.id))
-            else heading.current?.focus({ preventScroll: true })
-          }} />
-        </div>
-      </li>)}
-    </ul>
-  </section>
-}
-
-function FormerRooms({ guest, navigate }: { guest: string; navigate: Navigate }) {
-  const copy = useCopy()
-  type FormerRoomPage = Awaited<ReturnType<typeof api.formerRooms>>
-  const query = useInfiniteQuery({
-    queryKey: formerRoomsKey(guest),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page: FormerRoomPage) => page.nextAfter ?? undefined,
-    refetchOnMount: 'always', refetchOnWindowFocus: true, refetchOnReconnect: true,
-    gcTime: 0,
-    queryFn: ({ signal, pageParam }) => guestSession.scoped(guest, async (actor) => {
-      const page = await api.formerRooms(actor, pageParam, signal)
-      if (page.nextAfter && pageParam && page.nextAfter <= pageParam) throw new ApiError(200, 'invalid_response')
-      return page
-    }, signal),
-  })
-  const { hasNextPage, isFetching, isError, fetchNextPage } = query
-  useEffect(() => {
-    if (hasNextPage && !isFetching && !isError) void fetchNextPage()
-  }, [hasNextPage, isFetching, isError, fetchNextPage])
-  if (query.isError) return <QueryProblem error={query.error} retry={() => void query.refetch()} busy={query.isFetching} />
-  if (query.isPending) return <p className="sr-only" role="status">{copy("Перевіряємо доступні розрахунки…", "Checking available balances…")}</p>
-  const rooms = new Map(query.data.pages.flatMap((page) => page.rooms).map((room) => [room.id, room]))
-  if (!rooms.size) return hasNextPage ? <p className="sr-only" role="status">{copy("Перевіряємо доступні розрахунки…", "Checking available balances…")}</p> : null
-  return <section className="surface panel form-stack" aria-labelledby="former-rooms">
-    <h2 id="former-rooms">{copy("Розрахунки з попередніх кімнат", "Balances from previous rooms")}</h2>
-    <ul className="list roster membership-list">
-      {[...rooms.values()].map(({ id, name, pending, finalized, participantCount, participantPreview, canReturn }) => <li key={id}>
-        <div className="membership-title">
-          <strong><bdi>{name}</bdi></strong>
-          {finalized && <span className="room-badge">{copy("Пораховано", "Settled")}</span>}
-          {pending && <span className="room-badge room-badge-closed">{copy("Є непораховані витрати", "Unsettled expenses")}</span>}
-        </div>
-        {participantCount !== undefined && <RoomParticipantIcons count={participantCount} names={participantPreview} />}
-        <div className="membership-actions">
-          <a className="icon-button former-room-calculations" href={financePath(id)} onClick={navigateLink(navigate)}
-            title={copy("Переглянути розрахунки", "View balances")} aria-label={copy(`Переглянути розрахунки: ${name}`, `View balances: ${name}`)}><Icon name="wallet" /></a>
-          {canReturn && <a className="icon-button membership-enter" href={returnPath(id)} onClick={navigateLink(navigate)}
-            title={copy("Повернутися до кімнати", "Return to room")} aria-label={copy(`Повернутися до кімнати: ${name}`, `Return to room: ${name}`)} aria-haspopup="dialog">
-            <Icon name="enter" />
-          </a>}
-        </div>
-      </li>)}
-    </ul>
-  </section>
-}
+import { FormerRooms, Memberships } from './rooms/RoomLists'
 
 function RoomClockTooltip({ label, content, caption, className = 'room-allowance-clock', urgent }: {
   label: string; content: ReactNode; caption?: string; className?: string; urgent?: boolean

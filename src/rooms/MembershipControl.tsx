@@ -7,6 +7,7 @@ import { formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey,
 import { useApiCopy, useCopy, useLanguage } from '../language'
 import { Icon, Sheet } from '../ui'
 import { useMounted } from '../use-mounted'
+import { listRooms } from './api/room-lists'
 import { changeMembership } from './api/change-membership'
 import type { MemberAction } from './api/change-membership'
 import { removeProfile } from './api/free-profiles'
@@ -124,7 +125,7 @@ export function MembershipControl({ guest, room, finished, subject, beginLeave }
   async function checkOutcome(selected: Confirmation): Promise<boolean | undefined> {
     if (selected.action === 'leave') {
       const signal = AbortSignal.timeout(8_000)
-      const { rooms } = await guestSession.scoped(guest, actor => api.rooms(actor, signal), signal)
+      const { rooms } = await guestSession.scoped(guest, actor => listRooms(actor, signal), signal)
       if (!rooms.some(({ id }) => id === selected.room.id)) return finishLeave(selected.room)
     } else {
       const live = await guestSession.scoped(guest, actor => api.room(actor, selected.room.id))

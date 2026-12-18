@@ -8,6 +8,7 @@ import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfil
 import { changeMembership } from './rooms/api/change-membership'
 import { createRoom } from './rooms/api/create-room'
 import { deleteRoom, readDeletionState } from './rooms/api/delete-room'
+import { listRooms } from './rooms/api/room-lists'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
 const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' } })
@@ -261,7 +262,7 @@ describe('same-origin API', () => {
     const credential = { code: '0000-0000' }
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
-      () => api.rooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
+      () => listRooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
       () => addParticipant(first, { roomId: second, displayName: 'Guest' }),
