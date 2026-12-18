@@ -20,6 +20,16 @@ try {
     assert.ok(report.timings[phase] >= 0 && report.timings.teardown >= 0)
     console.log('PASS timeout and cleanup', phase, report.timings)
   }
+
+  const { report, pendingState } = await supervise('disconnect-probe.js',
+    join(output, 'disconnect'), new globalThis.AbortController().signal)
+  assert.equal(report.status, 'FAIL')
+  assert.equal(report.phase, 'teardown')
+  assert.equal(report.unhandledRejections, 1)
+  assert.equal(report.pageErrors, 0)
+  assert.equal(report.cleanupFailure, undefined)
+  assert.equal(pendingState, undefined)
+  console.log('PASS rejection during browser disconnect')
 } finally {
   rmSync(output, { recursive: true, force: true })
 }

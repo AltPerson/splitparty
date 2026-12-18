@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { DatabaseSync } from 'node:sqlite'
+import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { runInThisContext } from 'node:vm'
 import { financeHeaders } from './finance.mjs'
@@ -123,9 +124,13 @@ try {
 } catch (error) {
   process.send({ phase: 'teardown', failure: failureLocation(error, file) ?? 'No local frame' })
 }
+
+let disconnectFailure
 try {
   await browser?.close()
-  process.send({ done: true })
 } catch {
-  process.send({ done: true, failure: 'Browser disconnect failed' })
+  disconnectFailure = 'Browser disconnect failed'
 }
+// Node reports rejected disconnect listeners at the end of this turn, before the supervisor sees done.
+await setImmediate()
+process.send({ done: true, failure: disconnectFailure })
