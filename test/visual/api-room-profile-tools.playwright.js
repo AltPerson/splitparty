@@ -48,8 +48,20 @@ async (page, financeHeaders) => {
       const { id: referenced } = await post(owner, path + '/participants', { displayName: 'Ірина' }, 201)
       await post(owner, path + '/expenses', { description: 'Спільна покупка', amount: 50, payerId: room.participantId, consumerIds: [referenced] }, 201)
       await member.goto(url)
+      await member.emulateMedia({ reducedMotion: 'no-preference' })
+      let renamePosts = 0
+      member.on('request', request => {
+        if (request.method() === 'POST' && request.url() === base + path + '/rename') renamePosts++
+      })
       await role(member, 'button', 'Карпати').click()
       const title = role(member, 'textbox', 'Назва кімнати')
+      await title.fill('   ')
+      await title.press('Enter')
+      await title.and(member.locator('[aria-invalid="true"]')).waitFor()
+      await title.fill('  Карпати  ')
+      await title.press('Tab')
+      await role(member, 'button', 'Карпати').click()
+      check(renamePosts === 0, 'Invalid input and a normalized no-op on blur do not write')
       await title.fill('Карпатський вечір')
       check(await title.evaluate((node) => {
         const style = node.ownerDocument.defaultView.getComputedStyle(node)
@@ -61,13 +73,15 @@ async (page, financeHeaders) => {
       await role(member, 'button', 'Карпатський вечір').click()
       await title.fill('Скасована назва')
       await title.press('Escape')
-      await role(member, 'button', 'Карпатський вечір').waitFor()
+      await member.keyboard.press('Enter')
+      await title.waitFor()
+      check(await title.inputValue() === 'Карпатський вечір' && renamePosts === 1,
+        'Escape then Enter reopens the saved title without writing the cancelled draft')
 
       const renameAsOwner = async (name) => {
         const { room } = await (await owner.request.get(base + path)).json()
         await post(owner, path + '/rename', { name, actorVersion: room.membershipVersion, nameRevision: room.nameRevision })
       }
-      await role(member, 'button', 'Карпатський вечір').click()
       await title.fill('Застаріла чернетка')
       await renameAsOwner('Нова назва організатора')
       await title.press('Enter')
@@ -88,9 +102,15 @@ async (page, financeHeaders) => {
         await title.fill('Назва з відкладеною відповіддю')
         await title.press('Enter')
         check(await committedRename === 200, 'The edited name was written before holding its receipt')
+        await title.press('Escape')
+        await title.press('Enter')
+        await title.press('Tab')
+        check(await title.isVisible() && !await title.isEditable(), 'Escape cannot cancel a submitted rename')
         await renameAsOwner('Найновіша назва')
       } finally { release() }
       await role(member, 'button', 'Найновіша назва').waitFor()
+      check(renamePosts === 3, 'Save, conflict and reconfirm each write once despite Enter and blur during a held response')
+      await member.emulateMedia({ reducedMotion: 'reduce' })
       check(await role(member, 'button', 'Назва з відкладеною відповіддю').count() === 0, 'A late receipt cannot restore a superseded name')
 
       await member.getByRole('button', { name: /^Люди,/ }).click()

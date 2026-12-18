@@ -1,8 +1,8 @@
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { api, ApiError, asOverview, formatRoomTime, isAmbiguousWrite, isId, roomReadRetryAt, sameRoomViewer } from './api'
+import { api, ApiError, asOverview, formatRoomTime, isId, roomReadRetryAt, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
@@ -25,7 +25,7 @@ import type { Navigate } from './rooms/navigation'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { canRetryRead, QueryProblem, RouteFailure, useRateLimitDeadline, useRetryPending } from './route-failure'
 import type { LandingProblem, ReportFailure } from './route-failure'
-import { newRoomLabel } from '../domain/room-names'
+import { useRoomName } from './rooms/use-room-name'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../domain/room-capacity'
 import { RecoveryDialog } from './recovery'
 import { RoomPeople } from './rooms/RoomPeople'
@@ -216,14 +216,6 @@ function RoomCreationLimits({ guest, allowance, availability }: {
 }
 
 type RoomDialog = 'invite' | 'people'
-type RoomNameDraft = { previous: string; value: string; actorVersion: number; nameRevision: number }
-
-function roomNameDraft(room: Membership): RoomNameDraft | undefined {
-  if (room.membershipVersion !== undefined && room.nameRevision !== undefined) return {
-    previous: room.name, value: room.name, actorVersion: room.membershipVersion, nameRevision: room.nameRevision,
-  }
-}
-
 function RoomExpiryBadge({ expiresAt }: { expiresAt: number }) {
   const copy = useCopy()
   const [now, setNow] = useState(Date.now)
@@ -268,25 +260,9 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   leaveControl: ReactNode
   sync: ReturnType<typeof useRoomSync>
 }) {
-  const { apiMessage } = useApiCopy()
   const copy = useCopy()
   const { room, participants } = data
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [])
-  const titleButton = useRef<HTMLButtonElement>(null)
-  const renameLock = useRef(false)
-  const [rename, setRename] = useState<RoomNameDraft>()
-  const restoreTitleFocus = useRef(false)
-  useLayoutEffect(() => {
-    if (rename || !restoreTitleFocus.current) return
-    restoreTitleFocus.current = false
-    if (document.activeElement === document.body) {
-      (titleButton.current ?? heading.current)?.focus({ preventScroll: true })
-    }
-  }, [rename])
-  const [renaming, setRenaming] = useState(false)
-  const [renameError, setRenameError] = useState('')
-  const [renameRefreshVersion, setRenameRefreshVersion] = useState<number>()
+  const roomName = useRoomName({ guest, room, refresh, refreshAfterWrite, roomReadVersion })
   const profileAccessButton = useRef<HTMLButtonElement>(null)
   const [dialog, setDialog] = useState<RoomDialog | null>(null)
   const [pendingRoomAction, setPendingRoomAction] = useState<RoomAction>()
@@ -294,13 +270,11 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   const [peopleStatus, setPeopleStatus] = useState<'loading' | 'retrying' | 'error' | 'ready'>('loading')
   const readingPeople = useRef(false)
   const active = room.closedAt === null
-  const canRename = active && room.nameRevision !== undefined && room.membershipVersion !== undefined
   const settled = data.finalizedCount > 0 && (data.expenseLoadError ? data.hasPending === false : data.pending.length === 0)
   const canInvite = active && !readError && data.finalizedCount === 0
   const canAddProfile = canInvite && participants.length < retainedRoomProfileLimit
   const expiresAt = (room.createdAt + roomLifetimeSeconds) * 1000
   const activeCount = participants.filter(({ membershipState }) => membershipState !== 'left' && membershipState !== 'kicked').length
-  const renameRefreshPending = renameRefreshVersion !== undefined && renameRefreshVersion === roomReadVersion()
 
   async function refreshPeople(retry = false) {
     if (readingPeople.current) return
@@ -314,55 +288,6 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   async function refreshAfterWrite() {
     void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
     return refresh()
-  }
-
-  async function retryRoomRead(retryControl: HTMLButtonElement) {
-    const restoreFocus = renameRefreshPending && document.activeElement === retryControl
-    try { await refresh() }
-    catch { return }
-    if (restoreFocus) {
-      requestAnimationFrame(() => {
-        if (document.activeElement === retryControl || document.activeElement === document.body) {
-          (titleButton.current ?? heading.current)?.focus({ preventScroll: true })
-        }
-      })
-    }
-  }
-
-  function closeRename(restoreFocus: boolean) {
-    restoreTitleFocus.current = restoreFocus
-    setRename(undefined)
-  }
-
-  async function saveName(restoreFocus: boolean) {
-    if (!rename || renameLock.current || !active) return
-    if (rename.value === rename.previous) { closeRename(restoreFocus); return }
-    const name = newRoomLabel(rename.value)
-    if (!name) { setRenameError(copy("Введи назву кімнати до 80 символів.", "Enter a room name of up to 80 characters.")); return }
-    if (name === rename.previous) { closeRename(restoreFocus); return }
-    renameLock.current = true
-    setRenaming(true)
-    setRenameError('')
-    try {
-      await guestSession.scoped(guest, (actor) => api.renameRoom(actor, room.id, name, rename.actorVersion, rename.nameRevision))
-      const versionAtReceipt = roomReadVersion()
-      // Refetch supersedes the in-flight room read. Only a fresh room snapshot supplies the title.
-      try { await refreshAfterWrite() }
-      catch { setRenameRefreshVersion(versionAtReceipt) }
-      closeRename(restoreFocus)
-    } catch (failure) {
-      if (isAmbiguousWrite(failure) || failure instanceof ApiError &&
-        ['room_name_changed', 'membership_changed', 'room_closed', 'room_not_found'].includes(failure.code)) {
-        const latest = await refreshAfterWrite().catch(() => undefined)
-        if (latest && (latest.room.closedAt !== null || latest.room.membershipVersion !== rename.actorVersion ||
-          isAmbiguousWrite(failure) && latest.room.name === name)) { closeRename(restoreFocus); return }
-        if (latest) setRename(roomNameDraft(latest.room))
-      }
-      setRenameError(apiMessage(failure))
-    } finally {
-      renameLock.current = false
-      setRenaming(false)
-    }
   }
 
   return <RoomCurrencyContext.Provider value={room.currency ?? defaultRoomCurrency}>
@@ -380,24 +305,13 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
       <div className="room-header live-room-heading">
         <div className="room-heading">
           <div className="live-room-title">
-            <h1 ref={heading} tabIndex={-1}>
-              {canRename ? rename ? <input className="room-name-input" aria-label={copy("Назва кімнати", "Room name")} value={rename.value}
-                maxLength={80} readOnly={renaming} aria-busy={renaming || undefined} aria-invalid={Boolean(renameError)}
-                autoFocus
-                onChange={(event) => { setRename({ ...rename, value: event.target.value }); setRenameError('') }}
-                onBlur={() => void saveName(false)} onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return
-                  if (event.key === 'Escape' && !renameLock.current) { setRenameError(''); closeRename(true) }
-                  if (event.key === 'Enter') { event.preventDefault(); void saveName(true) }
-                }} /> : <button ref={titleButton} className="room-name-trigger" type="button" title={copy("Перейменувати кімнату", "Rename room")}
-                onClick={() => { setRenameError(''); setRename(roomNameDraft(room)) }}><bdi>{room.name}</bdi></button> : <bdi>{room.name}</bdi>}
-            </h1>
+            {roomName.heading}
             <div className="live-room-badges">
               <span className={active ? 'room-badge' : 'room-badge room-badge-closed'}>{settled ? copy('Пораховано', 'Settled') : active ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')}</span>
               <RoomExpiryBadge expiresAt={expiresAt} />
             </div>
           </div>
-          {renameError && <p className="field-error" role="alert">{renameError}</p>}
+          {roomName.error && <p className="field-error" role="alert">{roomName.error}</p>}
         </div>
         <span className="illustration gathering-art" aria-hidden="true" />
       </div>
@@ -421,10 +335,10 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
         </button>}
       </div>
       {canInvite && !canAddProfile && <p role="status" className="muted">{copy("Усі місця зайняті. Вільні профілі та профілі колишніх учасників теж враховуються.", "All slots are full, including free profiles and profiles of former participants.")}</p>}
-      {renameRefreshPending && <QueryProblem error={readError} busy={fetching} retry={(event) => void retryRoomRead(event.currentTarget)}
-        savedNotice={renameRefreshPending ? copy("Назву збережено. Не вдалося оновити кімнату.", "Room name saved. Could not refresh the room.") : undefined} />}
+      {roomName.refreshPending && <QueryProblem error={readError} busy={fetching} retry={event => void roomName.retryRead(event.currentTarget)}
+        savedNotice={copy("Назву збережено. Не вдалося оновити кімнату.", "Room name saved. Could not refresh the room.")} />}
       <RoomSyncNotice {...sync} />
-      <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError} roomRetryShown={renameRefreshPending} historyError={historyError} fetching={fetching} refreshRoom={refresh} showHistory={showHistory} refreshHistory={refreshHistory} personal={personal} refreshOnWake={!(transfer && qrVisible)} />
+      <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError} roomRetryShown={roomName.refreshPending} historyError={historyError} fetching={fetching} refreshRoom={refresh} showHistory={showHistory} refreshHistory={refreshHistory} personal={personal} refreshOnWake={!(transfer && qrVisible)} />
       {dialog === 'people' && <Sheet title={copy("Люди", "People")} closingDisabled={dialogBusy} onClose={() => setDialog(null)}>
         {() => <div className="form-stack">
           {active && !data.finalizedCount && <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite}
