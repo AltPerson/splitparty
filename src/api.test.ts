@@ -276,7 +276,8 @@ describe('same-origin API', () => {
       () => api.settlementRound(first, second, first),
       () => api.previewSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }]),
       () => api.finalizeSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }], first),
-      () => api.calculation(first, second), () => api.roomAllowance(first), () => api.deletionState(first, second),
+      () => api.calculation(first, second), () => api.roomAllowance(first),
+      () => api.deleteRoom(first, second), () => api.deletionState(first, second),
     ]
     for (const operation of operations) {
       await expect(operation()).rejects.toMatchObject({ status: 409, code: 'identity_changed' })
