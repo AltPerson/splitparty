@@ -444,7 +444,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
         </div>}
       </Sheet>}
       {dialog === 'invite' && canInvite && <Sheet title={copy("Запросити друзів", "Invite friends")} onClose={() => setDialog(null)}>
-        {() => <RoomInvitation guest={guest} id={room.id} />}
+        {() => <RoomInvitation guest={guest} roomId={room.id} />}
       </Sheet>}
       {transfer && <RecoveryDialog guest={guest} onClose={() => { setTransfer(false); profileAccessButton.current?.focus() }} onSessionLost={onSessionLost}
         qrVisible={qrVisible} onQrVisible={onQrVisible} />}

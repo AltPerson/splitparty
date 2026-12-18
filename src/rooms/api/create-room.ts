@@ -1,7 +1,9 @@
 import { defaultRoomCurrency } from '../../../domain/room-currency'
 import type { RoomCurrency } from '../../../domain/room-currency'
-import { isInvitation, isMembership, request } from '../../api'
-import type { Invitation, Membership } from '../../api'
+import { isMembership, request } from '../../api'
+import type { Membership } from '../../api'
+import { isInvitation } from './room-invitation'
+import type { Invitation } from './room-invitation'
 
 export type CreateRoomRequest = {
   name: string

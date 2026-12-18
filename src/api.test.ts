@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, recentlyChangedFreeProfile, request } from './api'
 import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
+import { readRoomInvitation } from './rooms/api/room-invitation'
 import { createRoom } from './rooms/api/create-room'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
 
@@ -37,13 +38,15 @@ describe('same-origin API', () => {
     vi.stubGlobal('fetch', fetch)
     const controller = new AbortController()
 
-    await expect(api.invitation(first, 'room/id', controller.signal)).resolves.toEqual(invitation)
+    await expect(readRoomInvitation(first, 'room/id', controller.signal)).resolves.toEqual(invitation)
     expect(fetch).toHaveBeenCalledWith('/api/rooms/room%2Fid/invitation', expect.objectContaining({ method: 'GET' }))
     controller.abort()
     expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
 
-    fetch.mockResolvedValueOnce(Response.json({ ...invitation, invitationUrl: origin + '/join?token=' + token }))
-    await expect(api.invitation(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
+    for (const suffix of ['?token=' + token, '?token=demo#' + token]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...invitation, invitationUrl: origin + '/join' + suffix }))
+      await expect(readRoomInvitation(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
+    }
   })
 
   it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
@@ -226,7 +229,7 @@ describe('same-origin API', () => {
     const credential = { code: '0000-0000' }
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
-      () => api.rooms(first), () => api.room(first, second), () => api.invitation(first, second),
+      () => api.rooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
       () => api.addParticipant(first, second, 'Guest'),
