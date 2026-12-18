@@ -59,6 +59,7 @@ export function roomFixture(page, financeHeaders) {
 
   return {
     base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet,
+    contextCount: () => contexts.length,
     close: () => Promise.all(contexts.map(context => context.close())),
   }
 }

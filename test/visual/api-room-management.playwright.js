@@ -58,12 +58,12 @@ async (page, financeHeaders, roomFixture) => {
     check(await role(addition, 'button', 'Додано').isDisabled(), 'Confirmed addition temporarily blocks the submit action')
     const name = role(addition, 'textbox', 'Ім’я або нікнейм')
     await name.fill('Друге ім’я')
-    const blocked = await addition.locator('form').evaluate(form => {
-      const disabled = form.querySelector('button[type="submit"]').disabled
+    const forcedDuringCooldown = await addition.locator('form').evaluate(form => {
+      const coolingDown = form.querySelector('button[type="submit"]').getAttribute('aria-disabled') === 'true'
       form.requestSubmit()
-      return disabled
+      return coolingDown
     })
-    check(blocked, 'The forced submit must occur during the cooldown')
+    check(forcedDuringCooldown, 'The forced submit must occur during the cooldown')
     await role(addition, 'button', 'Додати').waitFor()
     check(additions === 1 && await role(addition, 'button', 'Додати').isEnabled(), 'Only one add before the cooldown ends')
     await name.fill('СОФІЯ')

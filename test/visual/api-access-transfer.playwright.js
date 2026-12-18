@@ -1,7 +1,7 @@
 // Transfer to an existing identity and then a signed-out device, using the real cooldown.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders, roomFixture) => {
-  const { base, check, role, newTab, createSession, openRoomDialog, close } = roomFixture(page, financeHeaders)
+  const { base, check, role, newTab, createSession, openRoomDialog, contextCount, close } = roomFixture(page, financeHeaders)
   const get = (tab, path) => tab.request.get(base + path)
   const post = (tab, path, data) => tab.request.post(base + path, { headers: { Origin: base }, data })
   const recoveryPage = async (tab, url) => {
@@ -133,7 +133,7 @@ async (page, financeHeaders, roomFixture) => {
     await remove.getByText('Дані кімнати повністю видалено.').waitFor()
     await role(remove, 'button', 'Готово').click()
     check((await get(claimant, roomApi)).status() === 404, 'A deleted room is no longer readable by previous members')
-    return { recovery: true, builtCsp: Boolean(csp) }
+    return { recovery: true, independentContexts: contextCount(), builtCsp: Boolean(csp) }
   } finally {
     await close()
   }
