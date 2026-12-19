@@ -10,6 +10,7 @@ import { ShareQr } from './share-qr'
 import { useRecoverySessionStatus } from './recovery-session-status'
 import { useNotifications } from './notifications'
 import { useAccessOptions } from './use-access-options'
+import { rateLimitDeadline } from './route-failure'
 import { CopyButton } from './copy-button'
 
 const terminalNotes = {
@@ -55,11 +56,15 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     }
   }, [mode])
 
-  function clearCredential(state: Exclude<AccessState, 'pending'> | 'unavailable') {
-    if (!mode) return
+  function focusBeforeRemovingLink() {
     if (linkView.current?.contains(document.activeElement) && document.activeElement !== regenerate.current) {
       linkView.current.focus()
     }
+  }
+
+  function clearCredential(state: Exclude<AccessState, 'pending'> | 'unavailable') {
+    if (!mode) return
+    focusBeforeRemovingLink()
     generation.current++
     setCredentials((current) => ({ ...current, [mode]: undefined }))
     if (state === 'consumed') {
@@ -87,9 +92,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       setCredentials((current) => current[item.purpose] === item ? { ...current, [item.purpose]: undefined } : current)
       if (mode === item.purpose && !writing.current) {
         generation.current++
-        if (linkView.current?.contains(document.activeElement) && document.activeElement !== regenerate.current) {
-          linkView.current.focus()
-        }
+        focusBeforeRemovingLink()
         setFeedback({ error: false, message: copy(...terminalNotes.expired) })
       }
     }, Math.max(0, item.expiresAt * 1000 - Date.now())))
@@ -102,6 +105,16 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       generation.current++
     }
   }, [guest])
+
+  function issuanceError(error: unknown) {
+    if (isAmbiguousWrite(error)) {
+      return copy("Не вдалося підтвердити створення посилання. Якщо його створено, воно діє до хвилини.", "Could not confirm link creation. If it was created, it expires within a minute.")
+    }
+    if (error instanceof ApiError && error.code === 'active_session_limit') {
+      return copy("Досягнуто ліміту сесій. Вибери перенесення доступу.", "The session limit has been reached. Choose to transfer access.")
+    }
+    return apiMessage(error)
+  }
 
   async function issue(purpose: AccessPurpose) {
     if (writing.current || Date.now() < nextIssue[purpose]) return
@@ -118,22 +131,22 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       if (generation.current !== operation) return
       const time = Date.now()
       setNow(time)
-      access.deferIssue(purpose, issued.expiresAt * 1000)
-      if (issued.expiresAt * 1000 > time) setCredentials((current) => ({ ...current, [purpose]: issued }))
+      const expiresAt = issued.expiresAt * 1000
+      access.deferIssue(purpose, expiresAt)
+      if (expiresAt > time) setCredentials((current) => ({ ...current, [purpose]: issued }))
       else setFeedback({ error: false, message: copy(...terminalNotes.expired) })
     } catch (error) {
       if (generation.current !== operation) return
-      if (error instanceof ApiError && error.status === 429) {
+      const deadline = rateLimitDeadline(error)
+      if (deadline !== undefined) {
         setNow(Date.now())
-        const retryAt = error.retryAt ?? Date.now() + 60_000
-        access.deferIssue(purpose, retryAt)
-        if (error.code !== 'profile_access_cooldown') setFeedback({ error: true, message: apiMessage(error) })
+        access.deferIssue(purpose, deadline)
+        // The link countdown already explains a purpose-specific cooldown.
+        if (error instanceof ApiError && error.code === 'profile_access_cooldown') return
+        setFeedback({ error: true, message: apiMessage(error) })
         return
       }
-      const ambiguous = isAmbiguousWrite(error)
-      setFeedback({ error: true, message: ambiguous ? copy("Не вдалося підтвердити створення посилання. Якщо його створено, воно діє до хвилини.", "Could not confirm link creation. If it was created, it expires within a minute.") :
-        error instanceof ApiError && error.code === 'active_session_limit'
-          ? copy("Досягнуто ліміту сесій. Вибери перенесення доступу.", "The session limit has been reached. Choose to transfer access.") : apiMessage(error) })
+      setFeedback({ error: true, message: issuanceError(error) })
       void access.refresh()
     } finally {
       writing.current = false
@@ -150,6 +163,14 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     const existing = credentials[purpose]
     if (existing && existing.expiresAt * 1000 > time) return
     if (time >= nextIssue[purpose]) void issue(purpose)
+  }
+
+  function backToOptions() {
+    status.stop()
+    access.discardSnapshot()
+    generation.current++
+    setMode(undefined)
+    setFeedback(undefined)
   }
 
   const remaining = mode ? Math.max(0, Math.ceil((nextIssue[mode] - now) / 1000)) : 0
@@ -176,13 +197,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     {showLink && <p className="muted">{copy("Посилання дійсне 1 хвилину.", "The link is valid for 1 minute.")}</p>}
     {showLink && status.uncertain && <p role="status">{copy("Не вдалося перевірити посилання. Спробуємо ще раз.", "Could not verify the link. We’ll try again.")}</p>}
     <button type="button" className="button quiet profile-access-back" disabled={busy}
-      onClick={() => {
-        status.stop()
-        access.discardSnapshot()
-        generation.current++
-        setMode(undefined)
-        setFeedback(undefined)
-      }}>
+      onClick={backToOptions}>
       <Icon name="back" size={16} /> {copy("До способів доступу", "Back to access options")}
     </button>
   </div> : <div className="form-stack profile-access-options" ref={modesView}>
