@@ -359,9 +359,22 @@ describe('guest session', () => {
     const receiver = { kind: 'other-profile', proof: 'original' } as const
     const refusal = new ApiError(429, 'http_error', 12345)
     const redeemAccess = vi.fn().mockRejectedValue(refusal)
-    const accessPreview = vi.fn().mockResolvedValue({ purpose, receiver })
+    const checking = deferred<void>()
+    const resume = deferred<void>()
+    const accessPreview = vi.fn(async () => {
+      checking.resolve()
+      await resume.promise
+      return { purpose, receiver }
+    })
     const session = makeGuestSession(cache, { ...identityApi, session: async () => ({ guestId: first }), redeemAccess, accessPreview })
-    await expect(session.recover('example', { purpose, receiver })).resolves.toEqual({
+    const recovery = session.recover('example', { purpose, receiver })
+    await checking.promise
+    try {
+      await expect(session.ensure()).rejects.toMatchObject({ code: 'recovery_in_progress' })
+    } finally {
+      resume.resolve()
+    }
+    await expect(recovery).resolves.toEqual({
       kind: 'rate-limited', error: refusal, retryAt: 12345, canRetry: true,
     })
     const sameReceiver = session.feedbackScope(first)
@@ -371,7 +384,7 @@ describe('guest session', () => {
     expect(accessPreview).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['changed-cookie', 'session-read-failed', 'preview-failed'] as const)(
+  it.each(['changed-cookie', 'changed-purpose', 'changed-kind', 'session-read-failed', 'preview-failed'] as const)(
     'does not retain a refused redemption when receiver verification is %s', async (failure) => {
       const cache = new QueryClient()
       const receiver = { kind: 'other-profile', proof: 'original' } as const
@@ -379,6 +392,8 @@ describe('guest session', () => {
       const redeemAccess = vi.fn().mockRejectedValue(refusal)
       const accessPreview = vi.fn(async () => {
         if (failure === 'preview-failed') throw refusal
+        if (failure === 'changed-purpose') return { purpose: 'connect' as const, receiver }
+        if (failure === 'changed-kind') return { purpose: 'transfer' as const, receiver: { ...receiver, kind: 'same-profile' as const } }
         return { purpose: 'transfer' as const, receiver: { ...receiver, proof: 'different-cookie' } }
       })
       const session = makeGuestSession(cache, { ...identityApi, redeemAccess, accessPreview, session: async () => {
