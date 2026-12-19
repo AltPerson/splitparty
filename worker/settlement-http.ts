@@ -1,8 +1,8 @@
 import { financialProtocol } from '../domain/financial-protocol'
 import { calculateRoundBalances } from '../domain/settlement'
 import { expenseView } from './expense-store'
-import { authenticatedSession } from './guest-http'
-import type { GuestEnv } from './guest-http'
+import { authenticatedSession } from './session-auth'
+import type { WorkerEnv } from './environment'
 import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
 import { readFinancialIntent } from './financial-intent'
 import { isSessionLive, roomAccess } from './room-store'
@@ -84,7 +84,7 @@ async function prepareRound(
   return await isSessionLive(db, session) ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
 }
 
-export async function handleSettlement(request: Request, url: URL, route: Route, env?: GuestEnv) {
+export async function handleSettlement(request: Request, url: URL, route: Route, env?: WorkerEnv) {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')

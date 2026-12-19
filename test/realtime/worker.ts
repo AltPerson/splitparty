@@ -1,7 +1,7 @@
 // Local-only fixture. Never used by a deployable Wrangler configuration.
 import app from '../../worker/index'
 import { RoomSync } from '../../worker/room-sync'
-import type { GuestEnv } from '../../worker/guest-http'
+import type { WorkerEnv } from '../../worker/environment'
 
 export const counters = () => ({ attempts: 0, covered: 0, reads: 0, writes: 0, sessionWrites: 0 })
 type Meter = ReturnType<typeof counters>
@@ -81,7 +81,7 @@ export class TestRoomSync extends RoomSync {
   private invocations = { fetch: 0, alarm: 0 }
   private generation = crypto.randomUUID()
 
-  constructor(state: DurableObjectState, env: GuestEnv) {
+  constructor(state: DurableObjectState, env: WorkerEnv) {
     const meter = counters()
     const operations: Record<string, number> = {}
     super(countedStorageState(state, () => operations), { ...env, DB: measured(env.DB, () => meter) })
@@ -114,7 +114,7 @@ export class TestRoomSync extends RoomSync {
 }
 
 export default {
-  async fetch(request: Request, env: GuestEnv, ctx: ExecutionContext) {
+  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext) {
     const url = new URL(request.url)
     const control = url.pathname.match(/^\/__sync\/([0-9a-f-]{36})\/(repair|stats)$/)
     if (control && env.ROOM_SYNC) {
@@ -132,4 +132,4 @@ export default {
     return new Response(response.body, { status: response.status, headers,
       ...(response.webSocket ? { webSocket: response.webSocket } : {}) })
   },
-} satisfies ExportedHandler<GuestEnv>
+} satisfies ExportedHandler<WorkerEnv>

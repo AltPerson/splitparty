@@ -2,9 +2,9 @@ import { expenseCreateProtocol, financialProtocol } from '../domain/financial-pr
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { expenseAllocation, expenseObligations } from '../domain/settlement'
-import { authenticatedSession, hashSecret, explicitReadActivity } from './guest-http'
-import type { GuestEnv } from './guest-http'
-import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
+import { authenticatedSession, explicitReadActivity } from './session-auth'
+import type { WorkerEnv } from './environment'
+import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, hashSecret, isRecord, readJson, requestGuard, validId } from './http-security'
 import { readFinancialIntent } from './financial-intent'
 import type { FinancialProtocol } from './financial-intent'
 import { expenseImpactRoster, roomAccess } from './room-store'
@@ -187,7 +187,7 @@ async function mutateExpense(write: ExpenseWrite) {
 
 type ExpenseResult = Response | { response: Response; roomToNotify: string | null }
 
-export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: GuestEnv): Promise<ExpenseResult> {
+export async function handleExpense(request: Request, url: URL, route: ExpenseRoute, env?: WorkerEnv): Promise<ExpenseResult> {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')

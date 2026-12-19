@@ -1,9 +1,9 @@
 import worker from './index'
-import type { GuestEnv } from './guest-http'
+import type { WorkerEnv } from './environment'
 
 export { RoomSync } from './index'
 
-type PublicEnv = GuestEnv & { ASSETS: Fetcher }
+type PublicEnv = WorkerEnv & { ASSETS: Fetcher }
 
 const englishTitle = 'SplitParty — shared expenses with friends'
 const englishDescription = 'Create a room, add shared expenses and see who owes whom.'

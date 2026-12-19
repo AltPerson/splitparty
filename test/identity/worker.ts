@@ -2,7 +2,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import worker from '../../worker/index'
 export { RoomSync } from '../../worker/room-sync'
-import { authenticatedSession, type GuestEnv } from '../../worker/guest-http'
+import { authenticatedSession } from '../../worker/session-auth'
+import type { WorkerEnv } from '../../worker/environment'
 import { isSessionLive, listRooms, membershipScope, roomDetailsQuery, type RoomDetailRow } from '../../worker/room-store'
 import { roomAllowance } from '../../worker/rooms/create-room.store'
 import { roomDetailsView } from '../../worker/rooms/room-views'
@@ -65,7 +66,7 @@ const historyProbes = {
   'round-delete-audit': 'DELETE FROM settlement_audit WHERE round_id = ?',
 }
 
-async function fixture(request: Request, env: GuestEnv) {
+async function fixture(request: Request, env: WorkerEnv) {
   const { DB: db } = env
   const input = await request.json<{ action: string; hash: string; fault: keyof typeof faults; room: string; id: string; value?: string; guests?: string[] }>()
   if (Object.hasOwn(historyProbes, input.action)) {
@@ -319,7 +320,7 @@ function withFixtureCode(db: D1Database, code: string, forcedWrites: number): D1
   })
 }
 
-async function holdWrite(request: Request, env: GuestEnv, key: string, batchesBeforeWrite: number) {
+async function holdWrite(request: Request, env: WorkerEnv, key: string, batchesBeforeWrite: number) {
   const hold = { arrived: false, released: false }
   holds.set(key, hold)
   const db = new Proxy(env.DB, {
@@ -339,7 +340,7 @@ async function holdWrite(request: Request, env: GuestEnv, key: string, batchesBe
   try { return await worker.fetch(request, { ...env, DB: db }) } finally { holds.delete(key) }
 }
 
-async function probeInvitation(request: Request, env: GuestEnv, operation: string) {
+async function probeInvitation(request: Request, env: WorkerEnv, operation: string) {
   const hold = { arrived: false, released: false }
   const matches: Record<string, string> = {
     preview: 'WITH snapshot AS',
@@ -394,7 +395,7 @@ async function probeInvitation(request: Request, env: GuestEnv, operation: strin
   } finally { holds.delete(operation) }
 }
 
-async function measureAccessRead(request: Request, env: GuestEnv) {
+async function measureAccessRead(request: Request, env: WorkerEnv) {
   let reads = 0
   let writes = 0
   let statements = 0
@@ -421,7 +422,7 @@ async function measureAccessRead(request: Request, env: GuestEnv) {
   return response
 }
 
-async function measureCapacity(request: Request, env: GuestEnv, path: string) {
+async function measureCapacity(request: Request, env: WorkerEnv, path: string) {
   const meters = { calls: 0, attempts: 0, covered: 0, reads: 0, writes: 0, resultBytes: 0, dbBytes: null as number | null }
   const session = { reads: 0, writes: 0, changes: 0 }
   const authorization = { reads: 0, writes: 0, changes: 0 }
@@ -658,4 +659,4 @@ export default {
       if (++wave.left === 2 || wave.arrived !== 2) waves.delete(key)
     }
   },
-} satisfies ExportedHandler<GuestEnv>
+} satisfies ExportedHandler<WorkerEnv>

@@ -3,9 +3,9 @@ import identity from '../identity/worker'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import realtime, { countedStorageState, counters, measured } from './worker'
 import { RoomSync } from '../../worker/room-sync'
-import type { GuestEnv } from '../../worker/guest-http'
+import type { WorkerEnv } from '../../worker/environment'
 
-type Env = GuestEnv & { METER: D1Database }
+type Env = WorkerEnv & { METER: D1Database }
 type Activity = ReturnType<typeof counters> & { storageCalls: Record<string, number> }
 type Kind = 'fetch' | 'alarm' | 'close' | 'message' | 'error'
 

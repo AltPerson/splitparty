@@ -1,21 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RoomSync, handleRoomSync, notifyRoomAfterResponse } from './room-sync'
-import { authenticatedSession } from './guest-http'
-import type { GuestEnv } from './guest-http'
+import { authenticatedSession } from './session-auth'
+import type { WorkerEnv } from './environment'
 import { getRoomSync, validateRoomSubscribers } from './room-sync-store'
 import { roomSyncProtocol } from '../domain/room-sync'
 
 vi.mock('./room-sync-store', () => ({
   roomSubscriberLimit: 30, getRoomSync: vi.fn(), validateRoomSubscribers: vi.fn(),
 }))
-vi.mock('./guest-http', () => ({ authenticatedSession: vi.fn() }))
+vi.mock('./session-auth', () => ({ authenticatedSession: vi.fn() }))
 
 const room = '00000000-0000-4000-8000-000000000001'
 const guestId = '00000000-0000-4000-8000-000000000002'
 const otherId = '00000000-0000-4000-8000-000000000003'
 const actor = { guestId, hash: 'a'.repeat(64), expiresAt: 2_000_000_000 }
 const other = { guestId: otherId, hash: 'b'.repeat(64), expiresAt: 2_000_000_000 }
-const env = { DB: {} } as GuestEnv
+const env = { DB: {} } as WorkerEnv
 const notifyRequest = () => new Request('https://room-sync.internal/notify', {
   method: 'POST', headers: { 'X-SplitParty-Room': room },
 })
@@ -280,7 +280,7 @@ describe('room socket boundary', () => {
   it('delivers a terminal refusal from the outer Worker without attaching a socket to the DO', async () => {
     const response = Response.json({ type: 'unavailable', reason: 'capacity' }, { status: 409 })
     const stub = { fetch: vi.fn(async () => response) }
-    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => stub } } as unknown as GuestEnv
+    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => stub } } as unknown as WorkerEnv
     const pairs = stubUpgrade()
     const request = publicUpgrade()
     expect((await handleRoomSync(request, new URL(request.url), room, configured)).status).toBe(101)
@@ -299,7 +299,7 @@ describe('room socket boundary', () => {
   it('checks the expected identity and forwards only server-bound actor headers', async () => {
     const forwarded: Request[] = []
     const stub = { fetch: async (request: Request) => { forwarded.push(request); return new Response(null, { status: 204 }) } }
-    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => stub } } as unknown as GuestEnv
+    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => stub } } as unknown as WorkerEnv
     const request = publicUpgrade({ 'X-SplitParty-Guest': otherId, 'X-SplitParty-Session': 'stolen' })
     expect((await handleRoomSync(request, new URL(request.url), room, configured)).status).toBe(204)
     expect(authenticatedSession).toHaveBeenCalledWith(request, new URL(request.url), configured, false)
@@ -314,7 +314,7 @@ describe('room socket boundary', () => {
     const response = Response.json({ round: { id: 'saved' } }, { status: 201 })
     const request = new Request(`https://example.test/api/rooms/${room}/settlements`, { method: 'POST' })
     const fetch = vi.fn(async () => new Response(null, { status: 204 }))
-    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => ({ fetch }) } } as unknown as GuestEnv
+    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => ({ fetch }) } } as unknown as WorkerEnv
     let scheduled: Promise<unknown> | undefined
     const ctx = {
       waitUntil(task: Promise<unknown>) {
@@ -330,7 +330,7 @@ describe('room socket boundary', () => {
 
   it('excludes read-only previews, GET requests and refused writes from notifications', async () => {
     const get = vi.fn()
-    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get } } as unknown as GuestEnv
+    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get } } as unknown as WorkerEnv
     const cases = [
       { path: `/api/rooms/${room}/settlements/preview`, method: 'POST', status: 200 },
       { path: '/api/invitations/preview', method: 'POST', status: 200 },

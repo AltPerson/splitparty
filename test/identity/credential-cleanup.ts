@@ -1,5 +1,5 @@
 import { cleanupExpiredCredentials } from '../../worker/credential-cleanup'
-import type { GuestEnv } from '../../worker/guest-http'
+import type { WorkerEnv } from '../../worker/environment'
 import { accessOptions, accessStatus, identifyGuest, previewAccess, redeemRecovery } from '../../worker/guest-store'
 import worker from '../../worker/index'
 
@@ -10,7 +10,7 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
-export async function testCredentialCleanup(env: GuestEnv, room: string) {
+export async function testCredentialCleanup(env: WorkerEnv, room: string) {
   const db = env.DB
   const now = await db.prepare('SELECT unixepoch() AS now').first<number>('now')
   check(now, 'Missing database clock')

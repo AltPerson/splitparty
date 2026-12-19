@@ -1,4 +1,5 @@
-import { authenticatedSession, hashSecret } from '../../worker/guest-http'
+import { authenticatedSession } from '../../worker/session-auth'
+import { hashSecret } from '../../worker/http-security'
 import worker from '../../worker/index'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
