@@ -16,6 +16,11 @@ it.each([
   expect(routeMessage({ reason, recovery: 'route' }, language)).toBe(unavailable)
   expect(routeMessage({ reason, recovery: 'session' }, language)).toBe(unavailable)
   expect(routeMessage({ reason, recovery: 'reopen-original-link' }, language)).toBe(unavailable + ' ' + reopen)
+  const network = { error: new ApiError(0, 'network_failure') }
+  expect(routeMessage({ reason: network, recovery: 'route' }, language)).toBe(language === 'en'
+    ? 'Could not connect. Check your internet connection and try again.'
+    : 'Не вдалося з’єднатися. Перевір інтернет і спробуй ще раз.')
+
   // A caller's own text is opaque, even if it ends with the default suggestion.
   expect(routeMessage({ reason: retry, recovery: 'route' }, language)).toBe(retry)
 

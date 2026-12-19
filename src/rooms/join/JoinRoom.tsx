@@ -215,7 +215,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
   if (returning) {
     if (!returning.allowed) return <>
       <div inert>{background}</div>
-      <RouteFailure report={reportFailure} reason={{ error: new ApiError(404, 'room_not_found') }} presentation="info" />
+      <RouteFailure report={reportFailure} reason={{ error: new ApiError(404, 'room_not_found') }} presentation="info-toast" />
     </>
     return <>
       {background}

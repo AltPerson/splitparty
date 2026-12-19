@@ -97,7 +97,7 @@ function Routes() {
     const { recovery, retryAt, presentation } = failure
     const message = routeMessage(failure, language)
     if (presentation) {
-      notifyAfterNavigation('/', presentation === 'info' ? 'roomUnavailable' : 'routeProblem', undefined, message)
+      notifyAfterNavigation('/', presentation === 'info-toast' ? 'roomUnavailable' : 'routeProblem', undefined, message)
       return
     }
 

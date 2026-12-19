@@ -81,7 +81,7 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
     const canRetry = limitedUntil !== undefined || canRetryRead(error)
     const retry = guest ? () => { void queryClient.resetQueries({ queryKey: roomKey(guest, id), exact: true }) } : 'session'
     return <RouteFailure report={reportFailure} reason={{ error }} recovery={canRetry ? retry : undefined} retryAt={limitedUntil}
-      presentation={error instanceof ApiError && error.code === 'room_not_found' ? 'error' : undefined} />
+      presentation={error instanceof ApiError && error.code === 'room_not_found' ? 'error-toast' : undefined} />
   }
   return <RoomShell key={overview.scope} guest={guest} data={query.data} overview={overview}
     sync={sync} navigate={navigate} refreshOnWake={refreshOnWake}

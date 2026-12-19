@@ -43,7 +43,7 @@ export function QueryProblem({ error, retry, busy, announce = true, savedNotice 
 
 export type RouteProblem = {
   reason: string | { error: unknown }
-  presentation?: 'error' | 'info'
+  presentation?: 'error-toast' | 'info-toast'
   recovery?: 'route' | 'session' | 'check-rooms' | 'reopen-original-link' | (() => void)
   retryAt?: number
 }
