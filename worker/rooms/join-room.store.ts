@@ -55,8 +55,16 @@ export async function joinAsNew(db: D1Database, credential: InvitationCredential
   return row ? { roomId: row.room_id, participantId: row.id } : null
 }
 
-export async function claimProfile(db: D1Database, credential: InvitationCredential, id: string, session: Session,
-  now: number, rosterVersion: number | null) {
+type ProfileClaim = {
+  db: D1Database
+  credential: InvitationCredential
+  participantId: string
+  session: Session
+  now: number
+  rosterVersion: number | null
+}
+
+export async function claimProfile({ db, credential, participantId, session, now, rosterVersion }: ProfileClaim) {
   const invited = openInvitation(credential)
   const fresh = `COALESCE(r.roster_version = ?, NOT ${lifecycleChanged})`
   const [write, status] = await db.batch<Joined | ClaimStatus>([
@@ -66,10 +74,10 @@ export async function claimProfile(db: D1Database, credential: InvitationCredent
         SELECT 1 FROM participants AS previous WHERE previous.room_id = participants.room_id
           AND previous.guest_id = ? AND previous.membership_state <> 'active'
       ) RETURNING id, room_id`)
-      .bind(session.guestId, now, id, credential.value, ...sessionBindings(session), rosterVersion, session.guestId),
+      .bind(session.guestId, now, participantId, credential.value, ...sessionBindings(session), rosterVersion, session.guestId),
     db.prepare(`SELECT ${fresh} AS fresh, p.id AS profile_id, p.guest_id IS NOT NULL AS claimed
       FROM rooms AS r LEFT JOIN participants AS p ON p.room_id = r.id AND p.id = ? WHERE r.id = (${invited}) AND NOT ${sealedRound}`)
-      .bind(rosterVersion, id, credential.value, ...sessionBindings(session)),
+      .bind(rosterVersion, participantId, credential.value, ...sessionBindings(session)),
   ])
   const claimed = write.results[0]
   if (claimed && 'room_id' in claimed) return { claimed: { roomId: claimed.room_id, participantId: claimed.id } }
@@ -78,5 +86,5 @@ export async function claimProfile(db: D1Database, credential: InvitationCredent
     if (current.claimed || current.fresh && current.profile_id) return { error: 'profile_unavailable' } as const
     if (!current.fresh) return { error: 'preview_changed' } as const
   }
-  return {}
+  return null
 }

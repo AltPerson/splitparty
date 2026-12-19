@@ -335,7 +335,9 @@ it('publishes one final revision for fifty expenses and still publishes a late p
   expect(saved.expense_count).toBe(50)
   expect(f.revision()).toBe(before + 1)
   expect(f.sqlite.prepare('SELECT count(*) AS n FROM expenses WHERE settlement_round_id IS NOT NULL').get()?.n).toBe(50)
-  await expect(claimProfile(f.db, f.invitation, free!.id, f.later, f.now, f.roster())).resolves.toEqual({})
+  await expect(claimProfile({
+    db: f.db, credential: f.invitation, participantId: free!.id, session: f.later, now: f.now, rosterVersion: f.roster(),
+  })).resolves.toBeNull()
   const hash = 'a'.repeat(64)
   await expect(issueProfileInvite(f.db, f.room.id, free!.id, f.owner, hash)).resolves.toEqual({ id: free!.id })
   expect(f.revision()).toBe(before + 1)

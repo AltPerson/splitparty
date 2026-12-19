@@ -41,9 +41,11 @@ export async function handleJoinRoom({ db, session, credential, data, now }: Joi
   }
 
   if (join.kind === 'claim') {
-    const result = await claimProfile(db, credential, join.participantId, session, now, join.rosterVersion)
-    if (result.claimed) return accepted(result.claimed, 200)
-    if (result.error) return apiError(409, result.error)
+    const result = await claimProfile({
+      db, credential, session, now, participantId: join.participantId, rosterVersion: join.rosterVersion,
+    })
+    if (result?.claimed) return accepted(result.claimed, 200)
+    if (result?.error) return apiError(409, result.error)
     return await isSessionLive(db, session) ? apiError(404, 'invitation_or_profile_not_found') : apiError(401, 'session_required')
   }
 
