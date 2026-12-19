@@ -64,8 +64,8 @@ function readCookie(request: Request, name: string) {
   if (secretPattern.test(secret)) return secret
 }
 
-function sessionCookie(name: string, secure: boolean, secret: string, age: number) {
-  return `${name}=${secret}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
+function sessionCookie(secure: boolean, { secret, maxAge }: { secret: string; maxAge: number }) {
+  return `${nameForTransport(secure)}=${secret}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
 }
 
 function nameForTransport(secure: boolean) {
@@ -130,7 +130,7 @@ async function completeRecovery(db: D1Database, { policy, secure, ...claim }:
   }
   const guestId = issued.guest_id
   const receipt = claim.receiver ? { guestId, purpose: issued.purpose } : { guestId }
-  const cookie = sessionCookie(nameForTransport(secure), secure, secret, policy.absolute)
+  const cookie = sessionCookie(secure, { secret, maxAge: policy.absolute })
   return Response.json(receipt, { headers: { ...privateHeaders, 'Set-Cookie': cookie } })
 }
 
@@ -223,9 +223,9 @@ export async function authenticatedSession(request: Request, url: URL, env: Gues
   const expected = request.headers.get('X-Expected-Guest-Id')
   const mayRenew = renew && (validId(expected) || expected === null && request.method !== 'GET')
   if (mayRenew && rotatedCookie) {
-    const rotated = await rotateGuestSession(env.DB, secret, hash, expected, sessionPolicy(env, now), hashSecret)
+    const rotated = await rotateGuestSession(env.DB, { secret, hash, expected, policy: sessionPolicy(env, now), hashSecret })
     if (rotated) {
-      rotatedCookie(sessionCookie(nameForTransport(secure), secure, rotated.secret, rotated.maxAge))
+      rotatedCookie(sessionCookie(secure, rotated))
       return { guestId: rotated.guestId, hash: rotated.hash }
     }
   }
@@ -280,16 +280,16 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
       if (method === 'DELETE') {
         if (session) await revokeSession(db, session, now)
         return new Response(null, {
-          status: 204, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, '', 0) },
+          status: 204, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, { secret: '', maxAge: 0 }) },
         })
       }
       const expected = request.headers.get('X-Expected-Guest-Id')
       const mayRenew = (method === 'POST' || explicitReadActivity(request, url)) && (expected === null || validId(expected))
       if (session && mayRenew) {
         const secret = readCookie(request, cookieName)!
-        const rotated = await rotateGuestSession(db, secret, session, expected, policy, hashSecret)
+        const rotated = await rotateGuestSession(db, { secret, hash: session, expected, policy, hashSecret })
         if (rotated) return Response.json({ guestId: rotated.guestId }, {
-          headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, rotated.secret, rotated.maxAge) },
+          headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, rotated) },
         })
       }
       const existing = !session ? null : mayRenew ? await resolveGuest(db, session, now, policy.idle, expected ?? undefined)
@@ -299,7 +299,7 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
       const secret = newSecret()
       const guestId = await createGuest(db, await hashSecret(secret), now, policy)
       return Response.json({ guestId }, {
-        status: 201, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, secret, policy.absolute) },
+        status: 201, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, { secret, maxAge: policy.absolute }) },
       })
     }
 
