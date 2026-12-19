@@ -507,14 +507,19 @@ async function testGuestRetention() {
   await expectResponse(sessionPath, 204, { method: 'DELETE', cookie: replacement })
   await rejectSession(replacement)
 
-  // A lost rotation receipt leaves this browser holding the predecessor at logout.
-  const outgoing = await create()
-  await fixture('near-absolute', { hash: hash(secretOf(outgoing.cookie)) })
-  const successor = cookieOf(await expectResponse(sessionPath, 200, { method: 'POST', cookie: outgoing.cookie }))
-  assert.ok(successor && successor !== outgoing.cookie, 'Session POST should rotate a near-expiry cookie')
-  await expectResponse(sessionPath, 204, { method: 'DELETE', cookie: outgoing.cookie })
-  await rejectSession(outgoing.cookie)
-  await rejectSession(successor)
+  // Losing the rotation receipt leaves the predecessor in the browser. Either cookie must end both sessions.
+  for (const logoutWith of ['predecessor', 'successor']) {
+    const { cookie: predecessor } = await create()
+    await fixture('near-absolute', { hash: hash(secretOf(predecessor)) })
+    const successor = cookieOf(await expectResponse(sessionPath, 200, { method: 'POST', cookie: predecessor }))
+    assert.ok(successor && successor !== predecessor, 'Session POST should rotate a near-expiry cookie')
+    await expectResponse(sessionPath, 200, { cookie: predecessor })
+    await expectResponse(sessionPath, 200, { cookie: successor })
+    const cookie = logoutWith === 'predecessor' ? predecessor : successor
+    await expectResponse(sessionPath, 204, { method: 'DELETE', cookie })
+    await rejectSession(predecessor)
+    await rejectSession(successor)
+  }
 
   const legacy = await create()
   const legacyHash = hash(secretOf(legacy.cookie))
