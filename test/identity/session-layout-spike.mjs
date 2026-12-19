@@ -72,7 +72,9 @@ for (const withoutRowid of [false, true]) {
     const now=Number(await db.prepare('SELECT unixepoch() AS n').first('n'))
     const [a,b,c,extra,restored,expired]=Array.from({length:6},(_,i)=>hash(i+2000))
     const [connect,transfer,legacy]=Array.from({length:3},(_,i)=>hash(i+3000))
-    const fam = {connect, transfer}; const anon={hash:null,kind:'anonymous'}
+    const connectHashes = { connect, transfer: hash('x') }
+    const transferHashes = { transfer, connect: null }
+    const anonymous = { hash: null, kind: 'anonymous' }
     mark('create'); const guestId=await createGuest(measured,a,now,policy)
     const actor={hash:a,guestId}
     mark('identify'); assert.equal((await identifyGuest(measured,a,now)).guest_id,guestId)
@@ -81,26 +83,41 @@ for (const withoutRowid of [false, true]) {
     mark('options'); assert.equal((await accessOptions(measured,a)).active_sessions,1)
     mark('connectIssue')
     assert.ok(await issueAccess(measured, actor, { purpose: 'connect', tokenHash: connect, credentialId: key(401) }))
-    mark('connectPreview'); assert.equal((await previewAccess(measured,{...fam,transfer:hash('x')},null)).receiver,'anonymous')
-    mark('connectRedeem'); assert.equal((await redeemRecovery(measured,{...fam,transfer:hash('x')},b,policy,anon)).guest_id,guestId)
+    mark('connectPreview')
+    assert.equal((await previewAccess(measured, connectHashes, null)).receiver, 'anonymous')
+    mark('connectRedeem')
+    assert.equal((await redeemRecovery(measured, {
+      hashes: connectHashes, sessionHash: b, policy, receiver: anonymous,
+    })).guest_id, guestId)
     mark('twoDevices'); assert.equal((await accessOptions(measured,a)).active_sessions,2)
     mark('capIssue')
     assert.equal(await issueAccess(measured, actor, { purpose: 'connect', tokenHash: hash('extra'), credentialId: key(402) }), null)
     // Seed a valid outstanding link to isolate the atomic redemption cap from issuance/cooldown.
     await q(`INSERT INTO recovery_tokens(token_hash,guest_id,created_at,expires_at,purpose,credential_id,issuer_hash)
       VALUES (?,?,unixepoch(),unixepoch()+60,'connect',?,?)`,hash('extra'),guestId,key(402),a).run()
-    mark('capRedeem'); assert.equal((await redeemRecovery(measured,{connect:hash('extra'),transfer:hash('x')},extra,policy,anon)).code,'active_session_limit')
+    mark('capRedeem')
+    assert.equal((await redeemRecovery(measured, {
+      hashes: { connect: hash('extra'), transfer: hash('x') }, sessionHash: extra, policy, receiver: anonymous,
+    })).code, 'active_session_limit')
     mark('transferIssue')
     assert.ok(await issueAccess(measured, actor, { purpose: 'transfer', tokenHash: transfer, credentialId: key(403) }))
-    mark('receiverChanged'); assert.equal((await redeemRecovery(measured,{...fam,connect:null},extra,policy,
-      {hash:b,kind:'anonymous'})).code,'receiver_changed')
-    assert.equal((await previewAccess(measured,{...fam,connect:null},b)).receiver,'same-profile')
-    mark('transferRedeem'); assert.equal((await redeemRecovery(measured,{...fam,connect:null},c,policy,anon)).guest_id,guestId)
+    mark('receiverChanged')
+    assert.equal((await redeemRecovery(measured, {
+      hashes: transferHashes, sessionHash: extra, policy, receiver: { hash: b, kind: 'anonymous' },
+    })).code, 'receiver_changed')
+    assert.equal((await previewAccess(measured, transferHashes, b)).receiver, 'same-profile')
+    mark('transferRedeem')
+    assert.equal((await redeemRecovery(measured, {
+      hashes: transferHashes, sessionHash: c, policy, receiver: anonymous,
+    })).guest_id, guestId)
     mark('oldRevoked'); assert.equal(await identifyGuest(measured,a,now),null); assert.equal(await identifyGuest(measured,b,now),null)
     mark('sessionCountAfterTransfer'); assert.equal((await accessOptions(measured,c)).active_sessions,1)
     await q(`UPDATE recovery_tokens SET revoked_at=unixepoch() WHERE guest_id=? AND consumed_at IS NULL AND revoked_at IS NULL`,guestId).run()
     await q(`INSERT INTO recovery_tokens(token_hash,guest_id,created_at,expires_at) VALUES (?,?,unixepoch(),unixepoch()+90)`,legacy,guestId).run()
-    mark('legacyRestore'); assert.equal((await redeemRecovery(measured,{transfer:legacy,connect:null},restored,policy,anon)).guest_id,guestId)
+    mark('legacyRestore')
+    assert.equal((await redeemRecovery(measured, {
+      hashes: { transfer: legacy, connect: null }, sessionHash: restored, policy, receiver: anonymous,
+    })).guest_id, guestId)
     mark('oldTransferRevoked'); assert.equal(await identifyGuest(measured,c,now),null)
     mark('revoke'); await revokeSession(measured,restored,now+1)
     assert.equal(await identifyGuest(measured,restored,now+1),null)

@@ -108,7 +108,7 @@ async function profileAccess(request: Request, url: URL, path: GuestRoute, env: 
       return error(409, 'receiver_changed')
     }
     const secret = newSecret()
-    const issued = await redeemRecovery(db, hashes, await hashSecret(secret), policy, { hash: hash ?? null, kind })
+    const issued = await redeemRecovery(db, { hashes, sessionHash: await hashSecret(secret), policy, receiver: { hash: hash ?? null, kind } })
     if ('code' in issued) return error(issued.code === 'invalid_recovery' ? 400 : 409, issued.code!)
     const secure = url.protocol === 'https:'
     return Response.json({ guestId: issued.guest_id, purpose: issued.purpose }, {
@@ -255,8 +255,10 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
     if (isProfileAccess) return await profileAccess(request, url, path, env, await sessionHash(request, secure), policy)
     if (credentialInput) {
       const secret = newSecret()
-      const issued = await redeemRecovery(db, { transfer: await hashSecret(credentialInput), connect: null },
-        await hashSecret(secret), policy, undefined)
+      const issued = await redeemRecovery(db, {
+        hashes: { transfer: await hashSecret(credentialInput), connect: null },
+        sessionHash: await hashSecret(secret), policy, receiver: null,
+      })
       if ('code' in issued) return error(400, 'invalid_recovery')
       return Response.json({ guestId: issued.guest_id }, {
         headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, secret, policy.absolute) },
