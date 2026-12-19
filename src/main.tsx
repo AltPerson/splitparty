@@ -4,7 +4,7 @@ import { BrowserRouter, useLocation, useNavigate, useNavigationType } from 'reac
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
 import { guestSession, queryClient } from './guest-session'
-import { LiveRoutes } from './live-routes'
+import { LiveRoutes, privatePaths } from './live-routes'
 import { routeMessage } from './route-failure'
 import type { LandingProblem, RouteProblem } from './route-failure'
 import { NotificationProvider, useNotifications } from './notifications'
@@ -34,7 +34,7 @@ function isFooterNotice(notice: unknown): notice is FooterNotice {
 
 // Match raw paths before any router decoding, both at bootstrap and during navigation.
 function destination({ pathname, hash }: View) {
-  if (pathname === '/connect' || pathname === '/recover') return { kind: 'recovery' } as const
+  if (privatePaths.some(path => path === pathname)) return { kind: 'recovery' } as const
   if (pathname === '/') {
     const fragment = hash.slice(1)
     if (isFooterNotice(fragment)) return { kind: 'notice', notice: fragment } as const
@@ -82,15 +82,15 @@ function Application() {
     handoff.current = undefined
     setProblem(undefined)
   }, [invalidate])
-  const navigate = useCallback((path: string, replace?: boolean) => {
-    void go(path, { replace })
+  const replaceRoute = (path: string) => {
+    void go(path, { replace: true })
     // Bind new feedback immediately, before the next render or another async completion.
     current.current = null
     resetFeedback()
-  }, [go, resetFeedback])
+  }
   const navigateCurrent = (destination: string) => {
     if (current.current !== view || location.pathname !== view.pathname || location.hash !== view.hash) return false
-    navigate(destination, true)
+    replaceRoute(destination)
     return true
   }
   const notifyAfterNavigation = (destination: string, event: NotificationEvent, guest?: string | null, message?: string) => {
@@ -134,7 +134,7 @@ function Application() {
         if (!valid() || (retryAt !== undefined && Date.now() < retryAt)) return
         if (ownsSession) void queryClient.resetQueries({ queryKey: sessionKey, exact: true })
         else if (typeof recovery === 'function') recovery()
-        navigate(view.pathname + view.hash, true)
+        replaceRoute(view.pathname + view.hash)
       }
     }
     setProblem(landingProblem)
@@ -175,7 +175,7 @@ function Application() {
   const Notice = activeNotice && footerNotices[activeNotice]
   const notice = Notice && <Suspense fallback={null}>
     <Notice onClose={() => {
-      if (direct) navigate('/', true)
+      if (direct) replaceRoute('/')
       else if (history.length === 1) {
         // A restored notice may have no previous history entry.
         void go({ pathname, search: entry.search, hash }, { replace: true })

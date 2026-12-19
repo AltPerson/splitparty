@@ -259,7 +259,15 @@ async (page, financeHeaders) => {
       check(!calculation.hasFinalized && calculation.pairs.length === 0 && calculation.pendingInvolvement === pending,
         'Unconfirmed expenses never create a balance')
 
+      const reads = []
+      const countLandingReads = request => {
+        const path = new globalThis.URL(request.url()).pathname
+        if (path === '/api/rooms/former' || path === '/api/rooms/allowance') reads.push(path)
+      }
+      tab.on('request', countLandingReads)
+      const initial = ['former', 'allowance'].map(name => tab.waitForResponse(base + '/api/rooms/' + name))
       await tab.goto(roomUrl + '/settlements')
+      await Promise.all(initial)
       const calculations = role(tab, 'dialog', 'Мої розрахунки')
       await role(calculations, 'heading', 'Ще немає підтверджених сум').waitFor()
       await tab.locator('main#main.room-landing').waitFor({ state: 'attached' })
@@ -270,6 +278,9 @@ async (page, financeHeaders) => {
       await tab.keyboard.press('Escape')
       await calculations.waitFor({ state: 'hidden' })
       await tab.waitForURL(base + '/')
+      await focus(tab, role(tab, 'heading', 'Спільні витрати з друзями'))
+      tab.off('request', countLandingReads)
+      check(reads.length === 2, 'Closing settlements remounted landing observers')
     }
     const emptyOwner = await context()
     await request(emptyOwner, '/api/session', 201, 'POST')

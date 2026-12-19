@@ -127,6 +127,7 @@ export function InvitationContent({ code, href, guest, demo = false }: { code: s
   const language = useLanguage()
   const canonical = normalizeRoomCode(code)
   const formatted = canonical ? formatRoomCode(canonical) : code
+  const { search } = useLocation()
   const url = demo ? new URL(href, window.location.href).href : localizedInvitationUrl(href, language)
 
   return <div className="form-stack">
@@ -137,7 +138,7 @@ export function InvitationContent({ code, href, guest, demo = false }: { code: s
       <CopyButton value={formatted} label={copy("Скопіювати код", "Copy code")} target="код" guest={guest} primary />
       <CopyButton value={url} label={copy("Скопіювати посилання", "Copy link")} target="посилання" guest={guest} />
     </div>
-    {demo && <Link className="button navigation-action" to={href}><Icon name="link" /> {copy("Відкрити демо-запрошення", "Open demo invitation")} <Icon name="chevron" size={16} /></Link>}
+    {demo && <Link className="button navigation-action" to={{ search, hash: href }}><Icon name="link" /> {copy("Відкрити демо-запрошення", "Open demo invitation")} <Icon name="chevron" size={16} /></Link>}
     {demo && <p className="muted">{copy("Це демо працює лише в цій вкладці.", "This demo works in this tab only.")}</p>}
   </div>
 }

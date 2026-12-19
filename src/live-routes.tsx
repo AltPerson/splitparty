@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import type { ReactNode } from 'react'
 import { Outlet, Route, Routes, useLocation, useNavigate, useOutletContext, useParams } from 'react-router'
 import type { AccessPurpose } from '../domain/profile-access'
 import { ApiError, isId } from './api'
@@ -20,6 +21,8 @@ import { RouteFailure, useRateLimitDeadline } from './route-failure'
 import type { LandingProblem, ReportFailure } from './route-failure'
 import { RealHeader } from './ui'
 
+export const privatePaths = ['/recover', '/connect'] as const
+
 type Feedback = {
   reportFailure: ReportFailure
   landingProblem?: LandingProblem
@@ -31,16 +34,15 @@ export function LiveRoutes({ recovering, ...feedback }: Feedback & { recovering:
   const { pathname } = useLocation()
   const missing = <NotFound report={feedback.reportFailure} />
   // Router matching decodes segments and tolerates trailing slashes. Live URLs do neither.
-  if (pathname.includes('%') || (pathname !== '/' && pathname.endsWith('/'))) return missing
+  if (pathname.includes('%') || pathname.includes('//') || (pathname !== '/' && pathname.endsWith('/'))) return missing
 
   return <Routes>
     <Route element={<LiveLayout {...feedback} landing recovering={recovering} />}>
       <Route path="/" element={<Home />} />
-      <Route path="/create" caseSensitive element={<Home create />} />
+      <Route path="/create" caseSensitive element={<Home overlay="create" />} />
       <Route path="/join" caseSensitive element={<Join />} />
-      <Route path="/rooms/:roomId/settlements" caseSensitive element={<Settlements />} />
-      <Route path="/recover" caseSensitive element={<PrivateEntry path="/recover" />} />
-      <Route path="/connect" caseSensitive element={<PrivateEntry path="/connect" />} />
+      <Route path="/rooms/:roomId/settlements" caseSensitive element={<Home overlay="settlements" />} />
+      {privatePaths.map(path => <Route key={path} path={path} caseSensitive element={<PrivateEntry />} />)}
     </Route>
     <Route element={<LiveLayout {...feedback} />}>
       <Route path="/rooms/:roomId" caseSensitive element={<Room />} />
@@ -57,6 +59,9 @@ function NotFound({ report }: { report: ReportFailure }) {
 type LiveContext = Feedback & {
   rooms: ReturnType<typeof useGuestRooms>
   entry: ReturnType<typeof useCodeEntry>
+  background: ReactNode
+  creation: ReactNode
+  roomId?: string
 }
 
 // Session, deletion receipts and the code draft outlive individual screens.
@@ -69,9 +74,12 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
   const navigate = useNavigate()
   const copy = useCopy()
   const invalidRoom = roomId !== undefined && !isId(roomId)
-  const rooms = useGuestRooms({ pathname, hasLanding: landing && !invalidRoom, recovering })
+  const hasLanding = landing && !invalidRoom
+  const rooms = useGuestRooms({ pathname, hasLanding, recovering })
   const { session, verifiedGuest } = rooms
   const entry = useCodeEntry({ pathname, currentGuest: session.data, verifiedGuest })
+
+  const { background, creation } = useLanding({ rooms, entry, problem: feedback.landingProblem, hasLanding })
 
   useEffect(clearRetiredPaymentMarkers, [])
   useEffect(() => {
@@ -83,25 +91,29 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
   }, [pathname, hash, recovering])
 
   if (invalidRoom) return <NotFound report={feedback.reportFailure} />
-  const content = <>
+  const header = <>
     <a className="skip-link" href="#main" onClick={event => {
       event.preventDefault()
       document.getElementById('main')?.focus()
     }}>{copy('До вмісту', 'Skip to content')}</a>
     {landing && <RealHeader />}
+  </>
+  return <>
+    {!recovering && header}
     <RoomDeletion guest={verifiedGuest ?? null} onAccepted={id => {
       if (id === roomId) void navigate('/', { replace: true })
     }}>
-      <Outlet context={{ ...feedback, rooms, entry } satisfies LiveContext} />
+      <Outlet context={{
+        ...feedback, rooms, entry, roomId, creation,
+        background: recovering ? <div inert>{header}{background}</div> : background,
+      } satisfies LiveContext} />
     </RoomDeletion>
   </>
-  return content
 }
 
 function Room() {
-  const { roomId } = useParams()
-  const { rooms, entry, reportFailure, onSessionLost } = useOutletContext<LiveContext>()
-  if (!isId(roomId)) return <NotFound report={reportFailure} />
+  const { roomId, rooms, entry, reportFailure, onSessionLost } = useOutletContext<LiveContext>()
+  if (!roomId) return <NotFound report={reportFailure} />
   return <RealRoom key={roomId} guest={rooms.verifiedGuest ?? null} id={roomId} sessionPending={rooms.session.isPending}
     sessionError={rooms.session.error} reportFailure={reportFailure} onSessionLost={() => {
       entry.clearCodeDraft()
@@ -109,32 +121,37 @@ function Room() {
     }} />
 }
 
-function useLanding(mode: 'home' | 'create' | 'overlay') {
-  const { rooms, entry, reportFailure, landingProblem } = useOutletContext<LiveContext>()
-  const { hash } = useLocation()
+// Keep allowance and availability observers mounted when the overlay changes.
+function useLanding({ rooms, entry, problem, hasLanding }: {
+  rooms: LiveContext['rooms']
+  entry: LiveContext['entry']
+  problem?: LandingProblem
+  hasLanding: boolean
+}) {
+  const { hash, pathname } = useLocation()
+  const creating = pathname === '/create'
   const { session, verifiedGuest, verifiedRooms, recovering } = rooms
   const activeOwned = verifiedRooms?.find(isActiveOwnedRoom)
   const canCreate = recovering || session.isSuccess && (!verifiedGuest || verifiedRooms !== undefined) && !activeOwned
-  const checkAvailability = !recovering && (mode === 'create' || mode === 'home' && canCreate)
-  const { allowance, availability, creationUnavailable } = useCreationLimits(verifiedGuest, checkAvailability)
+  const checkAvailability = !recovering && (creating || pathname === '/' && canCreate)
+  const { allowance, availability, creationUnavailable } = useCreationLimits(hasLanding ? verifiedGuest : undefined, checkAvailability)
   const background = <Landing findRoom={entry.findRoom} canCreate={canCreate}
     creationUnavailable={recovering ? undefined : creationUnavailable}
-    creationLimits={!recovering && mode !== 'overlay' &&
+    creationLimits={!recovering && (creating || pathname === '/') &&
       <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}
-    memberships={<LandingRooms state={rooms} problem={landingProblem} focus={hash === '#my-rooms'} />} />
-  return { background, rooms, entry, reportFailure, activeOwned, allowance, availability, creationUnavailable }
+    memberships={<LandingRooms state={rooms} problem={problem} focus={hash === '#my-rooms'} />} />
+  const creation = <CreateRoom currentGuest={verifiedGuest} activeOwned={activeOwned}
+    refetchAllowance={allowance.refetch} refetchAvailability={availability.refetch}
+    creationUnavailable={creationUnavailable?.description} />
+  return { background, creation }
 }
 
-function Home({ create = false }: { create?: boolean }) {
+// Keep the same landing instance while sheets open and close.
+function Home({ overlay }: { overlay?: 'create' | 'settlements' }) {
   const { hash } = useLocation()
-  const { background, rooms, reportFailure, activeOwned, allowance, availability, creationUnavailable } =
-    useLanding(create ? 'create' : 'home')
-  if (create) return <>
-    {background}
-    <CreateRoom currentGuest={rooms.verifiedGuest} activeOwned={activeOwned}
-      refetchAllowance={allowance.refetch} refetchAvailability={availability.refetch}
-      creationUnavailable={creationUnavailable?.description} />
-  </>
+  const { background, rooms, reportFailure, creation, roomId } = useOutletContext<LiveContext>()
+  if (overlay === 'create') return <>{background}{creation}</>
+  if (overlay === 'settlements' && roomId) return <>{background}<PersonalHistory id={roomId} /></>
   if (hash.startsWith('#return-')) {
     return <LinkEntry key={hash} returnRoomId={hash.slice('#return-'.length)} currentGuest={rooms.session.data}
       background={background} reportFailure={reportFailure} />
@@ -145,16 +162,9 @@ function Home({ create = false }: { create?: boolean }) {
 
 function Join() {
   const { hash } = useLocation()
-  const { background, rooms, entry, reportFailure } = useLanding('overlay')
+  const { background, rooms, entry, reportFailure } = useOutletContext<LiveContext>()
   return <JoinEntry hash={hash} codeEntry={entry.codeEntry} currentGuest={rooms.session.data}
     background={background} reportFailure={reportFailure} />
-}
-
-function Settlements() {
-  const { roomId } = useParams()
-  const { background, reportFailure } = useLanding('overlay')
-  if (!isId(roomId)) return <NotFound report={reportFailure} />
-  return <>{background}<PersonalHistory id={roomId} /></>
 }
 
 function PersonalHistory({ id }: { id: string }) {
@@ -173,12 +183,11 @@ function PersonalHistory({ id }: { id: string }) {
     recovery={limitedUntil !== undefined ? 'session' : undefined} retryAt={limitedUntil} />
 }
 
-function PrivateEntry({ path }: { path: string }) {
-  const { hash } = useLocation()
-  const { onRecovered, reportFailure } = useOutletContext<LiveContext>()
-  const { background } = useLanding('overlay')
+function PrivateEntry() {
+  const { pathname, hash } = useLocation()
+  const { background, onRecovered, reportFailure } = useOutletContext<LiveContext>()
   return <>
-    <div inert>{background}</div>
-    <RecoveryPrompt key={path + hash} fragment={hash} path={path} onFailure={reportFailure} onSuccess={onRecovered} />
+    {background}
+    <RecoveryPrompt key={pathname + hash} fragment={hash} path={pathname} onFailure={reportFailure} onSuccess={onRecovered} />
   </>
 }

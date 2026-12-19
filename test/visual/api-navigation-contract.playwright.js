@@ -71,10 +71,24 @@ async (page) => {
     await tab.locator('.notification').filter({ hasText: 'Сторінку не знайдено' }).waitFor()
     await tab.waitForURL(origin + '/')
 
+    const preview = origin + '/api/profile-access/preview'
     for (const path of ['/recover', '/connect']) {
+      let inert = false
+      await tab.route(preview, async route => {
+        inert = await tab.evaluate(() => {
+          const controls = globalThis.document.querySelectorAll('.skip-link, header .brand')
+          return controls.length === 2 && Array.from(controls).every(link => {
+            link.focus()
+            return link.closest('[inert]') && globalThis.document.activeElement !== link
+          })
+        })
+        await route.continue()
+      })
       await tab.goto('about:blank')
       await open(path + '#' + token)
       await tab.waitForURL(origin + '/')
+      await tab.unroute(preview)
+      check(inert, 'Private preview left navigation active')
       check(calls[0]?.pathname === '/api/profile-access/preview',
         'Private route skipped the preview')
       check(!calls.some(call => call.pathname === '/api/session' && call.activity), 'Private route renewed a session')
@@ -82,6 +96,9 @@ async (page) => {
       await checkPrivateState()
     }
 
+    await open('/?lang=en#walkthrough/start')
+    await tab.locator('.entry-back').click()
+    await tab.waitForURL(origin + '/?lang=en#home')
     await tab.goto(origin + '/#preview')
     await tab.reload()
     await tab.locator('.footer-utilities').waitFor()
