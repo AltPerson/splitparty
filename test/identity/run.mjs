@@ -468,12 +468,16 @@ async function testGuestRetention() {
   const explicit = { 'X-Session-Activity': 'explicit', 'Sec-Fetch-Site': 'same-origin', 'X-Expected-Guest-Id': owner.guestId }
   const ownerRequest = { cookie: owner.cookie, headers: explicit }
   await fixture('near-absolute', { hash: ownerHash })
-  const original = sessionRow(await state(), owner.cookie)
+  const beforeRotation = await state()
+  const original = sessionRow(beforeRotation, owner.cookie)
+  const wrongGuest = { 'X-Expected-Guest-Id': globalThis.crypto.randomUUID() }
+  await expectError(sessionPath, 409, 'identity_changed', { method: 'POST', cookie: owner.cookie, headers: wrongGuest })
+  await expectError(sessionPath, 409, 'identity_changed', { cookie: owner.cookie, headers: { ...explicit, ...wrongGuest } })
   assert.equal((await expectResponse(sessionPath, 200, { cookie: owner.cookie })).headers.get('Set-Cookie'), null)
+  assert.deepEqual(await state(), beforeRotation, 'Passive or mismatched requests must not rotate the session')
   await withFault('session-insert', async () => {
-    const before = await state()
     await expectError(sessionPath, 500, 'identity_operation_failed', ownerRequest)
-    assert.deepEqual(await state(), before)
+    assert.deepEqual(await state(), beforeRotation)
   })
   const admitted = await expectResponse('/api/rooms', 201, { ...ownerRequest, method: 'POST',
     data: { name: 'Near absolute deadline', displayName: 'Owner' } })
@@ -502,6 +506,20 @@ async function testGuestRetention() {
   await expectResponse('/api/rooms/' + room.id, 200, { cookie: replacement, headers: explicit })
   await expectResponse(sessionPath, 204, { method: 'DELETE', cookie: replacement })
   await rejectSession(replacement)
+
+  // Losing the rotation receipt leaves the predecessor in the browser. Either cookie must end both sessions.
+  for (const logoutWith of ['predecessor', 'successor']) {
+    const { cookie: predecessor } = await create()
+    await fixture('near-absolute', { hash: hash(secretOf(predecessor)) })
+    const successor = cookieOf(await expectResponse(sessionPath, 200, { method: 'POST', cookie: predecessor }))
+    assert.ok(successor && successor !== predecessor, 'Session POST should rotate a near-expiry cookie')
+    await expectResponse(sessionPath, 200, { cookie: predecessor })
+    await expectResponse(sessionPath, 200, { cookie: successor })
+    const cookie = logoutWith === 'predecessor' ? predecessor : successor
+    await expectResponse(sessionPath, 204, { method: 'DELETE', cookie })
+    await rejectSession(predecessor)
+    await rejectSession(successor)
+  }
 
   const legacy = await create()
   const legacyHash = hash(secretOf(legacy.cookie))
