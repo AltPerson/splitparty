@@ -8,6 +8,7 @@ import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-inv
 import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfile } from './rooms/api/free-profiles'
 import { changeMembership } from './rooms/api/change-membership'
 import { createRoom } from './rooms/api/create-room'
+import { readRoomAllowance } from './rooms/api/creation-limits'
 import { deleteRoom, readDeletionState } from './rooms/api/delete-room'
 import { listRooms } from './rooms/api/room-lists'
 import { joinRoom, previewInvitation } from './rooms/api/join-room'
@@ -289,7 +290,7 @@ describe('same-origin API', () => {
       () => api.settlementRound(first, second, first),
       () => api.previewSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }]),
       () => api.finalizeSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }], first),
-      () => api.calculation(first, second), () => api.roomAllowance(first),
+      () => api.calculation(first, second), () => readRoomAllowance(first),
       () => deleteRoom(first, second), () => readDeletionState(first, second),
     ]
     for (const operation of operations) {

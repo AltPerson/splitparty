@@ -48,8 +48,7 @@ export type RoomExpense = ExpenseFields & Expense & {
   createdAt: number; updatedAt: number; deletedAt: number | null; settlementRoundId: string | null
 }
 export type ExpenseTombstone = Pick<RoomExpense, 'id' | 'roomId' | 'revision'> & { deletedAt: number }
-export type RoomCreationAvailability = { available: boolean; resetAt: number; limit?: number; remaining?: number }
-type RoomAllowance = { limit: 1 } & ({ remaining: 0; resetAt: number } | { remaining: 1; resetAt: null })
+
 export type SettlementSelection = { expenseId: string; expectedRevision: number }
 export type SettlementRound = {
   id: string; roomId: string; sequence: number; finalizedByParticipantId: string; finalizedAt: number; expenseCount: number
@@ -481,10 +480,6 @@ export const api = {
     (value): value is { guestId: string } => record(value) && exactKeys(value, 'guestId') && session(value) && value.guestId === guest,
     { guest, signal, timeoutMs: 5_000 }),
   createSession: () => request('/api/session', session, { method: 'POST' }),
-  roomCreationAvailability: (signal?: AbortSignal) => request('/api/rooms/availability',
-    (value): value is RoomCreationAvailability => record(value) && typeof value.available === 'boolean' && timestamp(value.resetAt) &&
-      (value.limit === undefined && value.remaining === undefined ||
-        timestamp(value.limit) && timestamp(value.remaining) && value.remaining <= value.limit), { signal }),
   accessOptions: (guest: string, signal?: AbortSignal) => request('/api/profile-access', accessOptions, { guest, signal }),
   issueAccess: (guest: string, purpose: AccessPurpose) => request('/api/profile-access',
     (value): value is AccessCredential => accessCredential(value, purpose), { guest, method: 'POST', body: { purpose } }),
@@ -544,10 +539,6 @@ export const api = {
     if (!next) throw new ApiError(502, 'invalid_response')
     return next
   },
-  roomAllowance: (guest: string, signal?: AbortSignal) =>
-    request('/api/rooms/allowance',(value): value is RoomAllowance =>
-      record(value) && value.limit === 1 && (value.remaining === 0 && timestamp(value.resetAt) ||
-        value.remaining === 1 && value.resetAt === null), {guest,signal}),
 }
 export function isAmbiguousWrite(error: unknown) {
   return error instanceof ApiError && (error.status === 0 || error.status >= 500 ||

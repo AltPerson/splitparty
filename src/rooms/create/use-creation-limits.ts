@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError } from '../../api'
+import { ApiError } from '../../api'
+import { readRoomAllowance, readRoomCreationAvailability } from '../api/creation-limits'
 import { allowanceKey, guestSession, queryClient, roomsKey } from '../../guest-session'
 import { useApiCopy, useCopy } from '../../language'
 
@@ -14,7 +15,7 @@ function useRoomAllowance(guest: string) {
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
-    queryFn: ({ signal }) => guestSession.scoped(guest, actor => api.roomAllowance(actor, signal), signal),
+    queryFn: ({ signal }) => guestSession.scoped(guest, actor => readRoomAllowance(actor, signal), signal),
   })
   const resetAt = allowance.data?.resetAt
   useEffect(() => {
@@ -33,7 +34,7 @@ function useRoomAllowance(guest: string) {
 function useRoomCreationAvailability(enabled: boolean) {
   const availability = useQuery({
     queryKey: creationAvailabilityKey,
-    queryFn: ({ signal }) => api.roomCreationAvailability(signal),
+    queryFn: ({ signal }) => readRoomCreationAvailability(signal),
     enabled,
     retry: false,
     refetchOnWindowFocus: true,
