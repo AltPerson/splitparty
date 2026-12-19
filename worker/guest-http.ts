@@ -116,19 +116,59 @@ async function profileAccess(request: Request, url: URL, path: GuestRoute, env: 
     })
   }
 
+  return handleAccessIssuer(db, { request, url, path, hash, data })
+}
+
+type IssuerRequest = {
+  request: Request
+  url: URL
+  path: GuestRoute
+  hash: string | undefined
+  data: unknown
+}
+
+async function handleAccessIssuer(db: D1Database, { request, url, path, hash, data }: IssuerRequest) {
   if (!hash) return error(401, 'session_required')
   const guestId = request.headers.get('X-Expected-Guest-Id')
   if (!validId(guestId)) return error(400, 'invalid_expected_guest')
   const actor = { hash, guestId }
+
   if (path === '/api/profile-access/status') {
     const id = request.headers.get('X-Profile-Access-Credential-Id')
     if (!validId(id)) return error(400, 'invalid_credential_id')
-    const result = await accessStatus(db, actor, id!)
+    const result = await accessStatus(db, actor, id)
     if (!result) return error(401, 'session_required')
     const mismatch = expectedGuestError(request, result.guest_id)
-    return mismatch ?? (result.state ? reply({ state: result.state }) : error(404, 'credential_unavailable'))
+    if (mismatch) return mismatch
+    return result.state ? reply({ state: result.state }) : error(404, 'credential_unavailable')
   }
-  if (method === 'POST') {
+
+  // The guarded write checks the actor atomically. Only a zero-row write needs a follow-up read.
+  async function readOptions() {
+    const current = await accessOptions(db, actor.hash)
+    if (!current) return error(401, 'session_required')
+    const mismatch = expectedGuestError(request, current.guest_id)
+    if (mismatch) return mismatch
+    return {
+      activeSessions: current.active_sessions,
+      maxActiveSessions,
+      retryAfter: { connect: current.connect_retry_after, transfer: current.transfer_retry_after },
+    }
+  }
+
+  if (request.method === 'DELETE') {
+    if (!isRecord(data) || !exactKeys(data, 'credentialId')) return error(400, 'invalid_body')
+    const { credentialId } = data
+    if (credentialId !== null && !validId(credentialId)) return error(400, 'invalid_body')
+    const result = await revokeAccess(db, actor, credentialId)
+    if (!result.meta.changes) {
+      const options = await readOptions()
+      if (options instanceof Response) return options
+    }
+    return new Response(null, { status: 204, headers: privateHeaders })
+  }
+
+  if (request.method === 'POST') {
     if (!isRecord(data) || !exactKeys(data, 'purpose') || !isAccessPurpose(data.purpose)) return error(400, 'invalid_body')
     const { purpose } = data
     const secret = newSecret()
@@ -140,25 +180,15 @@ async function profileAccess(request: Request, url: URL, path: GuestRoute, env: 
       link.hash = secret
       return reply({ purpose, url: link.href, expiresAt: issued.expires_at, credentialId }, 201)
     }
+
+    const options = await readOptions()
+    if (options instanceof Response) return options
+    if (purpose === 'connect' && options.activeSessions >= maxActiveSessions) return error(409, 'active_session_limit')
+    return error(429, 'profile_access_cooldown', { 'Retry-After': String(Math.max(1, options.retryAfter[purpose])) })
   }
-  if (method === 'DELETE') {
-    if (!isRecord(data) || !exactKeys(data, 'credentialId') ||
-      (data.credentialId !== null && !validId(data.credentialId))) return error(400, 'invalid_body')
-    const result = await revokeAccess(db, actor, data.credentialId as string | null)
-    if (result.meta.changes) return new Response(null, { status: 204, headers: privateHeaders })
-  }
-  const current = await accessOptions(db, hash)
-  if (!current) return error(401, 'session_required')
-  const mismatch = expectedGuestError(request, current.guest_id)
-  if (mismatch) return mismatch
-  if (method === 'DELETE') return new Response(null, { status: 204, headers: privateHeaders })
-  const retryAfter = { connect: current.connect_retry_after, transfer: current.transfer_retry_after }
-  if (method === 'POST') {
-    if (!isRecord(data) || !isAccessPurpose(data.purpose)) return error(400, 'invalid_body')
-    if (data.purpose === 'connect' && current.active_sessions >= maxActiveSessions) return error(409, 'active_session_limit')
-    return error(429, 'profile_access_cooldown', { 'Retry-After': String(Math.max(1, retryAfter[data.purpose])) })
-  }
-  return reply({ activeSessions: current.active_sessions, maxActiveSessions, retryAfter })
+
+  const options = await readOptions()
+  return options instanceof Response ? options : reply(options)
 }
 
 export function explicitReadActivity(request: Request, url: URL) {

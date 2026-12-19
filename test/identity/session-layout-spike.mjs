@@ -85,7 +85,7 @@ for (const withoutRowid of [false, true]) {
     mark('connectRedeem'); assert.equal((await redeemRecovery(measured,{...fam,transfer:hash('x')},b,policy,anon)).guest_id,guestId)
     mark('twoDevices'); assert.equal((await accessOptions(measured,a)).active_sessions,2)
     mark('capIssue')
-    assert.equal(await issueAccess(measured, actor, { purpose: 'connect', tokenHash: hash('extra'), credentialId: key(402) }),null)
+    assert.equal(await issueAccess(measured, actor, { purpose: 'connect', tokenHash: hash('extra'), credentialId: key(402) }), null)
     // Seed a valid outstanding link to isolate the atomic redemption cap from issuance/cooldown.
     await q(`INSERT INTO recovery_tokens(token_hash,guest_id,created_at,expires_at,purpose,credential_id,issuer_hash)
       VALUES (?,?,unixepoch(),unixepoch()+60,'connect',?,?)`,hash('extra'),guestId,key(402),a).run()
