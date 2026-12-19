@@ -174,7 +174,10 @@ function Routes() {
   const notice = Notice && <Suspense fallback={null}>
     <Notice onClose={() => {
       if (direct) navigate('/', true)
-      else {
+      else if (history.length === 1) {
+        // A restored notice may have no previous history entry.
+        void go({ pathname, search: entry.search, hash }, { replace: true })
+      } else {
         noticeDismissal.current = {}
         void go(-1)
       }

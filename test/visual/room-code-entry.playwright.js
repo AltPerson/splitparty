@@ -3,7 +3,12 @@
 async (page) => {
   const base = page.url().split('#')[0]
   const role = (kind, name, root = page) => root.getByRole(kind, { name, exact: true })
-  const check = (condition, message) => { if (!condition) throw new Error(message) }
+  const check = (condition, message) => {
+    if (condition) return
+    const error = new Error(message)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
   const calls = []
   page.on('request', (request) => { if (request.url().startsWith(base + 'api/')) calls.push(request.url()) })
   await page.addInitScript(() => {

@@ -109,6 +109,19 @@ async (page) => {
       await tab.goBack()
       await notice.waitFor({ state: 'detached' })
     }
+    // A restored tab can have a legacy dialog state with no preceding history entry.
+    const restored = await context.newPage()
+    await restored.evaluate(url => globalThis.location.replace(url), origin)
+    await restored.waitForURL(origin + '/')
+    await restored.evaluate(() => globalThis.history.replaceState({ privacyNotice: true }, ''))
+    await restored.reload()
+    const privacy = restored.getByRole('dialog', { name: 'Конфіденційність', exact: true })
+    await privacy.waitFor()
+    check(await restored.evaluate(() => globalThis.history.length === 1), 'Expected no Back destination')
+    await restored.keyboard.press('Escape')
+    await restored.locator('dialog').waitFor({ state: 'detached', timeout: 5000 })
+    await restored.close()
+
     const guide = tab.locator('.footer-utilities a[href="/#guide"]')
     const popup = context.waitForEvent('page')
     await guide.click({ modifiers: ['Control'] })

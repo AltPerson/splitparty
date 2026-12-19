@@ -127,12 +127,15 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
   const sectionHref = (id: string) => `#${scopedRoute ? route.mode + '/' : ''}${id}`
   const openSheet = setSheet
 
-  useLayoutEffect(() => {
-    nextRoomAction.current = null
+  // Remove the old modal in the same commit that focuses the destination heading.
+  const [previousHash, setPreviousHash] = useState(hash)
+  if (previousHash !== hash) {
+    setPreviousHash(hash)
     setActionNote('')
     setMenuOpen(false)
     setSheet(route.opensCalculations ? 'calculations' : null)
-  }, [route])
+  }
+  useLayoutEffect(() => { nextRoomAction.current = null }, [hash])
   useEffect(() => {
     if (route.mode === 'walkthrough' && route.subsection === 'start') setWalkthroughRoom(null)
   }, [route])
