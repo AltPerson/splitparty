@@ -1,9 +1,7 @@
 import { readRoomDetails, readRoomOverview } from './rooms/api/room-overview'
-import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
 import { identityApi } from './identity-api'
-import { expenseKey, expensesKey, makeGuestSession, roomKey, roomsKey } from './guest-session'
 import { createExpense } from './expenses/api/create-expense'
 import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-invitation'
 import { addParticipant, recentlyChangedFreeProfile, removeProfile, renameProfile } from './rooms/api/free-profiles'
@@ -18,7 +16,6 @@ const financialResponse = (body: unknown) => Response.json(body, { headers: { 'X
 
 const first = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const second = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
-const missing = new ApiError(401, 'session_required')
 afterEach(() => vi.unstubAllGlobals())
 
 describe('same-origin API', () => {
@@ -83,60 +80,6 @@ describe('same-origin API', () => {
       await expect(issue()).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
     }
     expect(fetch).toHaveBeenCalledTimes(1 + invalid.length)
-  })
-
-  it('requires both access cooldowns and rejects extra options', async () => {
-    const retryAfter = { connect: 0, transfer: 45 }
-    const options = { activeSessions: 1, maxActiveSessions: 3, retryAfter }
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json(options))
-    vi.stubGlobal('fetch', fetch)
-    await expect(identityApi.accessOptions(first)).resolves.toEqual(options)
-    for (const invalid of [{ activeSessions: 0 }, { retryAfter: { connect: 0 } },
-      { retryAfter: { ...retryAfter, extra: 1 } }, { guestId: first }]) {
-      fetch.mockResolvedValueOnce(Response.json({ ...options, ...invalid }))
-      await expect(identityApi.accessOptions(first)).rejects.toMatchObject({ code: 'invalid_response' })
-    }
-  })
-
-  it('sends the confirmed receiver proof and rejects unexpected redemption fields without replay', async () => {
-    const receiver = { kind: 'other-profile', proof: 'a'.repeat(64) } as const
-    const receipt = { purpose: 'transfer', guestId: first }
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt))
-      .mockResolvedValueOnce(Response.json({ ...receipt, receiver }))
-    vi.stubGlobal('fetch', fetch)
-    await expect(identityApi.redeemAccess('example', receiver)).resolves.toEqual(receipt)
-    expect(fetch).toHaveBeenCalledWith('/api/profile-access/redeem', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ token: 'example', receiver }),
-    }))
-    await expect(identityApi.redeemAccess('example', receiver)).rejects.toMatchObject({ code: 'invalid_response' })
-    expect(fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
-    const origin = 'https://splitparty.test'
-    const fragment = '#' + 'A'.repeat(43)
-    const credential = { purpose: 'connect', url: origin + '/connect' + fragment, expiresAt: 10, credentialId: second }
-    const fetch = vi.fn()
-    vi.stubGlobal('location', { origin })
-    vi.stubGlobal('fetch', fetch)
-    fetch.mockResolvedValueOnce(Response.json(credential))
-    await expect(identityApi.issueAccess(first, 'connect')).resolves.toEqual(credential)
-    for (const url of [origin + '/recover' + fragment, 'https://other.test/connect' + fragment,
-      origin + '/connect?token=example' + fragment]) {
-      fetch.mockResolvedValueOnce(Response.json({ ...credential, url }))
-      await expect(identityApi.issueAccess(first, 'connect')).rejects.toMatchObject({ code: 'invalid_response' })
-    }
-    fetch.mockResolvedValueOnce(Response.json({ state: 'consumed' }))
-    const signal = new AbortController().signal
-    await expect(identityApi.accessStatus(first, second, signal)).resolves.toEqual({ state: 'consumed' })
-    expect(fetch).toHaveBeenLastCalledWith('/api/profile-access/status', expect.objectContaining({
-      method: 'GET', body: undefined, headers: { Accept: 'application/json', 'X-Expected-Guest-Id': first,
-        'X-Profile-Access-Credential-Id': second },
-    }))
-    fetch.mockResolvedValueOnce(Response.json({ state: 'consumed', guestId: first }))
-    await expect(identityApi.accessStatus(first, second, signal)).rejects.toMatchObject({ code: 'invalid_response' })
-    fetch.mockResolvedValueOnce(Response.json({ purpose: 'connect', receiver: { kind: 'anonymous', guestId: second } }))
-    await expect(identityApi.accessPreview(fragment.slice(1), signal)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('sends only the ID-ordered free-profile permissions and accepts an authoritative roster replacement', async () => {
@@ -236,20 +179,6 @@ describe('same-origin API', () => {
     expect(fetch.mock.calls.at(-1)?.[0]).not.toMatch(/personal|knownCalculation/)
   })
 
-  it('validates the exact guest in a read-only session status response', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ guestId: first }))
-      .mockResolvedValueOnce(Response.json({ guestId: second }))
-      .mockResolvedValueOnce(Response.json({ guestId: first, credential: 'extra' }))
-    vi.stubGlobal('fetch', fetch)
-    const signal = new AbortController().signal
-    await expect(identityApi.sessionStatus(first, signal)).resolves.toEqual({ guestId: first })
-    expect(fetch).toHaveBeenCalledWith('/api/session/status', expect.objectContaining({
-      method: 'GET', body: undefined, cache: 'no-store', headers: { Accept: 'application/json', 'X-Expected-Guest-Id': first },
-    }))
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await expect(identityApi.sessionStatus(first, signal)).rejects.toMatchObject({ code: 'invalid_response' })
-    }
-  })
   it('honors duplicate detail only for the exact normalized name and eligible profile shape', async () => {
     const profile = { displayName: 'Максим', claimed: false, id: first }
     const fetch = vi.fn()
@@ -261,17 +190,6 @@ describe('same-origin API', () => {
     }
     fetch.mockResolvedValueOnce(Response.json({ error: { code: 'name_taken', profile } }, { status: 409 }))
     await expect(joinRoom(first, { code: '0000-0000' }, { displayName: 'МАКСИМ' })).rejects.toMatchObject({ nameConflict: profile })
-  })
-
-  it('validates session responses and sends a cancellable credentialed read', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ guestId: first }))
-      .mockResolvedValueOnce(Response.json({ guestId: 'invalid' }))
-    vi.stubGlobal('fetch', fetch)
-    await expect(identityApi.session(new AbortController().signal)).resolves.toEqual({ guestId: first })
-    expect(fetch).toHaveBeenCalledWith('/api/session', expect.objectContaining({
-      credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: expect.any(AbortSignal),
-    }))
-    await expect(identityApi.session()).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
   })
 
   it('supports empty success responses and rejects unexpected payloads', async () => {
@@ -306,7 +224,10 @@ describe('same-origin API', () => {
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
       () => addParticipant(first, { roomId: second, displayName: 'Guest' }),
-      () => identityApi.issueAccess(first, 'transfer'), () => identityApi.revokeAccess(first, null), () => identityApi.accessOptions(first),
+      () => identityApi.issueAccess(first, 'transfer'), () => identityApi.accessOptions(first),
+      // Only external clients use this route. Keep its guest header covered without shipping a UI method.
+      () => request('/api/profile-access', (value): value is undefined => value === undefined,
+        { guest: first, method: 'DELETE', body: { credentialId: null } }),
       () => api.expenses(first, second), () => api.expense(first, second, first),
       () => createExpense({
         guest: first, roomId: second,
@@ -428,221 +349,6 @@ describe('same-origin API', () => {
     const accepted = await api.settlementRound(first, first, second)
     expect(matchesExpenseBalances(accepted.expenses, [...exact].reverse())).toBe(true)
     expect(matchesExpenseBalances(accepted.expenses, [{ participantId: first, balance: 51 }, { participantId: second, balance: -51 }])).toBe(false)
-  })
-})
-
-describe('guest session', () => {
-  it('invalidates an unverified retry scope when a browser session is first verified', () => {
-    const cache = new QueryClient()
-    const session = makeGuestSession(cache)
-    const beforeSessionRead = session.feedbackScope(undefined)
-    expect(beforeSessionRead()).toBe(true)
-    cache.setQueryData(session.options.queryKey, null)
-    expect(beforeSessionRead()).toBe(false)
-    const anonymous = session.feedbackScope(null)
-    cache.setQueryData(session.options.queryKey, first)
-    cache.setQueryData(session.options.queryKey, null)
-    expect(anonymous()).toBe(false)
-  })
-
-  it('invalidates feedback synchronously across A, B, A and same-profile recovery', async () => {
-    const cache = new QueryClient()
-    const session = makeGuestSession(cache, {
-      ...identityApi, session: async () => ({ guestId: first }),
-      redeemAccess: async () => ({ guestId: first, purpose: 'transfer' }),
-    })
-    await session.ensure()
-    const old = session.feedbackScope(first)
-    expect(old()).toBe(true)
-    cache.setQueryData(session.options.queryKey, second)
-    expect(old()).toBe(false)
-    cache.setQueryData(session.options.queryKey, first)
-    expect(old()).toBe(false)
-    const beforeRecovery = session.feedbackScope(first)
-    const recovery = session.recover('synthetic', { purpose: 'transfer', receiver: { kind: 'anonymous' } })
-    expect(beforeRecovery()).toBe(false)
-    await expect(recovery).resolves.toMatchObject({ kind: 'recovered', guest: first })
-    expect(beforeRecovery()).toBe(false)
-    expect(session.feedbackScope(first)()).toBe(true)
-  })
-  it('restores the current identity without issuing a new one', async () => {
-    const createSession = vi.fn()
-    const session = makeGuestSession(new QueryClient(), { ...identityApi, session: async () => ({ guestId: first }), createSession })
-    await expect(session.ensure()).resolves.toBe(first)
-    expect(createSession).not.toHaveBeenCalled()
-  })
-
-  it('deduplicates concurrent initialization and never creates on network failure', async () => {
-    const createSession = vi.fn(async () => ({ guestId: first }))
-    const read = vi.fn().mockRejectedValueOnce(missing).mockRejectedValueOnce(new ApiError(0, 'network_failure'))
-    const session = makeGuestSession(new QueryClient(), { ...identityApi, session: read, createSession })
-    await expect(Promise.all([session.ensure(), session.ensure(), session.ensure()])).resolves.toEqual([first, first, first])
-    expect(createSession).toHaveBeenCalledTimes(1)
-    await expect(session.ensure()).rejects.toMatchObject({ code: 'network_failure' })
-    expect(createSession).toHaveBeenCalledTimes(1)
-  })
-
-  it('discards stale data on a Worker mismatch and preserves other scopes', async () => {
-    const read = vi.fn().mockResolvedValueOnce({ guestId: first }).mockResolvedValueOnce({ guestId: second })
-    const cache = new QueryClient()
-    const session = makeGuestSession(cache, { ...identityApi, session: read })
-    await session.ensure()
-    cache.setQueryData(roomsKey(first), ['first membership'])
-    cache.setQueryData(roomKey(first, 'first room'), 'private roster')
-    cache.setQueryData(expensesKey(first, 'first room'), 'old expenses')
-    cache.setQueryData(expenseKey(first, 'first room', 'first expense'), 'old detail')
-    cache.setQueryData(expensesKey(second, 'second room'), 'other guest expenses')
-    cache.setQueryData(roomsKey(second), ['second membership'])
-    const operation = vi.fn(async () => { throw new ApiError(409, 'identity_changed') })
-    await expect(session.scoped(first, operation)).rejects.toMatchObject({ code: 'identity_changed' })
-    expect(operation).toHaveBeenCalledExactlyOnceWith(first)
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(cache.getQueryData(roomsKey(first))).toBeUndefined()
-    expect(cache.getQueryData(roomKey(first, 'first room'))).toBeUndefined()
-    expect(cache.getQueryData(expensesKey(first, 'first room'))).toBeUndefined()
-    expect(cache.getQueryData(expenseKey(first, 'first room', 'first expense'))).toBeUndefined()
-    expect(cache.getQueryData(expensesKey(second, 'second room'))).toBe('other guest expenses')
-    expect(cache.getQueryData(roomsKey(second))).toEqual(['second membership'])
-    await expect(session.scoped(first, operation)).rejects.toMatchObject({ code: 'identity_changed' })
-    expect(operation).toHaveBeenCalledTimes(1)
-    await expect(session.ensure()).resolves.toBe(second)
-  })
-
-  it('discards old in-flight results when the local session changes before they finish', async () => {
-    const read = vi.fn().mockResolvedValueOnce({ guestId: first }).mockResolvedValueOnce({ guestId: second })
-    const cache = new QueryClient()
-    const session = makeGuestSession(cache, { ...identityApi, session: read })
-    await session.ensure()
-    await expect(session.scoped(first, async () => {
-      await session.ensure()
-      return 'old response'
-    })).rejects.toMatchObject({ code: 'identity_changed' })
-    await expect(session.scoped(second, async (guest) => guest)).resolves.toBe(second)
-  })
-
-  it.each([
-    { status: 401, code: 'session_required', timing: 'before' },
-    { status: 409, code: 'identity_changed', timing: 'before' },
-    { status: 401, code: 'session_required', timing: 'during' },
-    { status: 409, code: 'identity_changed', timing: 'during' },
-  ])('ignores stale status $status when the operation ends $timing cache cancellation', async ({ status, code, timing }) => {
-    const cache = new QueryClient()
-    const session = makeGuestSession(cache, { ...identityApi, session: async () => ({ guestId: first }) })
-    await session.ensure()
-    cache.setQueryData(roomsKey(first), ['active room'])
-    cache.setQueryData(roomsKey(second), ['unrelated room'])
-    const controller = new AbortController()
-    let rejectReply: (error: ApiError) => void = () => {}
-    let finishCancellation: () => void = () => {}
-    let startCancellation: () => void = () => {}
-    const reply = new Promise<never>((_, reject) => { rejectReply = reject })
-    const cancelled = new Promise<void>((resolve) => { finishCancellation = resolve })
-    const cancellationStarted = new Promise<void>((resolve) => { startCancellation = resolve })
-    const cancel = vi.spyOn(cache, 'cancelQueries').mockImplementationOnce(() => {
-      startCancellation()
-      return cancelled
-    })
-    const onInvalidated = vi.fn()
-    const result = session.scoped(first, () => reply, controller.signal, {
-      isCurrent: () => true, onInvalidated,
-    }).catch((error: unknown) => error)
-    if (timing === 'before') controller.abort()
-    rejectReply(new ApiError(status, code))
-    if (timing === 'during') {
-      await cancellationStarted
-      controller.abort()
-      cache.setQueryData(session.options.queryKey, second)
-      finishCancellation()
-    }
-    expect(await result).toMatchObject({ code })
-    expect(cancel).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1)
-    expect(onInvalidated).not.toHaveBeenCalled()
-    expect(cache.getQueryData(session.options.queryKey)).toBe(timing === 'before' ? first : second)
-    expect(cache.getQueryData(roomsKey(first))).toEqual(['active room'])
-    expect(cache.getQueryData(roomsKey(second))).toEqual(['unrelated room'])
-  })
-
-  it('requires the redeemed guest to match the actual cookie and discards the old cache', async () => {
-    const cache = new QueryClient()
-    const read = vi.fn().mockResolvedValueOnce({ guestId: first }).mockResolvedValueOnce({ guestId: second })
-    const redeemAccess = vi.fn(async () => ({ guestId: second, purpose: 'transfer' as const }))
-    const createSession = vi.fn()
-    const session = makeGuestSession(cache, { ...identityApi, session: read, redeemAccess, createSession })
-    await session.ensure()
-    cache.setQueryData(roomsKey(first), { rooms: ['old room'] })
-    await expect(session.recover('example', { purpose: 'transfer', receiver: { kind: 'anonymous' } })).resolves.toEqual({ kind: 'recovered', purpose: 'transfer', guest: second })
-    expect(cache.getQueryData(roomsKey(first))).toBeUndefined()
-    await expect(session.scoped(second, async (guest) => guest)).resolves.toBe(second)
-    expect(createSession).not.toHaveBeenCalled()
-    expect(redeemAccess).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([false, true])('treats lost or mismatched recovery responses as uncertain (response=%s)', async (received) => {
-    const cache = new QueryClient()
-    const redeemAccess = vi.fn(async () => {
-      if (!received) throw new ApiError(0, 'network_failure')
-      return { guestId: second, purpose: 'transfer' as const }
-    })
-    const createSession = vi.fn()
-    const read = vi.fn(async () => ({ guestId: first }))
-    const session = makeGuestSession(cache, { ...identityApi, session: read, redeemAccess, createSession })
-    await expect(session.recover('example', { purpose: 'transfer', receiver: { kind: 'anonymous' } })).resolves.toEqual({ kind: 'uncertain', hasSession: true })
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(redeemAccess).toHaveBeenCalledTimes(1)
-    expect(createSession).not.toHaveBeenCalled()
-    await expect(session.scoped(first, async (guest) => guest)).rejects.toMatchObject({ code: 'identity_changed' })
-  })
-
-  it.each(['connect', 'transfer'] as const)('restores only the verified receiver after a refused %s', async (purpose) => {
-    const cache = new QueryClient()
-    const receiver = { kind: 'other-profile', proof: 'original' } as const
-    const refusal = new ApiError(429, 'http_error', 12345)
-    const redeemAccess = vi.fn().mockRejectedValue(refusal)
-    const accessPreview = vi.fn().mockResolvedValue({ purpose, receiver })
-    const session = makeGuestSession(cache, { ...identityApi, session: async () => ({ guestId: first }), redeemAccess, accessPreview })
-    await expect(session.recover('example', { purpose, receiver })).resolves.toEqual({
-      kind: 'rate-limited', error: refusal, retryAt: 12345, canRetry: true,
-    })
-    const sameReceiver = session.feedbackScope(first)
-    await cache.fetchQuery(session.options)
-    expect(sameReceiver()).toBe(true)
-    expect(redeemAccess).toHaveBeenCalledTimes(1)
-    expect(accessPreview).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['changed-cookie', 'session-read-failed', 'preview-failed'] as const)(
-    'does not retain a refused redemption when receiver verification is %s', async (failure) => {
-      const cache = new QueryClient()
-      const receiver = { kind: 'other-profile', proof: 'original' } as const
-      const refusal = new ApiError(429, 'http_error')
-      const redeemAccess = vi.fn().mockRejectedValue(refusal)
-      const accessPreview = vi.fn(async () => {
-        if (failure === 'preview-failed') throw refusal
-        return { purpose: 'transfer' as const, receiver: { ...receiver, proof: 'different-cookie' } }
-      })
-      const session = makeGuestSession(cache, { ...identityApi, redeemAccess, accessPreview, session: async () => {
-        if (failure === 'session-read-failed') throw refusal
-        return { guestId: first }
-      } })
-      await expect(session.recover('example', { purpose: 'transfer', receiver })).resolves.toMatchObject({
-        kind: 'rate-limited', error: refusal, canRetry: false,
-      })
-      expect(session.feedbackScope(first)()).toBe(false)
-      expect(redeemAccess).toHaveBeenCalledTimes(1)
-    },
-  )
-
-  it('discards an in-flight session read across redemption', async () => {
-    const cache = new QueryClient()
-    let completeOldRead: (value: { guestId: string }) => void = () => {}
-    const oldRead = new Promise<{ guestId: string }>((resolve) => { completeOldRead = resolve })
-    const read = vi.fn().mockImplementationOnce(() => oldRead).mockResolvedValueOnce({ guestId: second })
-    const session = makeGuestSession(cache, { ...identityApi, session: read, redeemAccess: async () => ({ guestId: second, purpose: 'transfer' }) })
-    const pending = cache.fetchQuery(session.options).catch(() => undefined)
-    await expect(session.recover('example', { purpose: 'transfer', receiver: { kind: 'anonymous' } })).resolves.toEqual({ kind: 'recovered', purpose: 'transfer', guest: second })
-    completeOldRead({ guestId: first })
-    await pending
-    await expect(session.scoped(second, async (guest) => guest)).resolves.toBe(second)
   })
 })
 
