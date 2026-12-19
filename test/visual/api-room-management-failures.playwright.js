@@ -10,6 +10,30 @@ async (page, financeHeaders, roomFixture) => {
       await route.abort()
     })
   }
+  async function checkRosterRetry(tab, path) {
+    const overview = path + '/expenses?include=active**'
+    const fail = route => route.fulfill({ status: 503 })
+    await tab.route(base + overview, fail)
+    const people = await openRoomDialog(tab, 'Люди')
+    const add = role(people, 'button', 'Додати людину')
+    const retry = role(people, 'button', 'Оновити список')
+    await retry.waitFor()
+    check(await add.isDisabled(), 'A failed roster refresh blocks adding a person')
+    await tab.unroute(base + overview, fail)
+
+    const read = await hold(tab, overview, { method: 'GET' })
+    try {
+      await retry.click()
+      check(await read.received === 200, 'The roster retry reads the current overview')
+      check(await retry.isDisabled() && await add.isDisabled(), 'The held read locks retry and addition')
+    } finally { read.release() }
+    await retry.waitFor({ state: 'detached' })
+    check(await add.isEnabled() && read.statuses.length === 1, 'One successful read restores the action')
+    await tab.unroute(base + overview)
+    await tab.keyboard.press('Escape')
+    await people.waitFor({ state: 'hidden' })
+  }
+
   async function checkRenameRecovery(tab, people, path) {
     const endpoint = path + '/rename-profile'
     const rename = 'Перейменувати вільний профіль'
@@ -67,6 +91,7 @@ async (page, financeHeaders, roomFixture) => {
     await owner.goto(base + '/rooms/' + room.id)
     await role(owner, 'heading', room.name).waitFor()
     check((await api(other, path + '/participants', 'POST', { displayName: 'Сторонній' })).status() === 404, 'Outsider cannot add people')
+    await checkRosterRetry(owner, path)
     const people = await openRoomDialog(owner, 'Люди')
     await role(people, 'button', 'Додати людину').click()
     const additions = []
