@@ -7,9 +7,12 @@ export function canRetryRead(error: unknown) {
   return !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.code === 'invalid_response'
 }
 
+export function rateLimitDeadline(error: unknown) {
+  if (error instanceof ApiError && error.status === 429) return error.retryAt ?? Date.now() + 60_000
+}
+
 export function useRateLimitDeadline(error: unknown) {
-  return useMemo(() => error instanceof ApiError && error.status === 429
-    ? error.retryAt ?? Date.now() + 60_000 : undefined, [error])
+  return useMemo(() => rateLimitDeadline(error), [error])
 }
 
 export function useRetryPending(retryAt?: number) {

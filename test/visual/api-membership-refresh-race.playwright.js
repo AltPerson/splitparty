@@ -58,7 +58,7 @@ async (page) => {
       await code.fill(joinCode)
       await code.press('Enter')
       await name.waitFor()
-      check(actor.url() === base + '/join', 'The room code stays out of history')
+      check(actor.url() === base + '/join', 'The room code stays out of the current URL')
     }
 
     await actor.goto(base)
