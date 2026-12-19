@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy } from './language'
-import { api, ApiError, invitationTokenPattern, isAmbiguousWrite } from './api'
-import type { AccessCredential, AccessOptions, AccessPreview } from './api'
+import { ApiError, invitationTokenPattern, isAmbiguousWrite } from './api'
+import { identityApi } from './identity-api'
+import type { AccessCredential, AccessOptions, AccessPreview } from './identity-api'
 import type { AccessPurpose, AccessState } from '../domain/profile-access'
 import { guestSession, queryClient } from './guest-session'
 import { Icon, Sheet, useBackdropDismiss, useLoadingPromptDelay } from './ui'
@@ -75,7 +76,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     setOptions(undefined)
     setOptionsError(false)
     try {
-      const next = await guestSession.scoped(guest, (actor) => api.accessOptions(actor, request.signal), request.signal)
+      const next = await guestSession.scoped(guest, (actor) => identityApi.accessOptions(actor, request.signal), request.signal)
       if (!request.signal.aborted) {
         const time = Date.now()
         setNow(time)
@@ -186,7 +187,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     setCredentials((current) => ({ ...current, [purpose]: undefined }))
     setFeedback(undefined)
     try {
-      const issued = await guestSession.scoped(guest, (actor) => api.issueAccess(actor, purpose))
+      const issued = await guestSession.scoped(guest, (actor) => identityApi.issueAccess(actor, purpose))
       if (generation.current !== operation) return
       const time = Date.now()
       setNow(time)
@@ -331,7 +332,7 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
     const controller = new AbortController()
     const startingGuest = queryClient.getQueryData<string | null>(guestSession.options.queryKey)
     const sameReceiver = guestSession.feedbackScope(startingGuest)
-    void api.accessPreview(token, controller.signal).then((result) => {
+    void identityApi.accessPreview(token, controller.signal).then((result) => {
       if (!controller.signal.aborted) setPreview(result)
     }).catch(async (error) => {
       if (controller.signal.aborted) return

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onlineManager, QueryClient } from '@tanstack/react-query'
-import { api, ApiError } from './api'
+import { ApiError } from './api'
+import { identityApi } from './identity-api'
 import { allowanceKey, guestKey, makeGuestSession, roomsKey } from './guest-session'
 
 const caches: QueryClient[] = []
@@ -11,12 +12,12 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
-function fixture(read: typeof api.session, redeemAccess = api.redeemAccess) {
+function fixture(read: typeof identityApi.session, redeemAccess = identityApi.redeemAccess) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   caches.push(cache)
   cache.setQueryData(sessionKey, 'old-guest')
   cache.setQueryData(roomsKey('old-guest'), ['private-old-room'])
-  return { cache, session: makeGuestSession(cache, { ...api, session: read, redeemAccess }) }
+  return { cache, session: makeGuestSession(cache, { ...identityApi, session: read, redeemAccess }) }
 }
 afterEach(() => { caches.splice(0).forEach(cache => cache.clear()) })
 
@@ -43,7 +44,7 @@ describe('guest identity verification racing old scoped requests', () => {
       const older = deferred<{ guestId: string }>()
       const fresh = deferred<{ guestId: string }>()
       let oldSignal: AbortSignal | undefined
-      const read = vi.fn<typeof api.session>().mockImplementationOnce(signal => { oldSignal = signal; return older.promise })
+      const read = vi.fn<typeof identityApi.session>().mockImplementationOnce(signal => { oldSignal = signal; return older.promise })
         .mockImplementationOnce(() => fresh.promise)
       const { cache, session } = fixture(read)
       const oldVerification = cache.fetchQuery(session.options).catch(() => undefined)
@@ -66,7 +67,7 @@ describe('guest identity verification racing old scoped requests', () => {
 
   it('coalesces concurrent old-scope failures into one replacement verification', async () => {
     const older = deferred<{ guestId: string }>(), fresh = deferred<{ guestId: string }>()
-    const read = vi.fn<typeof api.session>().mockImplementationOnce(() => older.promise).mockImplementationOnce(() => fresh.promise)
+    const read = vi.fn<typeof identityApi.session>().mockImplementationOnce(() => older.promise).mockImplementationOnce(() => fresh.promise)
     const { cache, session } = fixture(read)
     const oldVerification = cache.fetchQuery(session.options).catch(() => undefined)
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
@@ -81,7 +82,7 @@ describe('guest identity verification racing old scoped requests', () => {
 
   it('does not clear a new verified identity when an old failure arrives later', async () => {
     const failure = deferred<never>()
-    const read = vi.fn<typeof api.session>().mockResolvedValue({ guestId: 'current-guest' })
+    const read = vi.fn<typeof identityApi.session>().mockResolvedValue({ guestId: 'current-guest' })
     const { cache, session } = fixture(read)
     const operation = session.scoped('old-guest', () => failure.promise).catch(error => error)
     await cache.fetchQuery(session.options)
@@ -94,7 +95,7 @@ describe('guest identity verification racing old scoped requests', () => {
   })
 
   it('keeps ordinary expired sessions fail-closed without introducing an automatic retry', async () => {
-    const read = vi.fn<typeof api.session>()
+    const read = vi.fn<typeof identityApi.session>()
     const { cache, session } = fixture(read)
     await expect(session.scoped('old-guest', () => Promise.reject(new ApiError(401, 'session_required')))).rejects.toMatchObject({ status: 401 })
     expect(cache.getQueryData(sessionKey)).toBeNull()
@@ -104,7 +105,7 @@ describe('guest identity verification racing old scoped requests', () => {
 
   it('does not loop or restore private state when the replacement verification fails', async () => {
     const older = deferred<{ guestId: string }>()
-    const read = vi.fn<typeof api.session>().mockImplementationOnce(() => older.promise)
+    const read = vi.fn<typeof identityApi.session>().mockImplementationOnce(() => older.promise)
       .mockRejectedValueOnce(new ApiError(503, 'service_unavailable'))
     const { cache, session } = fixture(read)
     const oldVerification = cache.fetchQuery(session.options).catch(() => undefined)
@@ -120,7 +121,7 @@ describe('guest identity verification racing old scoped requests', () => {
   it('marks only the document entry and keeps ordinary verification passive', async () => {
     vi.stubGlobal('navigator', { onLine: true })
     try {
-      const read = vi.fn<typeof api.session>().mockResolvedValue({ guestId: 'old-guest' })
+      const read = vi.fn<typeof identityApi.session>().mockResolvedValue({ guestId: 'old-guest' })
       const { cache, session } = fixture(read)
       await session.openDocument()
       await cache.fetchQuery(session.options)
@@ -138,7 +139,7 @@ describe('guest identity verification racing old scoped requests', () => {
 
   it('resumes one replacement verification after reconnecting a paused query', async () => {
     const online = onlineManager.isOnline()
-    const read = vi.fn<typeof api.session>().mockResolvedValue({ guestId: 'online-guest' })
+    const read = vi.fn<typeof identityApi.session>().mockResolvedValue({ guestId: 'online-guest' })
     const { cache, session } = fixture(read)
     const operation = vi.fn().mockRejectedValue(new ApiError(401, 'session_required'))
     cache.mount()
@@ -165,9 +166,9 @@ describe('guest identity verification racing old scoped requests', () => {
   it('keeps the explicitly recovered identity when cancelled session reads finish late', async () => {
     const first = deferred<{ guestId: string }>()
     const replacement = deferred<{ guestId: string }>()
-    const read = vi.fn<typeof api.session>().mockImplementationOnce(() => first.promise)
+    const read = vi.fn<typeof identityApi.session>().mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => replacement.promise).mockResolvedValueOnce({ guestId: 'recovered-guest' })
-    const redeemAccess = vi.fn<typeof api.redeemAccess>().mockResolvedValue({ guestId: 'recovered-guest', purpose: 'connect' })
+    const redeemAccess = vi.fn<typeof identityApi.redeemAccess>().mockResolvedValue({ guestId: 'recovered-guest', purpose: 'connect' })
     const { cache, session } = fixture(read, redeemAccess)
     const original = cache.fetchQuery(session.options).catch(() => undefined)
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))

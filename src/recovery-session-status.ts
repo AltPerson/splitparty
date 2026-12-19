@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { api, ApiError } from './api'
+import { ApiError } from './api'
+import { identityApi } from './identity-api'
 import { guestSession } from './guest-session'
-import type { AccessCredential } from './api'
+import type { AccessCredential } from './identity-api'
 import type { AccessState } from '../domain/profile-access'
 
 const interval = 5_000
@@ -57,8 +58,8 @@ export function useRecoverySessionStatus(guest: string, credential: AccessCreden
       const current = () => eligible() && !attempt.signal.aborted
       try {
         const state = await guestSession.scoped(guest, async (actor) => {
-          if (purpose === 'connect') return (await api.accessStatus(actor, credentialId, attempt.signal)).state
-          await api.sessionStatus(actor, attempt.signal)
+          if (purpose === 'connect') return (await identityApi.accessStatus(actor, credentialId, attempt.signal)).state
+          await identityApi.sessionStatus(actor, attempt.signal)
           return 'pending' as const
         }, attempt.signal, {
           isCurrent: current,
