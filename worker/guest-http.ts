@@ -234,6 +234,42 @@ export async function authenticatedSession(request: Request, url: URL, env: Gues
   if (guest) return { guestId: guest.guest_id, hash }
 }
 
+type SessionRequest = { request: Request; url: URL; now: number; policy: SessionPolicy }
+
+async function handleSession(db: D1Database, { request, url, now, policy }: SessionRequest) {
+  const secure = url.protocol === 'https:'
+  const currentSecret = readCookie(request, nameForTransport(secure))
+  if (request.method === 'DELETE') {
+    if (currentSecret) await revokeSession(db, await hashSecret(currentSecret), now)
+    const expired = sessionCookie(secure, { secret: '', maxAge: 0 })
+    return new Response(null, { status: 204, headers: { ...privateHeaders, 'Set-Cookie': expired } })
+  }
+
+  if (currentSecret) {
+    const hash = await hashSecret(currentSecret)
+    const expected = request.headers.get('X-Expected-Guest-Id')
+    // Session bootstrap permits explicit activity before the browser knows its guest ID.
+    const active = request.method === 'POST' || explicitReadActivity(request, url)
+    const mayRenew = active && (expected === null || validId(expected))
+    if (mayRenew) {
+      const rotated = await rotateGuestSession(db, { secret: currentSecret, hash, expected, policy, hashSecret })
+      if (rotated) return Response.json({ guestId: rotated.guestId }, {
+        headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, rotated) },
+      })
+    }
+    const existing = mayRenew
+      ? await resolveGuest(db, hash, now, policy.idle, expected ?? undefined)
+      : await identifyGuest(db, hash, now)
+    if (existing) return expectedGuestError(request, existing.guest_id) ?? reply({ guestId: existing.guest_id })
+  }
+
+  if (request.method !== 'POST') return error(401, 'session_required')
+  const secret = newSecret()
+  const guestId = await createGuest(db, await hashSecret(secret), now, policy)
+  const cookie = sessionCookie(secure, { secret, maxAge: policy.absolute })
+  return Response.json({ guestId }, { status: 201, headers: { ...privateHeaders, 'Set-Cookie': cookie } })
+}
+
 async function recoveryInput(request: Request): Promise<string | Response> {
   const parsed = await readJson(request, 512)
   if (parsed instanceof Response) return parsed
@@ -250,7 +286,6 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
   const secure = url.protocol === 'https:'
   if (!env?.DB) return error(503, 'identity_unavailable')
 
-  const cookieName = nameForTransport(secure)
   try {
     const isProfileAccess = path.startsWith('/api/profile-access')
     if (!isProfileAccess && path !== '/api/recovery/redeem' && !(await readBody(request, 0))) return error(400, 'unexpected_body')
@@ -275,34 +310,9 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
       })
     }
 
-    const session = await sessionHash(request, secure)
-    if (path === '/api/session') {
-      if (method === 'DELETE') {
-        if (session) await revokeSession(db, session, now)
-        return new Response(null, {
-          status: 204, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, { secret: '', maxAge: 0 }) },
-        })
-      }
-      const expected = request.headers.get('X-Expected-Guest-Id')
-      const mayRenew = (method === 'POST' || explicitReadActivity(request, url)) && (expected === null || validId(expected))
-      if (session && mayRenew) {
-        const secret = readCookie(request, cookieName)!
-        const rotated = await rotateGuestSession(db, { secret, hash: session, expected, policy, hashSecret })
-        if (rotated) return Response.json({ guestId: rotated.guestId }, {
-          headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, rotated) },
-        })
-      }
-      const existing = !session ? null : mayRenew ? await resolveGuest(db, session, now, policy.idle, expected ?? undefined)
-        : await identifyGuest(db, session, now)
-      if (existing) return expectedGuestError(request, existing.guest_id) ?? reply({ guestId: existing.guest_id })
-      if (method === 'GET') return error(401, 'session_required')
-      const secret = newSecret()
-      const guestId = await createGuest(db, await hashSecret(secret), now, policy)
-      return Response.json({ guestId }, {
-        status: 201, headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, { secret, maxAge: policy.absolute }) },
-      })
-    }
+    if (path === '/api/session') return await handleSession(db, { request, url, now, policy })
 
+    const session = await sessionHash(request, secure)
     if (!session) return error(401, 'session_required')
     if (request.headers.has('X-Expected-Guest-Id')) {
       const actor = await identifyGuest(db, session, now)
