@@ -69,7 +69,7 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
   const navigate = useNavigate()
   const copy = useCopy()
   // Reject decoded matches and trailing slashes before any screen reads, but
-  // keep the session observer mounted through the replacement back to Home.
+  // keep the session and deletion lock mounted through replacement back to Home.
   const invalidPath = pathname.includes('%') || pathname.includes('//') ||
     (pathname !== '/' && pathname.endsWith('/')) || (roomId !== undefined && !isId(roomId))
   const hasLanding = landing && !invalidPath
@@ -88,7 +88,6 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
     document.querySelector<HTMLElement>('#main h1')?.focus({ preventScroll: true })
   }, [pathname, hash, recovering])
 
-  if (invalidPath) return <NotFound report={feedback.reportFailure} />
   const header = <>
     <a className="skip-link" href="#main" onClick={event => {
       event.preventDefault()
@@ -101,10 +100,10 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
     <RoomDeletion guest={verifiedGuest ?? null} onAccepted={id => {
       if (id === roomId) void navigate('/', { replace: true })
     }}>
-      <Outlet context={{
+      {invalidPath ? <NotFound report={feedback.reportFailure} /> : <Outlet context={{
         ...feedback, rooms, entry, roomId, creation,
         background: recovering ? <div inert>{header}{background}</div> : background,
-      } satisfies LiveContext} />
+      } satisfies LiveContext} />}
     </RoomDeletion>
   </>
 }

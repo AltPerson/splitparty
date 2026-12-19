@@ -87,11 +87,13 @@ async (page, financeHeaders) => {
     owner.on('request', countDetails)
     await owner.route(base + '/api/session', rejectSession)
     const encoded = '/rooms/%' + room.id.charCodeAt(0).toString(16) + room.id.slice(1)
-    for (const rejected of ['/join/', '/connect/', encoded, '/JOIN', '/rooms/not-an-id']) {
+    async function seedRejectedEntry(rejected) {
       await owner.evaluate(path => {
         globalThis.history.pushState(null, '', path)
         globalThis.history.pushState(null, '', '/')
       }, rejected)
+    }
+    async function backToHome() {
       await owner.goBack()
       await owner.waitForURL(base + '/')
       const error = owner.locator('.notification').filter({ hasText: 'Сторінку не знайдено' })
@@ -100,7 +102,57 @@ async (page, financeHeaders) => {
       await error.waitFor({ state: 'detached' })
       check(sessionReads === 0, 'Rejected entry triggered a session read')
       check(detailReads === 0, 'Rejected entry triggered a room read')
+    }
+    for (const rejected of ['/join/', '/connect/', encoded, '/JOIN', '/rooms/not-an-id']) {
+      await seedRejectedEntry(rejected)
+      await backToHome()
       check(await enterRoom.isVisible(), 'Rejected entry hid the guest room')
+    }
+
+    async function checkDeletionTraversal(rejected, { holdWrite }) {
+      const endpoint = base + path + '/delete'
+      const methods = []
+      const release = Promise.withResolvers()
+      await owner.route(endpoint, async route => {
+        const method = route.request().method()
+        methods.push(method)
+        if (method === 'GET') return route.continue()
+        if (holdWrite) await release.promise
+        await listFailure(route)
+      })
+      try {
+        await seedRejectedEntry(rejected)
+        const label = 'Видалити кімнату'
+        await role(owner, 'button', label).click()
+        const dialog = role(owner, 'dialog', label + '?')
+        const confirm = role(dialog, 'button', label)
+        const status = role(dialog, 'button', 'Перевірити стан')
+        const sent = owner.waitForRequest(endpoint)
+        await confirm.click()
+        await sent
+        if (!holdWrite) await status.waitFor()
+        await backToHome()
+        check(await dialog.isVisible(), 'Rejected entry discarded the deletion dialog')
+        if (holdWrite) {
+          await owner.keyboard.press('Escape')
+          check(await confirm.isDisabled(), 'Pending deletion must remain locked after Back')
+          await confirm.evaluate(button => button.click())
+          release.resolve()
+        }
+        await status.waitFor()
+        await status.click()
+        await confirm.waitFor()
+        check(methods.join() === 'POST,GET', 'Only the explicit status check may follow a failed deletion')
+        await role(dialog, 'button', 'Скасувати').click()
+        await dialog.waitFor({ state: 'detached' })
+      } finally {
+        release.resolve()
+        await owner.unroute(endpoint)
+      }
+    }
+    for (const rejected of ['/join/', '/rooms/not-an-id', '/JOIN']) {
+      await checkDeletionTraversal(rejected, { holdWrite: true })
+      await checkDeletionTraversal(rejected, { holdWrite: false })
     }
     await owner.unroute(base + '/api/session', rejectSession)
     owner.off('request', countDetails)
