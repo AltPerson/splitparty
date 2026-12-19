@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { invitationTokenPattern, isId } from '../../api'
 import { guestSession, identityChanged, queryClient } from '../../guest-session'
-import { useApiCopy, useCopy } from '../../language'
+import { useCopy } from '../../language'
 import { canRetryRead, RouteFailure, useRateLimitDeadline } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { LoadingPrompt, useLoadingPromptDelay } from '../../ui'
@@ -26,12 +26,11 @@ type PreviewState =
 function previewRetry(error: unknown, limitedUntil?: number) {
   if (limitedUntil === undefined && !canRetryRead(error)) return undefined
   const session = queryClient.getQueryState(guestSession.options.queryKey)
-  return session?.error === error ? 'session' : true
+  return session?.error === error ? 'session' : 'route'
 }
 
 export function LinkEntry({ token, returnRoomId, navigate, currentGuest, background, reportFailure }: LinkEntryProps) {
   const copy = useCopy()
-  const { apiMessage } = useApiCopy()
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   const returning = returnRoomId !== undefined
   const valid = returning ? isId(returnRoomId) : invitationTokenPattern.test(token)
@@ -67,12 +66,12 @@ export function LinkEntry({ token, returnRoomId, navigate, currentGuest, backgro
   }
   if (!valid || guestChanged || preview.status === 'failed') {
     const error = preview.status === 'failed' ? preview.error : identityChanged
-    const message = valid ? apiMessage(error) :
+    const reason = valid ? { error } :
       copy("Відкрий повне запрошення або введи код кімнати на головній.", "Open the full invitation or enter the room code on the homepage.")
     const retry = valid && !guestChanged ? previewRetry(error, limitedUntil) : undefined
     return <>
       {background}
-      <RouteFailure report={reportFailure} message={message} retry={retry} retryAt={limitedUntil} />
+      <RouteFailure report={reportFailure} reason={reason} recovery={retry} retryAt={limitedUntil} />
     </>
   }
 

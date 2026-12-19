@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError } from './api'
 import {
-  attemptAfterFailure, clearAttempt, clearMembershipAttempt, clearOtherAttempts, isRetiredPaymentMarker,
+  attemptAfterFailure, clearAttempt, clearMembershipAttempt, clearOtherAttempts, clearRetiredPaymentMarkers,
   markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt,
 } from './expense-attempt'
 
@@ -97,7 +97,10 @@ it('keeps a v4 warning if an old client might have replaced the compatibility ma
   const entries = installStorage()
   rememberAttempt('actor', room.id, attempt)
   entries.set('splitparty:payment-review:old', '1')
-  for (const key of entries.keys()) if (isRetiredPaymentMarker(key)) entries.delete(key)
+  entries.set('splitparty:payment-review:older', '1')
+  clearRetiredPaymentMarkers()
+  expect(entries.has('splitparty:payment-review:older')).toBe(false)
+  expect(entries.get('other')).toBe('keep')
   expect(entries.has('splitparty:payment-review:old')).toBe(false)
   expect(needsLegacyReview('actor',room.id)).toBe(false)
   // v4 swept the old namespace and wrote the same literal for another purchase.

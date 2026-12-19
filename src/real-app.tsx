@@ -1,8 +1,8 @@
-import { clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
+import { clearOtherAttempts, clearRetiredPaymentMarkers } from './expense-attempt'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, isId } from './api'
-import { useApiCopy, useCopy } from './language'
+import { useCopy } from './language'
 import { LiveCalculations } from './live-calculations'
 import { CreateRoom } from './rooms/create/CreateRoom'
 import { RoomCreationLimits } from './rooms/create/RoomCreationLimits'
@@ -25,16 +25,9 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   reportFailure: ReportFailure
   landingProblem?: LandingProblem
 }) {
-  const { apiMessage } = useApiCopy()
   const copy = useCopy()
-  useEffect(()=>{
-    try {
-      for (let index=sessionStorage.length-1;index>=0;index--) {
-        const key=sessionStorage.key(index)
-        if (key && isRetiredPaymentMarker(key)) sessionStorage.removeItem(key)
-      }
-    } catch { /* A previous tab's storage may be unavailable. */ }
-  },[])
+  useEffect(clearRetiredPaymentMarkers, [])
+
   const match = pathname.match(/^\/rooms\/([^/]+)(\/settlements)?$/)
   const id = match?.[1]
   const overlayId = pathname === '/' && hash.startsWith('#calculations-') ? hash.slice('#calculations-'.length) :
@@ -78,11 +71,17 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
     screen = <LinkEntry key={hash} returnRoomId={returnRoomId} navigate={navigate} currentGuest={session.data}
       background={landing} reportFailure={reportFailure} />
   } else if (personalRoom) {
-    screen = <>{landing}{guest ? <LiveCalculations key={`${guest}:${overlayId}`} guest={guest}
-      realtime={verifiedRooms?.some(room => room.id === overlayId && room.closedAt === null) ?? false}
-      room={{ id: overlayId }} direct={() => navigate('/', true)} /> : !session.isPending && !recovering &&
-      <RouteFailure report={reportFailure} message={apiMessage(session.error ?? new ApiError(401, 'session_required'))}
-        retry={limitedSessionUntil !== undefined ? 'session' : undefined} retryAt={limitedSessionUntil} />}</>
+    let overlay: ReactNode
+    if (guest) {
+      const realtime = verifiedRooms?.some(room => room.id === overlayId && room.closedAt === null) ?? false
+      overlay = <LiveCalculations key={`${guest}:${overlayId}`} guest={guest} realtime={realtime}
+        room={{ id: overlayId }} direct={() => navigate('/', true)} />
+    } else if (!session.isPending && !recovering) {
+      const error = session.error ?? new ApiError(401, 'session_required')
+      overlay = <RouteFailure report={reportFailure} reason={{ error }}
+        recovery={limitedSessionUntil !== undefined ? 'session' : undefined} retryAt={limitedSessionUntil} />
+    }
+    screen = <>{landing}{overlay}</>
   } else if (pathname === '/' || creatingRoom) {
     screen = <>
       {landing}
@@ -94,7 +93,7 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
     screen = <JoinEntry hash={hash} codeEntry={codeEntry} currentGuest={session.data}
       navigate={navigate} background={landing} reportFailure={reportFailure} />
   } else if (!roomView) {
-    screen = <RouteFailure report={reportFailure} message={copy("Сторінку не знайдено.", "Page not found.")} />
+    screen = <RouteFailure report={reportFailure} reason={copy("Сторінку не знайдено.", "Page not found.")} />
   } else {
     screen = <RealRoom key={id} guest={guest} id={id} sessionPending={session.isPending} sessionError={session.error}
       reportFailure={reportFailure} navigate={navigate} onSessionLost={() => {

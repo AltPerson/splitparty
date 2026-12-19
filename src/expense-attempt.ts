@@ -43,8 +43,13 @@ function sameMembership(scope: ReviewScope, room: Membership) {
   return scope.participantId === room.participantId && scope.membershipVersion === room.membershipVersion
 }
 
-export function isRetiredPaymentMarker(key: string) {
-  return key.startsWith(retiredPrefix) && !key.startsWith(ownerPrefix)
+export function clearRetiredPaymentMarkers() {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index)
+      if (key?.startsWith(retiredPrefix) && !key.startsWith(ownerPrefix)) sessionStorage.removeItem(key)
+    }
+  } catch { /* A previous tab's storage may be unavailable. */ }
 }
 
 function validAttempt(value: unknown): value is ExpenseAttempt {

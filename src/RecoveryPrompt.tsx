@@ -21,7 +21,8 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
 }) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
-  const reopenLink = copy(' Відкрий початкове приватне посилання ще раз.', ' Open the original private link again.')
+  // The parent keys the prompt by path and fragment. Keep the preview's original route and language.
+  const [initial] = useState(() => ({ copy, apiMessage, onFailure }))
   const token = fragment.slice(1)
   const [preview, setPreview] = useState<AccessPreview>()
   const [busy, setBusy] = useState(false)
@@ -45,8 +46,9 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
   useNotificationDialog(dialog, notificationSlot, showPrompt)
 
   useEffect(() => {
+    const { copy, apiMessage, onFailure } = initial
     if (!valid) {
-      onFailure(copy("Посилання неповне або має неправильний формат. Відкрий повне приватне посилання.", "This link is incomplete or invalid. Open the full private link."))
+      onFailure({ reason: copy("Посилання неповне або має неправильний формат. Відкрий повне приватне посилання.", "This link is incomplete or invalid. Open the full private link.") })
       return
     }
     const controller = new AbortController()
@@ -56,22 +58,22 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
       if (!controller.signal.aborted) setPreview(result)
     }).catch(async (error) => {
       if (controller.signal.aborted) return
-      const message = apiMessage(error)
       const limited = error instanceof ApiError && error.status === 429
-      if (!limited && !canRetryRead(error)) return onFailure(message)
+      if (!limited && !canRetryRead(error)) return onFailure({ reason: { error } })
 
       // Landing may retain the original link only after the receiving session is verified.
+      // Capture the displayed countdown before waiting for verification.
+      const reason = limited ? apiMessage(error) : { error }
       const verified = await verifyReceivingSession()
       if (controller.signal.aborted) return
       if (verified && (startingGuest === undefined || sameReceiver())) {
-        onFailure(message, true, undefined, rateLimitDeadline(error))
+        onFailure({ reason, recovery: 'route', retryAt: rateLimitDeadline(error) })
       } else {
-        onFailure(message.replace(/ (?:Спробуй ще раз|Try again)\.$/, '') + reopenLink)
+        onFailure({ reason, recovery: 'reopen-original-link' })
       }
     })
     return () => controller.abort()
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- Keep the original request's language. Rendering feedback must not repeat accessPreview.
-  }, [token, valid, onFailure])
+  }, [token, valid, initial])
 
   useLayoutEffect(() => {
     if (busy) progress.current?.focus()
@@ -104,13 +106,14 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
         return
       }
       if (result.kind === 'rate-limited') {
-        const message = apiMessage(result.error)
-        if (result.canRetry) onFailure(message, true, undefined, result.retryAt)
-        else onFailure(message + reopenLink)
+        const reason = { error: result.error }
+        if (result.canRetry) onFailure({ reason, recovery: 'route', retryAt: result.retryAt })
+        else onFailure({ reason, recovery: 'reopen-original-link' })
         return
       }
-      onFailure(copy("Не вдалося підтвердити результат. Посилання вже могло бути використане.", "Could not confirm the result. The link may already have been used.") + sessionNote(result.hasSession) +
-        copy(" Перевір кімнати на головній. Якщо доступу немає, використай нове посилання зі своєї чинної сесії, якщо вона ще є.", " Check your rooms on the homepage. If you still can’t access them, get a new link from an active session if you have one."), 'check-rooms')
+      const reason = copy("Не вдалося підтвердити результат. Посилання вже могло бути використане.", "Could not confirm the result. The link may already have been used.") + sessionNote(result.hasSession) +
+        copy(" Перевір кімнати на головній. Якщо доступу немає, використай нове посилання зі своєї чинної сесії, якщо вона ще є.", " Check your rooms on the homepage. If you still can’t access them, get a new link from an active session if you have one.")
+      onFailure({ reason, recovery: 'check-rooms' })
     } catch (error) {
       if (!isCurrentPrompt()) return
       if (error instanceof ApiError && ['receiver_changed', 'active_session_limit'].includes(error.code)) {
@@ -118,9 +121,9 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
           copy("Немає вільної сесії. Спробуй ще раз, коли вона звільниться, або відкрий окреме посилання для перенесення доступу.", "No session slot is available. Try again when one frees up, or use an access transfer link.")
         // Bind a new preview to the verified receiving session after a rejected redemption.
         const verified = await verifyReceivingSession()
-        if (isCurrentPrompt()) onFailure(message, verified ? true : 'check-rooms')
+        if (isCurrentPrompt()) onFailure({ reason: message, recovery: verified ? 'route' : 'check-rooms' })
       } else {
-        onFailure(apiMessage(error))
+        onFailure({ reason: { error } })
       }
     } finally {
       if (isCurrentPrompt()) setBusy(false)

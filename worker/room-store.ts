@@ -1,7 +1,4 @@
 import { generateRoomCode } from '../domain/room-codes'
-import type { ParticipantName } from '../domain/room-names'
-import { invitationPageSize } from '../domain/invitation-preview'
-import type { InvitationPage } from '../domain/invitation-preview'
 import type { RoomCurrency } from '../domain/room-currency'
 import { activeSession } from './retention-policy'
 
@@ -10,7 +7,6 @@ export type Membership = Room & { participant_id: string; is_organizer: number; 
   membership_state: 'active' | 'left' | 'kicked'; can_delete: number; first_used_at: number | null }
 type Profile = { profile_id: string; display_name: string; claimed: number; profile_state: string; profile_version: number; can_revoke: number; can_remove: number }
 export type Joined = { id: string; room_id: string }
-type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
 export type Invitation = { token: string; join_code: string }
 export type InvitationCredential = { kind: 'token' | 'code'; value: string }
 export type Session = { guestId: string; hash: string }
@@ -54,7 +50,7 @@ export const liveRoom = 'r.deleted_at IS NULL AND r.expires_at > unixepoch()'
 export const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
 export const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
   AND EXISTS (${liveSession})`
-const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
+export const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
   SELECT 1 FROM room_lifecycle_audit a WHERE a.room_id = r.id AND a.subject_id IS NOT NULL
 ))`
 export function roomAccess(db: D1Database, id: string, session: Session, personal = false) {
@@ -107,13 +103,15 @@ const hasPending = `EXISTS (SELECT 1 FROM expenses
   WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
 export const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
 
+export type ListedRoom = Membership & { finalized: number; participant_count: number; participant_preview: string }
+
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
     ${settlementComplete} AS finalized,
     (SELECT count(*) FROM participants WHERE room_id = r.id AND membership_state = 'active') AS participant_count,
     ${activeRosterPreview} AS participant_preview
     FROM ${memberships} WHERE ${ordinaryMember} ORDER BY r.created_at DESC, r.id`)
-    .bind(session.guestId, ...sessionBindings(session)).all<Membership & { finalized: number; participant_count: number; participant_preview: string }>()
+    .bind(session.guestId, ...sessionBindings(session)).all<ListedRoom>()
 }
 
 // The full roster and the conditional expense read must use identical removal eligibility.
@@ -151,111 +149,5 @@ export function expenseImpactRoster(db: D1Database, id: string, session: Session
     .all<{ roster_version: number; profile_id: string | null; display_name: string | null }>()
 }
 
-export async function memberInvitation(db: D1Database, id: string, session: Session): Promise<Invitation | null> {
-  const activeMember = `SELECT r.id FROM rooms AS r WHERE r.id = ? AND r.closed_at IS NULL AND ${liveRoom}
-    AND EXISTS (SELECT 1 FROM participants AS p WHERE p.room_id = r.id AND p.guest_id = ? AND p.membership_state = 'active')
-    AND EXISTS (${liveSession})`
-  const scope = [id, session.guestId, ...sessionBindings(session)]
-  const read = () => db.prepare(`SELECT token, join_code FROM room_invitations
-    WHERE room_id = (${activeMember})`).bind(...scope).first<{ token: string; join_code: string | null }>()
-  const existing = await read()
-  if (!existing) return null
-  if (existing.join_code !== null) return { token: existing.token, join_code: existing.join_code }
-
-  const assigned = await withRoomCode((code) => db.prepare(`UPDATE room_invitations SET join_code = ?
-    WHERE join_code IS NULL AND room_id = (${activeMember})
-    RETURNING token, join_code`).bind(code, ...scope).first<Invitation>())
-  if (assigned) return assigned
-  const current = await read()
-  return current?.join_code ? { token: current.token, join_code: current.join_code } : null
-}
-
-export function invitePreview(db: D1Database, credential: InvitationCredential, session: Session, page: InvitationPage | null) {
-  const projections = [
-    { group: 'claimed', filter: 'IS NOT NULL', fields: 'display_name', value: 'display_name' },
-    { group: 'unclaimed', filter: 'IS NULL', fields: 'id, display_name', value: "json_object('id', id, 'displayName', display_name)" },
-  ].filter(({ group }) => !page || group === page.group)
-  const query = projections.map(({ group, filter, fields, value }) => `
-    CASE WHEN fresh AND (NOT finalized OR active_member) THEN (SELECT json_group_array(${value}) FROM (
-      SELECT ${fields} FROM participants WHERE room_id = snapshot.id AND guest_id ${filter} AND membership_state = 'active'
-      ORDER BY created_at, id LIMIT ${invitationPageSize} OFFSET ?
-    )) END AS ${group}_json`)
-  return db.prepare(`WITH snapshot AS (
-    SELECT r.id, r.name, r.roster_version, ${lifecycleChanged} AS lifecycle_changed,
-      coalesce(max(p.guest_id=?),0) AS active_member,
-      ${sealedRound} AS finalized,
-      count(p.id) AS total, count(p.guest_id) AS claimed,
-      (SELECT count(*) FROM participants WHERE room_id = r.id) AS retained
-    FROM rooms AS r LEFT JOIN participants AS p ON p.room_id = r.id AND p.membership_state = 'active'
-    WHERE r.id = (${openInvitation(credential)}) AND NOT EXISTS (
-      SELECT 1 FROM participants AS viewer WHERE viewer.room_id = r.id
-        AND viewer.guest_id = ? AND viewer.membership_state <> 'active'
-    ) GROUP BY r.id
-  ), checked AS (
-    SELECT *, (? IS NULL OR (total = ? AND claimed = ? AND
-      COALESCE(? = roster_version, NOT lifecycle_changed))) AS fresh FROM snapshot
-  )
-  SELECT id, name, roster_version, total, claimed, retained, fresh, active_member, finalized,
-    ${query.join(', ')} FROM checked AS snapshot`)
-    .bind(session.guestId, credential.value, ...sessionBindings(session), session.guestId, page?.participantCount ?? null,
-      page?.participantCount ?? null, page?.claimedCount ?? null, page?.rosterVersion ?? null, ...query.map(() => page?.offset ?? 0))
-    .all<{ id: string; name: string; roster_version: number; total: number; claimed: number; retained: number; fresh: number; finalized: number; active_member: number; claimed_json?: string; unclaimed_json?: string }>()
-}
-
 export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"
 export const openInvitingRoom = `r.closed_at IS NULL AND ${liveRoom} AND EXISTS (SELECT 1 FROM room_invitations WHERE room_id = r.id)`
-
-export async function invitationNameConflict(db: D1Database, credential: InvitationCredential, session: Session, normalized: string) {
-  const row = await db.prepare(`SELECT p.display_name, CASE WHEN p.guest_id IS NULL THEN p.id END AS unclaimed_id, r.roster_version,
-    ${sealedRound} AS finalized,
-    p.membership_state = 'active' AS visible,
-    EXISTS (SELECT 1 FROM participants AS member WHERE member.room_id = p.room_id AND member.guest_id = ?) AS joined
-    FROM ${memberships} WHERE p.room_id = (${openInvitation(credential)}) AND p.normalized_name = ?
-      AND NOT EXISTS (SELECT 1 FROM participants AS viewer WHERE viewer.room_id = p.room_id
-        AND viewer.guest_id = ? AND viewer.membership_state <> 'active')`)
-    .bind(session.guestId, credential.value, ...sessionBindings(session), normalized, session.guestId)
-    .first<{ display_name: string; unclaimed_id: string | null; joined: number; visible: number; roster_version: number; finalized: number }>()
-  // The room may have finalized since the conflicting insert. Only the current snapshot can offer a profile.
-  return row?.finalized ? { finalized: true as const } : row
-}
-
-export function alreadyInInvitedRoom(db: D1Database, credential: InvitationCredential, session: Session) {
-  return db.prepare(`SELECT 1 FROM participants WHERE room_id=(${openInvitation(credential)})
-    AND guest_id=? AND membership_state='active'`)
-    .bind(credential.value, ...sessionBindings(session), session.guestId).first()
-}
-
-export function joinAsNew(db: D1Database, credential: InvitationCredential, session: Session, profile: ParticipantName, now: number) {
-  return db.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
-    SELECT ?, invited.id, ?, ?, ?, ?, ? FROM (${openInvitation(credential)}) AS invited
-    WHERE NOT EXISTS (SELECT 1 FROM participants WHERE room_id = invited.id AND guest_id = ? AND membership_state <> 'active')
-    RETURNING id, room_id`)
-    .bind(crypto.randomUUID(), session.guestId, profile.display, profile.normalized, now, now, credential.value,
-      ...sessionBindings(session), session.guestId).first<Joined>()
-}
-
-export async function claimProfile(db: D1Database, credential: InvitationCredential, id: string, session: Session,
-  now: number, rosterVersion: number | null) {
-  const invited = openInvitation(credential)
-  const fresh = `COALESCE(r.roster_version = ?, NOT ${lifecycleChanged})`
-  const [write, status] = await db.batch<Joined | ClaimStatus>([
-    db.prepare(`UPDATE participants SET guest_id = ?, claimed_at = MAX(?, created_at)
-      WHERE id = ? AND room_id = (${invited}) AND guest_id IS NULL AND membership_state = 'active'
-        AND EXISTS (SELECT 1 FROM rooms AS r WHERE r.id = participants.room_id AND NOT ${sealedRound} AND ${fresh}) AND NOT EXISTS (
-        SELECT 1 FROM participants AS previous WHERE previous.room_id = participants.room_id
-          AND previous.guest_id = ? AND previous.membership_state <> 'active'
-      ) RETURNING id, room_id`)
-      .bind(session.guestId, now, id, credential.value, ...sessionBindings(session), rosterVersion, session.guestId),
-    db.prepare(`SELECT ${fresh} AS fresh, p.id AS profile_id, p.guest_id IS NOT NULL AS claimed
-      FROM rooms AS r LEFT JOIN participants AS p ON p.room_id = r.id AND p.id = ? WHERE r.id = (${invited}) AND NOT ${sealedRound}`)
-      .bind(rosterVersion, id, credential.value, ...sessionBindings(session)),
-  ])
-  const claimed = write.results[0]
-  if (claimed && 'room_id' in claimed) return { claimed }
-  const current = status.results[0]
-  if (current && 'fresh' in current) {
-    if (current.claimed || current.fresh && current.profile_id) return { error: 'profile_unavailable' } as const
-    if (!current.fresh) return { error: 'preview_changed' } as const
-  }
-  return {}
-}

@@ -1,3 +1,4 @@
+import { memberInvitation } from '../../worker/rooms/invitations.store'
 import { authenticatedSession } from '../../worker/session-auth'
 import { hashSecret } from '../../worker/http-security'
 import worker from '../../worker/index'
@@ -9,7 +10,7 @@ import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settle
 import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/room-store'
+import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/rooms/join-room.store'
 import type { Session } from '../../worker/room-store'
 import { addUnclaimed, changeMembership } from '../../worker/rooms/membership.store'
 import { issueProfileInvite, redeemProfileInvite } from '../../worker/rooms/profile-invitation.store'
@@ -97,7 +98,7 @@ async function makeFixture(through = Infinity) {
   const roster = () => Number(sqlite.prepare('SELECT roster_version AS n FROM rooms WHERE id=?').get(room.id)?.n)
   const intent = () => ({ actorVersion: 0, rosterVersion: roster() })
   const input = { description: 'Food', amount: 12_300, payerId: room.participant_id,
-    consumerIds: [room.participant_id, member.id].sort() }
+    consumerIds: [room.participant_id, member.participantId].sort() }
   async function seedRoom(fields: CreateRoomInput) {
     const result = await createRoom(db, fields)
     if (result.kind !== 'created') throw new Error(`Fixture room failed: ${result.kind}`)
@@ -148,6 +149,21 @@ async function makeFixture(through = Infinity) {
 let fixture: Awaited<ReturnType<typeof makeFixture>>
 beforeEach(async () => { fixture = await makeFixture() })
 afterEach(() => { fixture?.sqlite.close() })
+
+it('returns the same persisted code to competing readers of a legacy invitation', async () => {
+  const { db, sqlite, room, owner, memberSession, invitation, executedSql } = fixture
+  sqlite.prepare('DELETE FROM room_invitations WHERE room_id = ?').run(room.id)
+  sqlite.prepare('INSERT INTO room_invitations (room_id, token) VALUES (?, ?)').run(room.id, invitation.value)
+  const [first, second] = await Promise.all([
+    memberInvitation(db, room.id, owner),
+    memberInvitation(db, room.id, memberSession),
+  ])
+  const stored = sqlite.prepare('SELECT token, join_code FROM room_invitations WHERE room_id = ?').get(room.id)
+  expect(stored).toEqual({ token: invitation.value, join_code: expect.stringMatching(/^[A-Z0-9]{8}$/) })
+  expect(first).toEqual(stored)
+  expect(second).toEqual(stored)
+  expect(executedSql.filter(sql => sql.includes('UPDATE room_invitations'))).toHaveLength(2)
+})
 
 it('uses the successor hash for admission but keeps passive reads on the predecessor', async () => {
   const { db, owner, sqlite, executedSql } = fixture
@@ -319,7 +335,9 @@ it('publishes one final revision for fifty expenses and still publishes a late p
   expect(saved.expense_count).toBe(50)
   expect(f.revision()).toBe(before + 1)
   expect(f.sqlite.prepare('SELECT count(*) AS n FROM expenses WHERE settlement_round_id IS NOT NULL').get()?.n).toBe(50)
-  await expect(claimProfile(f.db, f.invitation, free!.id, f.later, f.now, f.roster())).resolves.toEqual({})
+  await expect(claimProfile({
+    db: f.db, credential: f.invitation, participantId: free!.id, session: f.later, now: f.now, rosterVersion: f.roster(),
+  })).resolves.toBeNull()
   const hash = 'a'.repeat(64)
   await expect(issueProfileInvite(f.db, f.room.id, free!.id, f.owner, hash)).resolves.toEqual({ id: free!.id })
   expect(f.revision()).toBe(before + 1)
@@ -382,6 +400,31 @@ function postAsGuest(path: string, body: object, roomSync: DurableObjectNamespac
   return worker.fetch(request, { DB: fixture.db, ROOM_SYNC: roomSync })
 }
 
+it.each(['new', 'claim'] as const)('notifies once for a %s join and stays silent on replay', async kind => {
+  const { db, room, owner, later, now, invitation, roster } = fixture
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const free = await addUnclaimed(db, room.id, owner, { display: 'Reserved', normalized: 'reserved' }, now, 0)
+  if (!('join_code' in room)) throw new Error('Expected a room with a join code')
+  const body = kind === 'new'
+    ? { token: invitation.value, displayName: 'Later' }
+    : { code: room.join_code, participantId: free!.id, rosterVersion: roster() }
+  const join = () => postAsGuest('/api/invitations/join', body, roomSync, {
+    guestId: later.guestId, secret: 't'.repeat(43),
+  })
+
+  const accepted = await join()
+  expect(accepted.status).toBe(kind === 'new' ? 201 : 200)
+  expect(await accepted.json()).toEqual({
+    roomId: room.id, participantId: kind === 'new' ? expect.any(String) : free!.id,
+  })
+  expect(notify).toHaveBeenCalledTimes(1)
+  const replay = await join()
+  expect(replay.status).toBe(409)
+  expect(await replay.json()).toEqual({ error: { code: kind === 'new' ? 'already_joined' : 'profile_unavailable' } })
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
 it('checks existing membership before exposing a visible name conflict on overlapping join failures', async () => {
   const { roomSync, notify } = notificationFixture()
   const { seedRoom, outsider, hooks, executedSql } = fixture
@@ -428,7 +471,7 @@ it.each(['roomId', 'token', 'code'] as const)('restores once through %s and char
 
   const restored = await restore(body)
   expect(restored.status).toBe(200)
-  expect(await restored.json()).toEqual({ roomId: room.id, participantId: joined!.id })
+  expect(await restored.json()).toEqual({ roomId: room.id, participantId: joined!.participantId })
   expect(quotaWrites()).toBe(kind === 'code' ? 2 : 0)
   expect(notify).toHaveBeenCalledTimes(1)
 
@@ -494,7 +537,7 @@ it('rejects a subject on leave and requires one on kick before writing', async (
   const { member, intent, revision } = fixture
   const before = revision()
   for (const body of [
-    { action: 'leave', ...intent(), subjectId: member.id, subjectVersion: 0 },
+    { action: 'leave', ...intent(), subjectId: member.participantId, subjectVersion: 0 },
     { action: 'kick', ...intent() },
   ]) {
     const response = await editRoom('membership', body, roomSync)
@@ -509,7 +552,7 @@ it('publishes the rotated cookie and notifies only for a successful membership c
   const { roomSync, idFromName, notify } = notificationFixture()
   const { sqlite, owner, room, member, intent } = fixture
   sqlite.prepare('UPDATE guest_sessions SET absolute_expires_at = idle_expires_at WHERE token_hash = ?').run(owner.hash)
-  const kick = { action: 'kick', subjectId: member.id, subjectVersion: 0, ...intent() }
+  const kick = { action: 'kick', subjectId: member.participantId, subjectVersion: 0, ...intent() }
   const stale = await editRoom('membership', { ...kick, subjectVersion: 1 }, roomSync)
   expect(stale.status).toBe(409)
   expect(await stale.json()).toEqual({ error: { code: 'membership_changed' } })
@@ -518,7 +561,7 @@ it('publishes the rotated cookie and notifies only for a successful membership c
 
   const accepted = await editRoom('membership', kick, roomSync)
   expect(accepted.status).toBe(200)
-  expect(await accepted.json()).toEqual({ participantId: member.id })
+  expect(await accepted.json()).toEqual({ participantId: member.participantId })
   expect(accepted.headers.get('Set-Cookie')).toMatch(/^__Host-splitparty=/)
   expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
   expect(notify).toHaveBeenCalledTimes(1)
@@ -628,8 +671,8 @@ it.each(['GET', 'POST'] as const)('rejects %s deletion if the session ends after
 
 it('invalidates deletion once despite grant revocation and ignores physical cleanup', async () => {
   const f = fixture
-  await changeMembership(f.db, f.room.id, f.owner, { action: 'kick', ...f.intent(), subjectId: f.member.id, subjectVersion: 0 })
-  await changeMembership(f.db, f.room.id, f.owner, { action: 'grant', ...f.intent(), subjectId: f.member.id, subjectVersion: 1 })
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'kick', ...f.intent(), subjectId: f.member.participantId, subjectVersion: 0 })
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'grant', ...f.intent(), subjectId: f.member.participantId, subjectVersion: 1 })
   const before = f.revision()
   expect(await beginRoomDeletion(f.db, f.room.id, f.owner, f.now)).toBe('accepted')
   expect(f.revision()).toBe(before + 1)
@@ -720,7 +763,7 @@ it('restricts single-step expense reuse to the authorized current viewer and a c
   const f = fixture, base = f.revision()
   const read = (rev:number) => readExpenseChange(f.db,f.room.id,f.memberSession,rev)
   const item = await f.addExpense()
-  expect(await read(base)).toMatchObject({ viewer:f.member.id, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
+  expect(await read(base)).toMatchObject({ viewer:f.member.participantId, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
   expect(await read(base-1)).toBeNull()
   expect(await readExpenseChange(f.db,f.room.id,f.outsider,base)).toBeNull()
   await changeExpense(f.db, {

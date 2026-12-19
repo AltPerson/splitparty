@@ -125,6 +125,26 @@ async (page) => {
     await unsupported.getByText('Сервіс поки недоступний. Спробуй ще раз.', { exact: true }).waitFor()
     await chooseLanguage(unsupported, 'uk', 'en')
     await unsupported.getByText('The service is temporarily unavailable. Try again.', { exact: true }).waitFor()
+
+    // A failed receiving-session check must never leave a private retry on landing.
+    await unsupported.route('**/api/profile-access/preview', route => route.fulfill({
+      status: 503, json: { error: { code: 'temporary_test_failure' } },
+    }))
+    for (const en of [true, false]) {
+      if (!en) await chooseLanguage(unsupported, 'en', 'uk')
+      const status = unsupported.getByRole('region', { name: en ? 'Page status' : 'Стан відкриття сторінки' })
+      const reason = en ? 'The service is temporarily unavailable.' : 'Сервіс поки недоступний.'
+      await unsupported.goto(origin + '/rooms/56c780fb-7d23-4b7f-8983-cd4f011da698')
+      await status.getByText(reason, { exact: true }).waitFor()
+      await status.getByRole('button', { name: en ? 'Try again' : 'Спробувати ще раз', exact: true }).waitFor()
+
+      await unsupported.goto(origin + '/recover#' + 'Z'.repeat(43))
+      const guidance = en ? 'Open the original private link again.' : 'Відкрий початкове приватне посилання ще раз.'
+      await status.getByText(reason + ' ' + guidance, { exact: true }).waitFor()
+      if (unsupported.url() !== origin + '/' || await status.getByRole('button').count()) {
+        throw new Error('Unverified receiver kept a private action or URL')
+      }
+    }
   } finally {
     await english.close()
     await fallback.close()
