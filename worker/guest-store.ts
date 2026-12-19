@@ -79,8 +79,11 @@ export function accessOptions(db: D1Database, session: string) {
     .bind(session).first<Identity & { active_sessions: number; connect_retry_after: number; transfer_retry_after: number }>()
 }
 
-export function issueAccess(db: D1Database, actor: ActingSession, purpose: AccessPurpose,
-  tokenHash: string, credentialId: string) {
+type ActingSession = { hash: string; guestId: string }
+type AccessLink = { purpose: AccessPurpose; tokenHash: string; credentialId: string }
+
+export function issueAccess(db: D1Database, actor: ActingSession, link: AccessLink) {
+  const { purpose, tokenHash, credentialId } = link
   return db.prepare(`INSERT INTO recovery_tokens
     (token_hash, guest_id, created_at, expires_at, purpose, credential_id, issuer_hash)
     SELECT ?, actor.guest_id, unixepoch(), unixepoch() + ${profileAccessSeconds}, ?, ?, actor.token_hash
@@ -90,8 +93,6 @@ export function issueAccess(db: D1Database, actor: ActingSession, purpose: Acces
     RETURNING expires_at`).bind(tokenHash, purpose, credentialId, actor.hash, actor.guestId, purpose)
     .first<{ expires_at: number }>()
 }
-
-type ActingSession = { hash: string; guestId: string }
 
 export function revokeAccess(db: D1Database, actor: ActingSession, credentialId: string | null) {
   return db.prepare(`UPDATE recovery_tokens SET revoked_at = unixepoch(), revoked_reason = 'revoked'

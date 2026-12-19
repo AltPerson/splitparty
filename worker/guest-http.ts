@@ -133,8 +133,8 @@ async function profileAccess(request: Request, url: URL, path: GuestRoute, env: 
     const { purpose } = data
     const secret = newSecret()
     const credentialId = crypto.randomUUID()
-    const issued = await issueAccess(db, actor, purpose, await (purpose === 'connect' ? connectHash(secret) : hashSecret(secret)),
-      credentialId)
+    const tokenHash = purpose === 'connect' ? await connectHash(secret) : await hashSecret(secret)
+    const issued = await issueAccess(db, actor, { purpose, tokenHash, credentialId })
     if (issued) {
       const link = new URL(accessPath(purpose), url.origin)
       link.hash = secret
