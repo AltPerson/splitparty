@@ -1,6 +1,7 @@
-// Run on local Worker and disposable D1. Browser interception delays reads only.
+// Run on local Worker and disposable D1. Browser interception holds a capacity snapshot and an issuance receipt.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- Playwright CLI invokes this scenario.
-async (page) => {
+async (page, financeHeaders, roomFixture) => {
+  const { hold: holdResponse } = roomFixture(page, financeHeaders)
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = await Promise.all([1440, 390].map((width) => browser.newContext({
@@ -10,7 +11,7 @@ async (page) => {
   source.setDefaultTimeout(12_000)
   const access = '/api/profile-access'
   const session = '/api/session'
-  const readPath = base + access
+  const accessUrl = base + access
   const check = (ok, message) => { if (!ok) throw new Error(message) }
   const chooser = source.getByRole('dialog', { name: 'Доступ до профілю', exact: true })
   const connect = chooser.getByRole('button', { name: /^Підключити пристрій/ })
@@ -45,7 +46,7 @@ async (page) => {
     let snapshotReady
     const ready = new Promise((resolve) => { snapshotReady = resolve })
     const hold = new Promise((resolve) => { release = resolve })
-    await source.route(readPath, async (route) => {
+    await source.route(accessUrl, async (route) => {
       if (route.request().method() !== 'GET' || ++reads !== 1) return route.continue()
       const oldResponse = await route.fetch()
       snapshotReady((await oldResponse.json()).activeSessions)
@@ -67,19 +68,50 @@ async (page) => {
     await source.unrouteAll({ behavior: 'wait' })
     check(reads === 2 && await connect.isDisabled(), 'A late read cannot replace the fresh two-session result')
 
-    await transfer.click()
+    await source.emulateMedia({ reducedMotion: 'no-preference' })
+    let writes = 0
+    source.on('request', (request) => {
+      if (request.url() === accessUrl && request.method() === 'POST') writes++
+    })
+    await transfer.focus()
+    await transfer.evaluate((button) => {
+      button.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') globalThis.enterDuringClose = Boolean(button.closest('dialog.closing'))
+      })
+    })
+    await source.keyboard.press('Escape')
+    await source.keyboard.press('Enter')
+    await chooser.waitFor({ state: 'hidden' })
+    check(await source.evaluate(() => globalThis.enterDuringClose), 'Enter reached Transfer during exit')
+    check(writes === 0, 'Dismissal cannot issue a transfer link')
+
+    const opener = source.getByRole('button', { name: 'Доступ до профілю', exact: true })
+    check(await opener.evaluate((button) => button === globalThis.document.activeElement), 'Dismissal restores focus')
+    await opener.click()
+    await chooser.getByText('2/2 сесії', { exact: true }).waitFor()
+    const issuance = await holdResponse(source, access, { method: 'POST' })
+    release = issuance.release
+    await transfer.press('Enter')
     const transferQr = source.getByRole('dialog', { name: 'Перенесення доступу', exact: true })
+    check(await issuance.received === 201, 'The Worker issued the link and its response is held')
+    await source.keyboard.press('Escape')
+    await source.keyboard.press('Enter')
+    check(await transferQr.isVisible() && await transferQr.getByRole('button', { name: 'До способів доступу' }).isDisabled(),
+      'Escape and repeated activation leave the pending link locked')
+    release()
     await transferQr.locator('code').waitFor()
+    await source.unrouteAll({ behavior: 'wait' })
+    check(writes === 1, 'Reopening and confirming issues exactly one link')
     await request(receiver, session, 204, 'DELETE')
     await transferQr.getByRole('button', { name: 'До способів доступу', exact: true }).click()
     await enabledConnect.waitFor()
     check(await chooser.getByText('2/2 сесії', { exact: true }).count() === 0, 'Returning from QR refreshes capacity after the other browser signs out')
 
-    await source.route(readPath, (route) => route.fulfill({ status: 503, json: { error: { code: 'service_unavailable' } } }))
+    await source.route(accessUrl, (route) => route.fulfill({ status: 503, json: { error: { code: 'service_unavailable' } } }))
     await wake()
     await chooser.getByRole('alert').filter({ hasText: 'Не вдалося перевірити активні сесії.' }).waitFor()
     check(await connect.isDisabled() && await transfer.isEnabled(), 'A failed verification cannot enable connect from stale data')
-    await source.unroute(readPath)
+    await source.unroute(accessUrl)
     await chooser.getByRole('button', { name: 'Оновити стан сесій', exact: true }).click()
     await enabledConnect.waitFor()
     return { oneToTwo: true, twoToOne: true, coalesced: true, lateReadIgnored: true, transferAvailable: true, explicitRetry: true }
