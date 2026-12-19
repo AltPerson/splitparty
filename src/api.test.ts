@@ -84,6 +84,33 @@ describe('same-origin API', () => {
     expect(fetch).toHaveBeenCalledTimes(1 + invalid.length)
   })
 
+  it('requires both access cooldowns and rejects extra options', async () => {
+    const retryAfter = { connect: 0, transfer: 45 }
+    const options = { activeSessions: 1, maxActiveSessions: 3, retryAfter }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(options))
+    vi.stubGlobal('fetch', fetch)
+    await expect(api.accessOptions(first)).resolves.toEqual(options)
+    for (const invalid of [{ activeSessions: 0 }, { retryAfter: { connect: 0 } },
+      { retryAfter: { ...retryAfter, extra: 1 } }, { guestId: first }]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...options, ...invalid }))
+      await expect(api.accessOptions(first)).rejects.toMatchObject({ code: 'invalid_response' })
+    }
+  })
+
+  it('sends the confirmed receiver proof and rejects unexpected redemption fields without replay', async () => {
+    const receiver = { kind: 'other-profile', proof: 'a'.repeat(64) } as const
+    const receipt = { purpose: 'transfer', guestId: first }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json({ ...receipt, receiver }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(api.redeemAccess('example', receiver)).resolves.toEqual(receipt)
+    expect(fetch).toHaveBeenCalledWith('/api/profile-access/redeem', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ token: 'example', receiver }),
+    }))
+    await expect(api.redeemAccess('example', receiver)).rejects.toMatchObject({ code: 'invalid_response' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('accepts only exact mode-specific credential URLs and read-only status payloads', async () => {
     const origin = 'https://splitparty.test'
     const fragment = '#' + 'A'.repeat(43)
