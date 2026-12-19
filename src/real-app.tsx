@@ -48,14 +48,15 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   const personalRoom = isId(overlayId)
   const creatingRoom = pathname === '/create'
   const hasLanding = pathname === '/' || pathname === '/join' || creatingRoom || personalRoom
-  const guestRooms = useGuestRooms(pathname, hasLanding, recovering)
-  const { session, guest, roomsVerified, memberships } = guestRooms
+  const guestRooms = useGuestRooms({ pathname, hasLanding, recovering })
+  const { session, verifiedGuest, verifiedRooms } = guestRooms
+  const guest = verifiedGuest ?? null
   const limitedSessionUntil = useRateLimitDeadline(session.error)
   const [codeDraft, setCodeDraft] = useState<JoinDraft>()
   const [codeSessionLost, setCodeSessionLost] = useState(false)
   useEffect(() => {
-    if (session.isSuccess && !recovering) clearOtherAttempts(session.data)
-  }, [session.isSuccess, session.data, recovering])
+    if (verifiedGuest !== undefined) clearOtherAttempts(verifiedGuest)
+  }, [verifiedGuest])
   const roomView = isId(id)
   const staleCodeDraft = Boolean(codeDraft && session.data !== undefined && codeDraft.guest !== session.data)
 
@@ -72,19 +73,18 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
     document.querySelector<HTMLElement>('#main h1')?.focus({ preventScroll: true })
   }, [pathname, hash, recovering, creatingRoom])
 
-  const allowanceActor = !recovering && session.isSuccess ? session.data : undefined
-  const activeOwned = roomsVerified ? memberships.data.rooms.find(isActiveOwnedRoom) : undefined
-  const canCreate = recovering || session.isSuccess && (!guest || roomsVerified) && !activeOwned
+  const activeOwned = verifiedRooms?.find(isActiveOwnedRoom)
+  const canCreate = recovering || session.isSuccess && (!guest || verifiedRooms !== undefined) && !activeOwned
   const checkAvailability = !recovering && (creatingRoom || pathname === '/' && canCreate)
   const { allowance, availability, creationUnavailable } = useCreationLimits(
-    hasLanding ? allowanceActor : undefined, checkAvailability,
+    hasLanding ? verifiedGuest : undefined, checkAvailability,
   )
   const landing = <Landing navigate={navigate}
-      canCreate={canCreate} creationUnavailable={recovering ? undefined : creationUnavailable}
-      creationLimits={!recovering && (pathname === '/' || creatingRoom) &&
-        <RoomCreationLimits guest={allowanceActor} allowance={allowance} availability={availability} />}
-      memberships={hasLanding && <LandingRooms state={guestRooms} landingProblem={landingProblem}
-        navigate={navigate} focus={hash === '#my-rooms'} />}
+    canCreate={canCreate} creationUnavailable={recovering ? undefined : creationUnavailable}
+    creationLimits={!recovering && (pathname === '/' || creatingRoom) &&
+      <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}
+    memberships={hasLanding && <LandingRooms state={guestRooms} problem={landingProblem}
+      navigate={navigate} focus={hash === '#my-rooms'} />}
     findRoom={async (code, signal) => {
       try {
         const { draft, member } = await openInvitation({ code }, signal)
@@ -106,14 +106,14 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
       background={landing} reportFailure={reportFailure} />
   } else if (personalRoom) {
     screen = <>{landing}{guest ? <LiveCalculations key={`${guest}:${overlayId}`} guest={guest}
-      realtime={roomsVerified && memberships.data.rooms.some(room => room.id === overlayId && room.closedAt === null)}
+      realtime={verifiedRooms?.some(room => room.id === overlayId && room.closedAt === null) ?? false}
       room={{ id: overlayId }} direct={() => navigate('/', true)} /> : !session.isPending && !recovering &&
       <RouteFailure report={reportFailure} message={apiMessage(session.error ?? new ApiError(401, 'session_required'))}
         retry={limitedSessionUntil !== undefined ? 'session' : undefined} retryAt={limitedSessionUntil} />}</>
   } else if (pathname === '/' || creatingRoom) {
     screen = <>
       {landing}
-      {creatingRoom && <CreateRoom navigate={navigate} currentGuest={allowanceActor} activeOwned={activeOwned}
+      {creatingRoom && <CreateRoom navigate={navigate} currentGuest={verifiedGuest} activeOwned={activeOwned}
         refetchAllowance={allowance.refetch} refetchAvailability={availability.refetch}
         creationUnavailable={creationUnavailable?.description} />}
     </>

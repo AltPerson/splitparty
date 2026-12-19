@@ -8,36 +8,45 @@ import { membershipOptions } from './memberships'
 import type { Navigate } from './navigation'
 import { FormerRooms, Memberships } from './RoomLists'
 
-export function useGuestRooms(pathname: string, hasLanding: boolean, recovering: boolean) {
+export function useGuestRooms({ pathname, hasLanding, recovering }: {
+  pathname: string
+  hasLanding: boolean
+  recovering: boolean
+}) {
   const refreshSessionOnWake = ({ state }: { state: { data: unknown; error: unknown } }) =>
     !(state.error instanceof ApiError && state.error.status === 429) && (!pathname.startsWith('/rooms/') || !state.data)
-  const session = useQuery({ ...guestSession.options,
+  const session = useQuery({
+    ...guestSession.options,
     enabled: !recovering,
     refetchOnWindowFocus: refreshSessionOnWake,
     refetchOnReconnect: refreshSessionOnWake,
   })
-  const guest = !recovering && session.isSuccess ? session.data : null
+  // Null confirms an anonymous session. Undefined keeps creation limits unverified.
+  const verifiedGuest = !recovering && session.isSuccess ? session.data : undefined
   const memberships = useQuery({
-    ...membershipOptions(guest ?? ''),
-    enabled: hasLanding && Boolean(guest) && !recovering,
+    ...membershipOptions(verifiedGuest ?? ''),
+    enabled: hasLanding && Boolean(verifiedGuest),
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   })
-  const roomsVerified = memberships.isSuccess && memberships.isFetchedAfterMount
-  return { session, guest, memberships, roomsVerified, recovering }
+  // Wait for a fresh list before showing rooms or enabling creation for a signed-in guest.
+  const verifiedRooms = memberships.isSuccess && memberships.isFetchedAfterMount ? memberships.data.rooms : undefined
+  return { session, verifiedGuest, memberships, verifiedRooms, recovering }
 }
 
-export function LandingRooms({ state, landingProblem, navigate, focus }: {
+export function LandingRooms({ state, problem, navigate, focus }: {
   state: ReturnType<typeof useGuestRooms>
-  landingProblem?: LandingProblem
+  problem?: LandingProblem
   navigate: Navigate
   focus: boolean
 }) {
-  const { session, guest, memberships, roomsVerified, recovering } = state
+  const { session, verifiedGuest: guest, memberships, verifiedRooms, recovering } = state
   const copy = useCopy()
-  const waitingToRetry = useRetryPending(landingProblem?.retryAt)
-  async function checkLandingRooms(problem: LandingProblem) {
-    if (!problem.valid()) return
+  const waitingToRetry = useRetryPending(problem?.retryAt)
+  const checkingRooms = session.isFetching || memberships.isFetching
+
+  async function checkLandingRooms() {
+    if (!problem?.valid()) return
     try {
       const result = await session.refetch({ throwOnError: true })
       if (result.data && problem.valid()) await queryClient.fetchQuery(membershipOptions(result.data))
@@ -45,21 +54,35 @@ export function LandingRooms({ state, landingProblem, navigate, focus }: {
     } catch { /* The landing query displays the failed read and keeps recovery available. */ }
   }
 
+  function currentRooms() {
+    if (!guest) {
+      if (recovering || problem?.ownsSession || !session.isError) return null
+      return <QueryProblem error={session.error} busy={session.isFetching}
+        announce={!problem} retry={() => void session.refetch()} />
+    }
+    if (memberships.isError) {
+      return <QueryProblem error={memberships.error} busy={memberships.isFetching}
+        announce={!problem} retry={() => void memberships.refetch()} />
+    }
+    if (!verifiedRooms) {
+      return <p className="rooms-loading" role="status">
+        <span className="spinner" aria-hidden="true" />{copy('Шукаємо мої кімнати…', 'Looking for my rooms…')}
+      </p>
+    }
+    if (!verifiedRooms.length) return null
+    return <Memberships rooms={verifiedRooms} focus={focus} guest={guest} navigate={navigate} />
+  }
+
   return <>
-    {landingProblem && <section className="surface panel form-stack" aria-label={copy("Стан відкриття сторінки", "Page status")}>
-      <p className="field-error">{landingProblem.message}</p>
-      {landingProblem.retry && <button className="button soft" type="button" onClick={landingProblem.retry}
-        disabled={waitingToRetry}>{copy("Спробувати ще раз", "Try again")}</button>}
-      {landingProblem.checkedRooms && <button className="button soft" type="button" disabled={session.isFetching || memberships.isFetching}
-        aria-busy={session.isFetching || memberships.isFetching || undefined}
-        onClick={() => void checkLandingRooms(landingProblem)}>{copy("Перевірити мої кімнати", "Check my rooms")}</button>}
+    {problem && <section className="surface panel form-stack" aria-label={copy('Стан відкриття сторінки', 'Page status')}>
+      <p className="field-error">{problem.message}</p>
+      {problem.retry && <button className="button soft" type="button" onClick={problem.retry}
+        disabled={waitingToRetry}>{copy('Спробувати ще раз', 'Try again')}</button>}
+      {problem.checkedRooms && <button className="button soft" type="button" disabled={checkingRooms}
+        aria-busy={checkingRooms || undefined}
+        onClick={() => void checkLandingRooms()}>{copy('Перевірити мої кімнати', 'Check my rooms')}</button>}
     </section>}
-    {guest ? memberships.isError ?
-      <QueryProblem error={memberships.error} busy={memberships.isFetching} announce={!landingProblem} retry={() => void memberships.refetch()} /> :
-      !roomsVerified ? <p className="rooms-loading" role="status"><span className="spinner" aria-hidden="true" />{copy("Шукаємо мої кімнати…", "Looking for my rooms…")}</p> :
-        memberships.data.rooms.length ? <Memberships rooms={memberships.data.rooms} focus={focus} guest={guest} navigate={navigate} /> : null :
-      !recovering && !landingProblem?.ownsSession && session.isError
-        ? <QueryProblem error={session.error} busy={session.isFetching} announce={!landingProblem} retry={() => void session.refetch()} /> : null}
-    {guest && !recovering && <FormerRooms guest={guest} navigate={navigate} />}
+    {currentRooms()}
+    {guest && <FormerRooms guest={guest} navigate={navigate} />}
   </>
 }
