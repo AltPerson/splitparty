@@ -53,19 +53,25 @@ export function revokeSession(db: D1Database, hash: string, now: number) {
     .bind(now, hash).run()
 }
 
-export async function changeRecovery(
-  db: D1Database, session: string, now: number, policy: SessionPolicy, replacement?: string,
-) {
+type LegacyRecoveryUpdate = {
+  sessionHash: string
+  now: number
+  idle: number
+  replacement: { tokenHash: string; expiresAt: number } | null
+}
+
+export async function updateLegacyRecovery(db: D1Database, { sessionHash, now, idle, replacement }: LegacyRecoveryUpdate) {
+  // Legacy issue and revoke invalidate every pending link, including newer profile access links.
   // Recheck the session inside the same write transaction as revocation and issuance.
   const writes = [
-    touchSession(db, session, now, policy.idle),
+    touchSession(db, sessionHash, now, idle),
     db.prepare(`UPDATE recovery_tokens SET revoked_at = MAX(?, unixepoch()), revoked_reason = ?
-      WHERE guest_id = (${liveGuest}) AND ${unusedRecovery}`).bind(now, replacement ? 'replaced' : 'revoked', session, now),
+      WHERE guest_id = (${liveGuest}) AND ${unusedRecovery}`).bind(now, replacement ? 'replaced' : 'revoked', sessionHash, now),
   ]
   if (replacement) {
     writes.push(db.prepare(`INSERT INTO recovery_tokens (token_hash, guest_id, created_at, expires_at)
       SELECT ?, guest_id, ?, ? FROM guest_sessions WHERE ${liveSession}`)
-      .bind(replacement, now, now + policy.recovery, session, now))
+      .bind(replacement.tokenHash, now, replacement.expiresAt, sessionHash, now))
   }
   const [sessionResult] = await db.batch<Identity>(writes)
   return sessionResult.results.length === 1
