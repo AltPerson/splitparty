@@ -45,6 +45,34 @@ async (page) => {
       'The daily limit blocks creation but keeps the read-only check available')
   }
 
+  async function checkCodeGuestChange(replacement, joinCode, roomName) {
+    const actor = await client()
+    await actor.emulateMedia({ reducedMotion: 'no-preference' })
+    let writes = 0
+    actor.on('request', request => {
+      if (request.url() === base + '/api/invitations/join' && request.method() === 'POST') writes++
+    })
+    const name = role(actor, 'textbox', 'Як тебе називати?')
+    async function enterCode() {
+      const code = role(actor, 'textbox', 'Є код кімнати?')
+      await code.fill(joinCode)
+      await code.press('Enter')
+      await name.waitFor()
+      check(actor.url() === base + '/join', 'The room code stays out of the current URL')
+    }
+
+    await actor.goto(base)
+    await enterCode()
+    await name.fill('Старий гість')
+    await switchGuest(actor, replacement)
+    await actor.waitForURL(base + '/')
+    await actor.getByText(/Сесія змінилася/).first().waitFor()
+    check(!await actor.getByRole('dialog').count() && !await actor.getByText(roomName).count(),
+      'The previous code preview disappears when the session changes')
+    await enterCode()
+    check(await name.inputValue() === '' && writes === 0, 'The new guest starts with an empty draft and no join writes')
+  }
+
   async function checkLateMemberPreview(actor, replacement, invitationUrl) {
     const { guestId } = await (await replacement.request.get(base + '/api/session')).json()
     const preview = base + '/api/invitations/preview'
@@ -246,7 +274,8 @@ async (page) => {
     const created = await host.request.post(roomList, {
       headers: { Origin: base }, data: { name: 'Кімната попередньої сесії', displayName: 'Організатор' },
     })
-    const { invitationUrl } = await created.json()
+    const { invitationUrl, joinCode, room } = await created.json()
+    await checkCodeGuestChange(replacement, joinCode, room.name)
     await checkLateMemberPreview(host, replacement, invitationUrl)
     await original.goto(invitationUrl)
     await role(original, 'textbox', 'Як тебе називати?').fill('Іра')
