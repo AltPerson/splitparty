@@ -405,6 +405,44 @@ function editRoom(action: string, body: object, roomSync: DurableObjectNamespace
   return postAsOwner('/api/rooms/' + fixture.room.id + '/' + action, body, roomSync)
 }
 
+it('notifies for an added profile but keeps a rejected stale addition silent', async () => {
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const { room, revision } = fixture
+  const before = revision()
+  const stale = await editRoom('participants', { displayName: 'Later', membershipVersion: 1 }, roomSync)
+  expect(stale.status).toBe(500)
+  expect(await stale.json()).toEqual({ error: { code: 'room_operation_failed' } })
+  expect(revision()).toBe(before)
+  expect(notify).not.toHaveBeenCalled()
+
+  const added = await editRoom('participants', { displayName: ' Later ', membershipVersion: null }, roomSync)
+  expect(added.status).toBe(201)
+  expect(added.headers.has('Set-Cookie')).toBe(false)
+  expect(await added.json()).toEqual({ id: expect.any(String), displayName: 'Later', claimed: false })
+  expect(revision()).toBe(before + 1)
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('publishes the rotated cookie and notifies only for a successful membership change', async () => {
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const { sqlite, owner, room, member, intent } = fixture
+  sqlite.prepare('UPDATE guest_sessions SET absolute_expires_at = idle_expires_at WHERE token_hash = ?').run(owner.hash)
+  const kick = { action: 'kick', subjectId: member.id, subjectVersion: 0, ...intent() }
+  const stale = await editRoom('membership', { ...kick, subjectVersion: 1 }, roomSync)
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toEqual({ error: { code: 'membership_changed' } })
+  expect(stale.headers.has('Set-Cookie')).toBe(false)
+  expect(notify).not.toHaveBeenCalled()
+
+  const accepted = await editRoom('membership', kick, roomSync)
+  expect(accepted.status).toBe(200)
+  expect(await accepted.json()).toEqual({ participantId: member.id })
+  expect(accepted.headers.get('Set-Cookie')).toMatch(/^__Host-splitparty=/)
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
 it('notifies once per accepted room or free profile edit and stays silent on conflicts', async () => {
   const { roomSync, idFromName, notify } = notificationFixture()
   const { db, room, owner, now, intent } = fixture
