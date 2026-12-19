@@ -1,11 +1,11 @@
 import { normalizeRoomCode } from '../domain/room-codes'
 import { newParticipantName } from '../domain/room-names'
-import { invitationPageSize, profileInvitationPrefix } from '../domain/invitation-preview'
+import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
 import {
-  apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret,
+  apiError, exactKeys, expectedGuestError, idPattern, isRecord,
   readJson, reply, requestGuard, revision, secretPattern,
 } from './http-security'
 import * as rooms from './room-store'
@@ -13,6 +13,7 @@ import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
+import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
@@ -175,36 +176,10 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       return await handleMembershipChange({ db, id: route.id, session, data })
     }
     if (route.action === 'profile-invitation') {
-      if (!exactKeys(data, 'participantId') || typeof data.participantId !== 'string' || !idPattern.test(data.participantId)) {
-        return apiError(400, 'invalid_body')
-      }
-      const token = newSecret()
-      const issued = await rooms.issueProfileInvite(db, route.id, data.participantId, session, await hashSecret(token))
-      if (!issued) {
-        const member = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
-        if (!member) return await unavailable('room_not_found')
-        return apiError(409, 'profile_invite_unavailable')
-      }
-      const link = new URL('/join', url.origin)
-      link.hash = profileInvitationPrefix + token
-      return reply({ invitationUrl: link.href }, 201)
+      return await handleIssueProfileInvite({ db, session, data, id: route.id, url })
     }
     if ((route.action === 'preview' || route.action === 'join') && Object.hasOwn(data, 'profileToken')) {
-      if (!exactKeys(data, 'profileToken') || typeof data.profileToken !== 'string' || !secretPattern.test(data.profileToken)) {
-        return apiError(400, 'invalid_body')
-      }
-      const hash = await hashSecret(data.profileToken)
-      if (route.action === 'preview') {
-        const profile = await rooms.previewProfileInvite(db, hash, session)
-        return profile ? reply({
-          room: { id: profile.room_id, name: profile.name },
-          finalized: Boolean(profile.finalized),
-          profile: { id: profile.id, displayName: profile.display_name },
-          claimedCount: profile.claimed_count, claimedDisplayNames: JSON.parse(profile.claimed_names),
-        }) : await unavailable('invitation_not_found')
-      }
-      const joined = await rooms.redeemProfileInvite(db, hash, session, now)
-      return joined ? reply({ roomId: joined.room_id, participantId: joined.id }) : await unavailable('invitation_not_found')
+      return await handleProfileToken({ action: route.action, db, session, data, now })
     }
     if ((route.action === 'preview' || route.action === 'restore') && Object.hasOwn(data, 'roomId')) {
       if (typeof data.roomId !== 'string' || !idPattern.test(data.roomId)) return apiError(400, 'invalid_body')
