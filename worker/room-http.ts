@@ -4,7 +4,8 @@ import { invitationPageSize, profileInvitationPrefix } from '../domain/invitatio
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readJson, reply, requestGuard, secretPattern } from './http-security'
+import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readJson, reply, requestGuard, revision, secretPattern } from './http-security'
+import { removeProfile, renameProfile, renameRoom } from './rooms/room-edits.store'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
@@ -68,10 +69,6 @@ function invitationPage(value: unknown): InvitationPage | null {
     offset >= (group === 'claimed' ? claimedCount : participantCount - claimedCount) ||
     (rosterVersion !== undefined && !revision(rosterVersion))) return null
   return { group, offset, participantCount, claimedCount, rosterVersion }
-}
-
-function revision(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 async function roomWriteError(db: D1Database, id: string, session: rooms.Session, organizerOnly = true) {
@@ -185,7 +182,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       if (!name || !revision(actorVersion) || !revision(nameRevision) || !exactKeys(data, 'name', 'actorVersion', 'nameRevision')) {
         return apiError(400, 'invalid_body')
       }
-      const changed = await rooms.renameRoom(db, route.id, session, name, actorVersion, nameRevision)
+      const changed = await renameRoom(db, route.id, session, name, actorVersion, nameRevision)
       if (changed) return reply(changed)
       const current = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
       if (!current) return await unavailable('room_not_found')
@@ -199,8 +196,8 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       if ((renaming && !profile) || !exactKeys(data, 'participantId', 'actorVersion', 'rosterVersion', ...(renaming ? ['displayName'] : [])) || typeof participantId !== 'string' ||
         !idPattern.test(participantId) || !revision(actorVersion) || !revision(rosterVersion)) return apiError(400, 'invalid_body')
       const intent = { actorVersion, rosterVersion }
-      const changed = profile ? await rooms.renameProfile(db, route.id, participantId, session, intent, profile)
-        : await rooms.removeProfile(db, route.id, participantId, session, intent)
+      const changed = profile ? await renameProfile(db, route.id, participantId, session, intent, profile)
+        : await removeProfile(db, route.id, participantId, session, intent)
       if (changed) return reply({ participantId: changed.id, ...(profile && { displayName: profile.display }) })
       const current = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
       if (!current) return await unavailable('room_not_found')
