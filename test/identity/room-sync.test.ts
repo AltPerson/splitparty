@@ -10,8 +10,9 @@ import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
 import { addUnclaimed, changeMembership, claimProfile, invitationNameConflict, issueProfileInvite, joinAsNew,
-  redeemProfileInvite, removeProfile, renameProfile, renameRoom, restoreMembership } from '../../worker/room-store'
+  redeemProfileInvite, restoreMembership } from '../../worker/room-store'
 import type { Session } from '../../worker/room-store'
+import { removeProfile, renameProfile, renameRoom } from '../../worker/rooms/room-edits.store'
 import { beginRoomDeletion } from '../../worker/rooms/delete-room.store'
 import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
@@ -364,6 +365,91 @@ function notificationFixture() {
   const roomSync = { idFromName, get } as unknown as DurableObjectNamespace
   return { roomSync, idFromName, get, notify }
 }
+
+function postAsOwner(path: string, body: object, roomSync: DurableObjectNamespace) {
+  const url = new URL(path, 'https://example.test')
+  const headers = {
+    Origin: url.origin,
+    Cookie: '__Host-splitparty=' + 's'.repeat(43),
+    'X-Expected-Guest-Id': fixture.owner.guestId,
+    'Content-Type': 'application/json',
+  }
+  const request = new Request(url, { method: 'POST', headers, body: JSON.stringify(body) })
+  return worker.fetch(request, { DB: fixture.db, ROOM_SYNC: roomSync })
+}
+
+it('checks existing membership before exposing a visible name conflict on overlapping join failures', async () => {
+  const { roomSync, notify } = notificationFixture()
+  const { seedRoom, outsider, hooks, executedSql } = fixture
+  const token = 'z'.repeat(43)
+  await seedRoom({
+    session: outsider, name: 'Elsewhere', profile: { display: 'Outside', normalized: 'outside' },
+    token, dailyLimit: 5,
+  })
+  hooks.beforeFirst = async sql => {
+    if (sql.includes('INSERT INTO participants')) {
+      throw new Error('roster_full UNIQUE constraint failed: participants.room_id, participants.normalized_name')
+    }
+  }
+  const response = await postAsOwner('/api/invitations/join', { token, displayName: 'Outside' }, roomSync)
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: { code: 'name_taken', profile: { claimed: true, displayName: 'Outside' } } })
+  expect(executedSql.slice(-2)).toEqual([
+    expect.stringContaining('SELECT 1 FROM participants WHERE room_id='),
+    expect.stringContaining('AS unclaimed_id'),
+  ])
+  expect(notify).not.toHaveBeenCalled()
+})
+
+function editRoom(action: string, body: object, roomSync: DurableObjectNamespace) {
+  return postAsOwner('/api/rooms/' + fixture.room.id + '/' + action, body, roomSync)
+}
+
+it('notifies once per accepted room or free profile edit and stays silent on conflicts', async () => {
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const { db, room, owner, now, intent } = fixture
+  const free = await addUnclaimed(db, room.id, owner, { display: 'Free', normalized: 'free' }, now, 0)
+  const profile = { participantId: free!.id, ...intent() }
+  const taken = await editRoom('rename-profile', { ...profile, displayName: 'Owner' }, roomSync)
+  expect(taken.status).toBe(409)
+  expect(await taken.json()).toEqual({ error: { code: 'name_taken' } })
+  expect(notify).not.toHaveBeenCalled()
+
+  const renamed = await editRoom('rename-profile', { ...profile, displayName: ' New  name ' }, roomSync)
+  expect(await renamed.json()).toEqual({ participantId: free!.id, displayName: 'New name' })
+  expect(notify).toHaveBeenCalledTimes(1)
+  const rejected = await editRoom('remove-profile', profile, roomSync)
+  expect(rejected.status).toBe(409)
+  expect(await rejected.json()).toEqual({ error: { code: 'membership_changed' } })
+  expect(notify).toHaveBeenCalledTimes(1)
+
+  const removed = await editRoom('remove-profile', { participantId: free!.id, ...intent() }, roomSync)
+  expect(await removed.json()).toEqual({ participantId: free!.id })
+  expect(notify).toHaveBeenCalledTimes(2)
+
+  const sameName = { name: 'Gathering', actorVersion: 0, nameRevision: 0 }
+  expect((await editRoom('rename', sameName, roomSync)).status).toBe(200)
+  expect(notify).toHaveBeenCalledTimes(3)
+  const stale = await editRoom('rename', sameName, roomSync)
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toEqual({ error: { code: 'room_name_changed' } })
+  expect(notify).toHaveBeenCalledTimes(3)
+  expect(idFromName.mock.calls).toEqual([[room.id], [room.id], [room.id]])
+})
+
+it.each([
+  ['unexpected storage error', 500, 'room_operation_failed'],
+  ['roster_full UNIQUE constraint failed: participants.room_id, participants.normalized_name', 409, 'roster_full'],
+] as const)('preserves room write failure precedence for %s', async (message, status, code) => {
+  const { roomSync, notify } = notificationFixture()
+  fixture.hooks.beforeFirst = async sql => {
+    if (sql.includes('UPDATE rooms SET name =')) throw new Error(message)
+  }
+  const response = await editRoom('rename', { name: 'Change', actorVersion: 0, nameRevision: 0 }, roomSync)
+  expect(response.status).toBe(status)
+  expect(await response.json()).toEqual({ error: { code } })
+  expect(notify).not.toHaveBeenCalled()
+})
 
 function requestDeletion(method: 'GET' | 'POST', roomSync: DurableObjectNamespace) {
   const url = new URL('https://example.test/api/rooms/' + fixture.room.id + '/delete')
