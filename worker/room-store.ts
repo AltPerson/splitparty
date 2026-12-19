@@ -362,15 +362,3 @@ export function redeemProfileInvite(db: D1Database, hash: string, session: Sessi
     RETURNING id, room_id`)
     .bind(session.guestId, now, hash, ...sessionBindings(session), session.guestId).first<Joined>()
 }
-
-export function deleteRoom(db: D1Database, id: string, session: Session, now: number) {
-  return db.prepare(`UPDATE rooms SET deleted_at = MAX(?, created_at)
-    WHERE id = ? AND organizer_guest_id = ? AND deleted_at IS NULL AND expires_at > unixepoch() AND EXISTS (${liveSession})
-    RETURNING deleted_at`).bind(now, id, session.guestId, ...sessionBindings(session)).first<{ deleted_at: number }>()
-}
-
-export function deletionPending(db: D1Database, id: string, session: Session) {
-  return db.prepare(`SELECT deleted_at FROM rooms WHERE id=? AND deleted_at IS NOT NULL
-    AND organizer_guest_id=? AND EXISTS (${liveSession})`)
-    .bind(id,session.guestId,...sessionBindings(session)).first<{deleted_at:number}>()
-}

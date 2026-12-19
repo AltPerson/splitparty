@@ -4,14 +4,14 @@ import { invitationPageSize, profileInvitationPrefix } from '../domain/invitatio
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readBody, readJson, reply, requestGuard, secretPattern } from './http-security'
+import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readJson, reply, requestGuard, secretPattern } from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
+import { handleRoomDeletion } from './rooms/delete-room.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
-import { cleanupExpiredRooms } from './room-cleanup'
 
 type Route =
   | { action: 'rooms' | 'preview' | 'join' | 'restore' | 'former' | 'availability' | 'allowance'; allow: string }
@@ -98,9 +98,10 @@ function writeError(error: unknown) {
 
 export async function handleRoom(request: Request, url: URL, route: Route, env?: WorkerEnv) {
   let rotatedCookie: string | undefined
-  const response = await roomResponse(request, url, route, env, cookie => { rotatedCookie = cookie })
+  const result = await roomResponse(request, url, route, env, cookie => { rotatedCookie = cookie })
+  const response = result instanceof Response ? result : result.response
   if (rotatedCookie && response.ok) response.headers.set('Set-Cookie', rotatedCookie)
-  return response
+  return result
 }
 
 async function roomResponse(request: Request, url: URL, route: Route, env: WorkerEnv | undefined,
@@ -137,6 +138,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       ? apiError(404, code) : apiError(401, 'session_required')
     if ('id' in route && !idPattern.test(route.id)) return apiError(404, 'room_not_found')
     const now = Math.floor(Date.now() / 1000)
+    if (route.action === 'delete') return await handleRoomDeletion({ request, db, id: route.id, session, now })
     if (request.method === 'GET') {
       switch (route.action) {
         case 'rooms': {
@@ -150,14 +152,6 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         case 'allowance': {
           const allowance = await roomAllowance(db, session)
           return allowance ? reply(allowance) : apiError(401, 'session_required')
-        }
-        case 'delete': {
-          const row = await db.prepare(`SELECT r.organizer_guest_id, (${rooms.liveRoom}) AS available
-            FROM rooms AS r WHERE r.id = ? AND EXISTS (${rooms.liveSession})`)
-            .bind(route.id, ...rooms.sessionBindings(session)).first<{ organizer_guest_id: string; available: number }>()
-          if (!await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
-          if (row && row.organizer_guest_id!==actor) return apiError(404,'room_not_found')
-          return reply({ state: !row ? 'gone' : row.available ? 'available' : 'pending' })
         }
         case 'former': {
           const after = url.searchParams.getAll('after')
@@ -178,19 +172,6 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         }
       }
     }
-    if (route.action === 'delete') {
-      if (!(await readBody(request, 0))) return apiError(400, 'unexpected_body')
-      const member = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
-      if (member && !member.is_organizer) return apiError(403, 'organizer_required')
-      const deleted = member && await rooms.deleteRoom(db, route.id, session, now) ||
-        await rooms.deletionPending(db, route.id, session)
-      if (!deleted) return await unavailable('room_not_found')
-      try { await cleanupExpiredRooms(db,route.id) }
-      catch { return reply({purgePending:true},202) }
-      const pending = await db.prepare('SELECT 1 FROM rooms WHERE id=?').bind(route.id).first()
-      return reply({purgePending:Boolean(pending)},pending?202:200)
-    }
-
     const parsed = await readJson(request, 1024)
     if (parsed instanceof Response) return parsed
     const data = parsed.value
