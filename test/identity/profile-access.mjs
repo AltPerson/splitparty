@@ -104,6 +104,13 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
   assert.equal(own.receiver.kind, 'same-profile')
   assert.equal(foreign.receiver.kind, 'other-profile')
   assert.deepEqual(Object.keys(foreign).sort(), ['purpose', 'receiver'])
+  // The proof binds both the receiving session and this specific link.
+  const expectedProof = digest('splitparty:access-receiver:v1:' + token(link) + ':' + cookieHash(other.cookie))
+  assert.ok(foreign.receiver.proof === expectedProof, 'Preview must bind the link to the receiver cookie')
+  await conflict(alongside, 'receiver_changed', foreign.receiver, other.cookie)
+  await conflict(link, 'receiver_changed', foreign.receiver)
+  await expectError(redeemRoute, 400, 'invalid_body', redemption(link, { kind: 'other-profile' }, other.cookie))
+  await expectError(previewRoute, 400, 'invalid_body', redemption(link))
   await conflict(link, 'already_connected', own.receiver, owner.cookie)
   await conflict(link, 'receiver_changed', foreign.receiver, unrelated.cookie)
   await conflict(link, 'receiver_changed', anonymous, other.cookie)
