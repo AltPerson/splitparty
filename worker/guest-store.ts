@@ -1,4 +1,4 @@
-import type { AccessPurpose, AccessState } from '../domain/profile-access'
+import type { AccessPurpose, AccessReceiver, AccessState } from '../domain/profile-access'
 import { accessExpiry, activeSession, oldSession, profileAccessSeconds } from './retention-policy'
 
 export type SessionPolicy = { idle: number; absolute: number; recovery: number }
@@ -129,14 +129,20 @@ export function previewAccess(db: D1Database, hashes: AccessHashes, receiverHash
     WHERE ${matchingToken} AND recovery_tokens.revoked_at IS NULL AND consumed_at IS NULL
       AND (${accessExpiry('recovery_tokens')}) > unixepoch()`)
     .bind(hashes.transfer, hashes.connect, receiverHash)
-    .first<{ purpose: AccessPurpose; receiver: 'anonymous' | 'same-profile' | 'other-profile' }>()
+    .first<{ purpose: AccessPurpose; receiver: AccessReceiver['kind'] }>()
 }
 
 type RedeemFailure = 'invalid_recovery' | 'receiver_changed' | 'already_connected' | 'active_session_limit'
-type RedeemResult = { guest_id: string; purpose: AccessPurpose }
+type Redemption = { guest_id: string; purpose: AccessPurpose } | { code: RedeemFailure }
+type ClaimStatus = { purpose: AccessPurpose; code: RedeemFailure }
 
-export async function redeemRecovery(db: D1Database, hashes: AccessHashes, session: string, policy: SessionPolicy,
-  receiver: { hash: string | null; kind: 'anonymous' | 'same-profile' | 'other-profile' } | undefined) {
+// Only the legacy transfer route can omit the receiver check.
+export type RecoveryClaim =
+  | { hashes: AccessHashes; receiver: { hash: string | null; kind: AccessReceiver['kind'] } }
+  | { hashes: { transfer: string; connect: null }; receiver: null }
+
+export async function redeemRecovery(db: D1Database, { hashes, receiver, sessionHash, policy }:
+  RecoveryClaim & { sessionHash: string; policy: SessionPolicy }): Promise<Redemption> {
   const currentReceiver = `(SELECT guest_id FROM guest_sessions WHERE token_hash = ?3 AND ${activeAtDatabaseTime})`
   const receiverMatches = `(?4 IS NULL OR CASE ?4
     WHEN 'anonymous' THEN ${currentReceiver} IS NULL
@@ -144,27 +150,35 @@ export async function redeemRecovery(db: D1Database, hashes: AccessHashes, sessi
     WHEN 'other-profile' THEN ${currentReceiver} <> recovery_tokens.guest_id END)`
   const capacity = hasCapacity('recovery_tokens.guest_id')
   const guard = `${matchingToken} AND ${unusedRecovery} AND (${accessExpiry('recovery_tokens')}) > unixepoch()`
-  const bind = [hashes.transfer, hashes.connect, receiver?.hash ?? null, receiver?.kind ?? null] as const
-  const [, issued, , rejected] = await db.batch<RedeemResult & { code: RedeemFailure }>([
-    db.prepare(`UPDATE recovery_tokens SET consumed_at = unixepoch(), claim_hash = ?5
+  const claimBindings = [hashes.transfer, hashes.connect, receiver?.hash ?? null, receiver?.kind ?? null] as const
+
+  // The new session hash ties every write to the claim won by this batch.
+  const claimToken = db.prepare(`UPDATE recovery_tokens SET consumed_at = unixepoch(), claim_hash = ?5
       WHERE ${guard} AND ${receiverMatches} AND
-        (purpose = 'transfer' OR (?4 <> 'same-profile' AND ${capacity}))`).bind(...bind, session),
-    db.prepare(`INSERT INTO guest_sessions (token_hash, guest_id, created_at, idle_expires_at, absolute_expires_at)
+        (purpose = 'transfer' OR (?4 <> 'same-profile' AND ${capacity}))`).bind(...claimBindings, sessionHash)
+  const createSession = db.prepare(`INSERT INTO guest_sessions (token_hash, guest_id, created_at, idle_expires_at, absolute_expires_at)
       SELECT claim_hash, guest_id, consumed_at, consumed_at + ?3, consumed_at + ?4
       FROM recovery_tokens WHERE ${matchingToken} AND claim_hash = ?5 RETURNING guest_id`)
-      .bind(hashes.transfer, hashes.connect, Math.min(policy.idle, policy.absolute), policy.absolute, session),
-    db.prepare(`UPDATE guest_sessions SET revoked_at = unixepoch()
+    .bind(hashes.transfer, hashes.connect, Math.min(policy.idle, policy.absolute), policy.absolute, sessionHash)
+  const revokeOthersOnTransfer = db.prepare(`UPDATE guest_sessions SET revoked_at = unixepoch()
       WHERE guest_id = (SELECT guest_id FROM recovery_tokens WHERE ${matchingToken} AND claim_hash = ?3 AND purpose = 'transfer')
-        AND token_hash <> ?3 AND revoked_at IS NULL`).bind(hashes.transfer, hashes.connect, session),
-    db.prepare(`SELECT purpose, CASE
+        AND token_hash <> ?3 AND revoked_at IS NULL`).bind(hashes.transfer, hashes.connect, sessionHash)
+  const readClaimStatus = db.prepare(`SELECT purpose, CASE
         WHEN NOT COALESCE(${receiverMatches}, 0) THEN 'receiver_changed'
         WHEN purpose = 'connect' AND ?4 = 'same-profile' THEN 'already_connected'
         WHEN purpose = 'connect' AND NOT (${capacity}) THEN 'active_session_limit'
         ELSE 'invalid_recovery' END AS code
-      FROM recovery_tokens WHERE (${guard}) OR (${matchingToken} AND claim_hash = ?5)`).bind(...bind, session),
+      FROM recovery_tokens WHERE (${guard}) OR (${matchingToken} AND claim_hash = ?5)`).bind(...claimBindings, sessionHash)
+
+  const [, issued, , status] = await db.batch<Identity | ClaimStatus>([
+    claimToken, createSession, revokeOthersOnTransfer, readClaimStatus,
   ])
   const guest = issued.results[0]
-  const outcome = rejected.results[0]
-  if (guest) return { guest_id: guest.guest_id, purpose: outcome.purpose }
-  return { code: outcome?.code ?? 'invalid_recovery' }
+  const outcome = status.results[0]
+  // The final SELECT also returns a code for successful claims. Only the INSERT proves success.
+  if (guest) {
+    if (!('guest_id' in guest) || !outcome || !('purpose' in outcome)) throw new Error('Incomplete recovery receipt')
+    return { guest_id: guest.guest_id, purpose: outcome.purpose }
+  }
+  return { code: outcome && 'code' in outcome ? outcome.code : 'invalid_recovery' }
 }

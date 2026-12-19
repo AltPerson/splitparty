@@ -99,10 +99,11 @@ export async function testCredentialCleanup(env: GuestEnv, room: string) {
   const valid = { transfer: hash('legacy-live'), connect: null }
   const expired = { transfer: hash('expired-short'), connect: hash('expired-short') }
   const policy = { idle: day, absolute: day * 2, recovery: day * 90 }
+  const receiver = { hash: null, kind: 'anonymous' } as const
   const [first, redeemed, rejected] = await Promise.all([
     cleanupExpiredCredentials(observed),
-    redeemRecovery(db, valid, hash('new-session'), policy, { hash: null, kind: 'anonymous' }),
-    redeemRecovery(db, expired, hash('invalid-session'), policy, { hash: null, kind: 'anonymous' }),
+    redeemRecovery(db, { hashes: valid, sessionHash: hash('new-session'), policy, receiver }),
+    redeemRecovery(db, { hashes: expired, sessionHash: hash('invalid-session'), policy, receiver }),
   ])
   check('guest_id' in redeemed && redeemed.guest_id === guest, 'Usable recovery failed during cleanup')
   check('code' in rejected && rejected.code === 'invalid_recovery', 'Expired recovery redeemed during cleanup')
