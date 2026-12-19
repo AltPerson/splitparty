@@ -133,6 +133,23 @@ export function makeGuestSession(cache: QueryClient, transport = identityApi) {
     }
   }
 
+  async function verifyReceiverAfterLimit(token: string, confirmation: AccessPreview) {
+    const actual = await readGuest().catch(() => undefined)
+    const { receiver, purpose } = confirmation
+    const expectedAnonymous = receiver.kind === 'anonymous'
+    if (actual === undefined || (actual === null) !== expectedAnonymous) return false
+
+    // The proof identifies the receiving cookie, even across sessions of the same guest.
+    const preview = await transport.accessPreview(token, AbortSignal.timeout(15_000)).catch(() => undefined)
+    if (preview?.purpose !== purpose || preview.receiver.kind !== receiver.kind) return false
+    if (preview.receiver.kind !== 'anonymous') {
+      if (!('proof' in receiver) || preview.receiver.proof !== receiver.proof) return false
+    }
+
+    cache.setQueryData(sessionKey, actual)
+    return true
+  }
+
   async function recover(token: string, confirmation: AccessPreview) {
     if (recovering) throw new ApiError(409, 'recovery_in_progress')
     recovering = true
@@ -147,21 +164,10 @@ export function makeGuestSession(cache: QueryClient, transport = identityApi) {
       try {
         const receipt = await transport.redeemAccess(token, confirmation.receiver)
         if (receipt.purpose === confirmation.purpose) expected = receipt.guestId
-      }
-      catch (error) {
+      } catch (error) {
         if (error instanceof ApiError && error.status === 429) {
           const retryAt = error.retryAt ?? Date.now() + 60_000
-          const actual = await readGuest().catch(() => undefined)
-          const anonymous = confirmation.receiver.kind === 'anonymous'
-          if (actual === undefined || (actual === null) !== anonymous) {
-            return { kind: 'rate-limited', error, retryAt, canRetry: false } as const
-          }
-
-          // The preview proof identifies the receiving cookie, even across sessions of the same guest.
-          const verified = await transport.accessPreview(token, AbortSignal.timeout(15_000)).catch(() => undefined)
-          const canRetry = verified?.purpose === confirmation.purpose && verified.receiver.kind === confirmation.receiver.kind &&
-            (verified.receiver.kind === 'anonymous' || 'proof' in confirmation.receiver && verified.receiver.proof === confirmation.receiver.proof)
-          if (canRetry) cache.setQueryData(sessionKey, actual)
+          const canRetry = await verifyReceiverAfterLimit(token, confirmation)
           return { kind: 'rate-limited', error, retryAt, canRetry } as const
         }
         if (!isAmbiguousWrite(error)) throw error
