@@ -356,6 +356,66 @@ it('tracks roster, return and room-name changes without changing existing rename
   expect(await validateRoomSubscribers(f.db, f.room.id, [f.memberSession])).toHaveLength(1)
 })
 
+function notificationFixture() {
+  const idFromName = vi.fn(() => 'room-object')
+  const notify = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(new Response(null, { status: 204 }))
+  const get = vi.fn(() => ({ fetch: notify }))
+  const roomSync = { idFromName, get } as unknown as DurableObjectNamespace
+  return { roomSync, idFromName, get, notify }
+}
+
+function requestDeletion(method: 'GET' | 'POST', roomSync: DurableObjectNamespace) {
+  const url = new URL('https://example.test/api/rooms/' + fixture.room.id + '/delete')
+  const headers = {
+    Origin: url.origin,
+    Cookie: '__Host-splitparty=' + 's'.repeat(43),
+    'X-Expected-Guest-Id': fixture.owner.guestId,
+  }
+  return worker.fetch(new Request(url, { method, headers }), { DB: fixture.db, ROOM_SYNC: roomSync })
+}
+
+it('keeps deletion committed when cleanup fails and lets the organizer resume it', async () => {
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const { hooks, executedSql, db, room } = fixture
+  hooks.beforeFirst = async sql => {
+    if (sql.includes('INSERT INTO room_cleanup')) throw new Error('Cleanup unavailable')
+  }
+  const accepted = await requestDeletion('POST', roomSync)
+  expect(accepted.status).toBe(202)
+  expect(await accepted.json()).toEqual({ purgePending: true })
+  expect(await getRoomSync(db, room.id)).toBeNull()
+
+  hooks.beforeFirst = undefined
+  const pending = await requestDeletion('GET', roomSync)
+  expect(await pending.json()).toEqual({ state: 'pending' })
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  // SQLite's fixture clock can lag the HTTP timestamp that set purge_at.
+  fixture.advance(Math.floor(Date.now() / 1000) - fixture.now)
+  const resumed = await requestDeletion('POST', roomSync)
+  expect(resumed.status).toBe(200)
+  expect(await resumed.json()).toEqual({ purgePending: false })
+  expect(executedSql.filter(sql => sql.includes('UPDATE rooms SET deleted_at'))).toHaveLength(1)
+  const gone = await requestDeletion('GET', roomSync)
+  expect(await gone.json()).toEqual({ state: 'gone' })
+  expect(idFromName.mock.calls).toEqual([[room.id], [room.id]])
+  expect(notify).toHaveBeenCalledTimes(2)
+})
+
+it.each(['GET', 'POST'] as const)('rejects %s deletion if the session ends after reading the room', async method => {
+  const { roomSync, notify } = notificationFixture()
+  const { hooks, sqlite, owner, db, room } = fixture
+  hooks.afterFirst = sql => {
+    if (!sql.includes('r.organizer_guest_id')) return
+    hooks.afterFirst = undefined
+    sqlite.prepare('UPDATE guest_sessions SET revoked_at = unixepoch() WHERE token_hash = ?').run(owner.hash)
+  }
+  const response = await requestDeletion(method, roomSync)
+  expect(notify).not.toHaveBeenCalled()
+  expect(response.status).toBe(401)
+  expect(await response.json()).toEqual({ error: { code: 'session_required' } })
+  expect(await getRoomSync(db, room.id)).not.toBeNull()
+})
+
 it('invalidates deletion once despite grant revocation and ignores physical cleanup', async () => {
   const f = fixture
   await changeMembership(f.db, f.room.id, f.owner, 'kick', 0, f.roster(), f.member.id, 0)
@@ -516,10 +576,7 @@ function expenseRequests({ includeOverview = false } = {}) {
     'Idempotency-Key': crypto.randomUUID(),
     ...(includeOverview && { 'X-SplitParty-Overview': '1' }),
   }
-  const idFromName = vi.fn(() => 'room-object')
-  const notify = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValue(new Response(null, { status: 204 }))
-  const get = vi.fn(() => ({ fetch: notify }))
-  const roomSync = { idFromName, get } as unknown as DurableObjectNamespace
+  const { roomSync, idFromName, get, notify } = notificationFixture()
   const env = { DB: f.db, ROOM_SYNC: roomSync }
   const post = (ctx?: NotificationContext) => worker.fetch(new Request(url, {
     headers: createHeaders, method: 'POST', body: JSON.stringify(f.input),
