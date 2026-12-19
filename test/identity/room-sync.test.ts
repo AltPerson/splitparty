@@ -75,15 +75,16 @@ async function makeFixture(through = Infinity) {
       }
     },
   } as unknown as D1Database
-  const ownerHash = await hashSecret('s'.repeat(43))
-  const sessions = [crypto.randomUUID(), 'member', 'later', 'outsider'].map((guestId, i) => {
+  function seedSession(guestId: string, hash: string) {
     sqlite.prepare('INSERT INTO guests(id,created_at) VALUES (?,unixepoch())').run(guestId)
-    const hash = i ? String(i + 1).repeat(64) : ownerHash
     sqlite.prepare(`INSERT INTO guest_sessions(token_hash,guest_id,created_at,idle_expires_at,absolute_expires_at)
       VALUES (?,?,unixepoch(),unixepoch()+3600,unixepoch()+172800)`).run(hash, guestId)
     return { hash, guestId }
-  })
-  const [owner, memberSession, later, outsider] = sessions
+  }
+  const owner = seedSession(crypto.randomUUID(), await hashSecret('s'.repeat(43)))
+  const memberSession = seedSession('member', '2'.repeat(64))
+  const later = seedSession(crypto.randomUUID(), await hashSecret('t'.repeat(43)))
+  const outsider = seedSession('outsider', '4'.repeat(64))
   const invitation = { kind: 'token' as const, value: 'i'.repeat(43) }
   const room = through < 38 ? seedLegacyRoom() : await seedRoom({
     session: owner, name: 'Gathering', profile: { display: 'Owner', normalized: 'owner' },
@@ -367,12 +368,13 @@ function notificationFixture() {
   return { roomSync, idFromName, get, notify }
 }
 
-function postAsOwner(path: string, body: object, roomSync: DurableObjectNamespace) {
+function postAsGuest(path: string, body: object, roomSync: DurableObjectNamespace,
+  guest = { guestId: fixture.owner.guestId, secret: 's'.repeat(43) }) {
   const url = new URL(path, 'https://example.test')
   const headers = {
     Origin: url.origin,
-    Cookie: '__Host-splitparty=' + 's'.repeat(43),
-    'X-Expected-Guest-Id': fixture.owner.guestId,
+    Cookie: '__Host-splitparty=' + guest.secret,
+    'X-Expected-Guest-Id': guest.guestId,
     'Content-Type': 'application/json',
   }
   const request = new Request(url, { method: 'POST', headers, body: JSON.stringify(body) })
@@ -392,7 +394,7 @@ it('checks existing membership before exposing a visible name conflict on overla
       throw new Error('roster_full UNIQUE constraint failed: participants.room_id, participants.normalized_name')
     }
   }
-  const response = await postAsOwner('/api/invitations/join', { token, displayName: 'Outside' }, roomSync)
+  const response = await postAsGuest('/api/invitations/join', { token, displayName: 'Outside' }, roomSync)
   expect(response.status).toBe(409)
   expect(await response.json()).toEqual({ error: { code: 'name_taken', profile: { claimed: true, displayName: 'Outside' } } })
   expect(executedSql.slice(-2)).toEqual([
@@ -403,8 +405,38 @@ it('checks existing membership before exposing a visible name conflict on overla
 })
 
 function editRoom(action: string, body: object, roomSync: DurableObjectNamespace) {
-  return postAsOwner('/api/rooms/' + fixture.room.id + '/' + action, body, roomSync)
+  return postAsGuest('/api/rooms/' + fixture.room.id + '/' + action, body, roomSync)
 }
+
+it('notifies only the claimed room and only on first profile invitation redemption', async () => {
+  const { db, room, owner, now, input, addExpense, intent, later } = fixture
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const free = await addUnclaimed(db, room.id, owner, { display: 'Reserved', normalized: 'reserved' }, now, 0)
+  const expense = await addExpense()
+  await finalizeRound(db, room.id, owner, room.participant_id, [{ expenseId: expense.id, expectedRevision: 1 }],
+    calculateRoundBalances(input.consumerIds, [{ ...input, allocationPolicy: newAllocationPolicy }]), intent())
+
+  const issued = await editRoom('profile-invitation', { participantId: free!.id }, roomSync)
+  expect(issued.status).toBe(201)
+  const { invitationUrl } = await issued.json() as { invitationUrl: string }
+  const profileToken = new URL(invitationUrl).hash.slice('#profile-'.length)
+  const useInvite = (action: 'preview' | 'join') =>
+    postAsGuest('/api/invitations/' + action, { profileToken }, roomSync, { guestId: later.guestId, secret: 't'.repeat(43) })
+  const preview = await useInvite('preview')
+  expect(preview.status).toBe(200)
+  expect(await preview.json()).toMatchObject({ profile: { id: free!.id, displayName: 'Reserved' } })
+  expect(notify).not.toHaveBeenCalled()
+
+  const joined = await useInvite('join')
+  expect(joined.status).toBe(200)
+  expect(await joined.json()).toEqual({ roomId: room.id, participantId: free!.id })
+  expect(notify).toHaveBeenCalledTimes(1)
+  const replay = await useInvite('join')
+  expect(replay.status).toBe(404)
+  expect(await replay.json()).toEqual({ error: { code: 'invitation_not_found' } })
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
 
 it('notifies for an added profile but keeps a rejected stale addition silent', async () => {
   const { roomSync, idFromName, notify } = notificationFixture()
