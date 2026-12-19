@@ -1,4 +1,4 @@
-import { memberInvitation } from '../../worker/room-store'
+import { memberInvitation } from '../../worker/rooms/invitations.store'
 import { authenticatedSession } from '../../worker/session-auth'
 import { hashSecret } from '../../worker/http-security'
 import worker from '../../worker/index'

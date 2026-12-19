@@ -1,23 +1,21 @@
-import { invitationPageSize } from '../domain/invitation-preview'
-import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
 import {
-  apiError, exactKeys, expectedGuestError, idPattern, isRecord,
-  readJson, reply, requestGuard, revision,
+  apiError, expectedGuestError, idPattern, isRecord,
+  readJson, reply, requestGuard,
 } from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
-import { checkRoomCodeLimit, invitationCredential } from './rooms/invitation-credential.http'
+import { invitationCredential } from './rooms/invitation-credential.http'
+import { handleInvitationPreview, handleMemberInvitation } from './rooms/invitations.http'
 import { handleJoinRoom } from './rooms/join-room.http'
-import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
+import { handleAddParticipant, handleMembershipChange } from './rooms/membership.http'
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { handleRestore, previewFormerRoom } from './rooms/room-return.http'
-import { readReturnOffer } from './rooms/room-return.store'
-import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
+import { roomDetailsView, roomView } from './rooms/room-views'
 import { formerRooms } from './calculation-store'
 
 type Route =
@@ -41,19 +39,6 @@ export function roomRoute(path: string): Route | undefined {
   if (suffix === 'delete') return { action: 'delete', allow: 'GET, POST', id }
   if (suffix === 'membership' || suffix === 'remove-profile' || suffix === 'rename-profile' || suffix === 'rename') return { action: suffix, allow: 'POST', id }
   return { action: 'detail', allow: 'GET', id }
-}
-
-function invitationPage(value: unknown): InvitationPage | null {
-  if (!isRecord(value) || (!exactKeys(value, 'group', 'offset', 'participantCount', 'claimedCount') &&
-    !exactKeys(value, 'group', 'offset', 'participantCount', 'claimedCount', 'rosterVersion'))) return null
-  const { group, offset, participantCount, claimedCount, rosterVersion } = value
-  if ((group !== 'claimed' && group !== 'unclaimed') ||
-    typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset <= 0 || offset % invitationPageSize !== 0 ||
-    typeof participantCount !== 'number' || !Number.isSafeInteger(participantCount) ||
-    typeof claimedCount !== 'number' || !Number.isSafeInteger(claimedCount) || claimedCount < 0 || claimedCount > participantCount ||
-    offset >= (group === 'claimed' ? claimedCount : participantCount - claimedCount) ||
-    (rosterVersion !== undefined && !revision(rosterVersion))) return null
-  return { group, offset, participantCount, claimedCount, rosterVersion }
 }
 
 function writeError(error: unknown) {
@@ -129,10 +114,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
             ...(results[0].has_pending !== undefined && { hasPending: Boolean(results[0].has_pending) }) })
         }
         case 'invitation': {
-          const invite = await rooms.memberInvitation(db, route.id, session)
-          if (invite) return reply(invitationView(url, invite))
-          if (!await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
-          return await memberWriteError(db, route.id, session, 'invitation')
+          return await handleMemberInvitation({ db, id: route.id, session, url })
         }
       }
     }
@@ -166,35 +148,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     if (!credential) return apiError(400, 'invalid_body')
     if (route.action === 'join') return await handleJoinRoom({ db, session, credential, data, now })
     if (route.action !== 'preview') return apiError(400, 'invalid_body')
-    const page = exactKeys(data, credential.kind, 'page') ? invitationPage(data.page) : null
-    const versionedPreview = data.versioned === true && exactKeys(data, credential.kind, 'versioned')
-    if (!exactKeys(data, credential.kind) && !versionedPreview && !page) return apiError(400, 'invalid_body')
-    if (credential.kind === 'code') {
-      const limited = await checkRoomCodeLimit(db, session, now)
-      if (limited) return limited
-    }
-    const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
-    const offer = await readReturnOffer(db, credential, session, includeRoomSummary)
-    if (offer) {
-      if (!versionedPreview) return apiError(409, 'membership_changed')
-      return reply(offer)
-    }
-    const { results: [snapshot] } = await rooms.invitePreview(db, credential, session, page)
-    if (!snapshot || snapshot.finalized && !snapshot.active_member && snapshot.total === snapshot.claimed) {
-      return await rooms.isSessionLive(db, session) ? apiError(404, 'invitation_not_found') : apiError(401, 'session_required')
-    }
-    if (snapshot.finalized && !snapshot.active_member) return apiError(409, 'profile_invitation_required')
-    if (!snapshot.fresh) return apiError(409, 'preview_changed')
-    const { id, name, total, claimed, retained, claimed_json, unclaimed_json } = snapshot
-    return reply({
-      room: { id, name }, participantCount: total, claimedCount: claimed,
-      ...(versionedPreview && request.headers.get('X-SplitParty-Membership') === '1' && { activeMember: Boolean(snapshot.active_member) }),
-      ...(!page && { retainedProfileCount: retained, ...(snapshot.finalized && { finalized: true }) }),
-      ...((versionedPreview || page?.rosterVersion !== undefined) && { rosterVersion: snapshot.roster_version }),
-      ...(page && { group: page.group, offset: page.offset }),
-      ...(claimed_json !== undefined && { claimedDisplayNames: JSON.parse(claimed_json) }),
-      ...(unclaimed_json !== undefined && { unclaimedParticipants: JSON.parse(unclaimed_json) }),
-    })
+    return await handleInvitationPreview({ request, db, session, credential, data, now })
   } catch (error) {
     return writeError(error)
   }
