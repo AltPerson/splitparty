@@ -1,4 +1,3 @@
-// Node 22.13–22.17 needs --experimental-strip-types for the shared protocol import.
 // Hold the production finalizer after authorization, just before it reads the selection.
 import assert from 'node:assert/strict'
 import console from 'node:console'

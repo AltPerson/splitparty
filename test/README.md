@@ -1,6 +1,6 @@
 # Running SplitParty tests
 
-Start at the repository root with [Node and npm ci](../README.md#run-locally). Use disposable local data and keep reports outside the checkout. [Test discovery](../CONTRIBUTING.md#test-discovery) covers Vitest and the two TypeScript projects. On Node 22.13–22.17, add `--experimental-strip-types` after `node` for scripts that load TypeScript, including through helpers.
+Start at the repository root with [Node and npm ci](../README.md#run-locally). Use disposable local data and keep reports outside the checkout. [Test discovery](../CONTRIBUTING.md#test-discovery) covers Vitest and the two TypeScript projects. On the Node 22 line use 22.22.0 or later to match React Router and load TypeScript helpers directly.
 
 ## Build and smoke
 
