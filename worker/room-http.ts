@@ -1,4 +1,3 @@
-import { normalizeRoomCode } from '../domain/room-codes'
 import { newParticipantName } from '../domain/room-names'
 import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
@@ -6,18 +5,19 @@ import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
 import {
   apiError, exactKeys, expectedGuestError, idPattern, isRecord,
-  readJson, reply, requestGuard, revision, secretPattern,
+  readJson, reply, requestGuard, revision,
 } from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
+import { checkRoomCodeLimit, invitationCredential } from './rooms/invitation-credential.http'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
-import { invitationReturn, restoreMembership } from './rooms/room-return.store'
+import { handleRestore, previewFormerRoom } from './rooms/room-return.http'
+import { readReturnOffer } from './rooms/room-return.store'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
-import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
 
 type Route =
@@ -41,27 +41,6 @@ export function roomRoute(path: string): Route | undefined {
   if (suffix === 'delete') return { action: 'delete', allow: 'GET, POST', id }
   if (suffix === 'membership' || suffix === 'remove-profile' || suffix === 'rename-profile' || suffix === 'rename') return { action: suffix, allow: 'POST', id }
   return { action: 'detail', allow: 'GET', id }
-}
-
-function returnOffer(returning: NonNullable<Awaited<ReturnType<typeof invitationReturn>>>, includeRoomSummary: boolean) {
-  return reply({
-    room: { id: returning.room_id, name: returning.name }, rosterVersion: returning.roster_version,
-    returning: {
-      displayName: returning.display_name, membershipVersion: returning.membership_version, allowed: Boolean(returning.allowed),
-      ...(includeRoomSummary && returning.allowed && {
-        participantCount: returning.participant_count,
-        participantPreview: JSON.parse(returning.participant_preview ?? '[]'),
-        finalized: Boolean(returning.finalized),
-      }),
-    },
-  })
-}
-
-function invitationCredential(data: Record<string, unknown>): rooms.InvitationCredential | null {
-  if (Object.hasOwn(data, 'code') === Object.hasOwn(data, 'token')) return null
-  if (typeof data.token === 'string' && secretPattern.test(data.token)) return { kind: 'token', value: data.token }
-  const code = normalizeRoomCode(data.code)
-  return code ? { kind: 'code', value: code } : null
 }
 
 function invitationPage(value: unknown): InvitationPage | null {
@@ -118,8 +97,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       renew, rotatedCookie: admission ? rotatedCookie : undefined,
     })
     if (!session) return apiError(401, 'session_required')
-    const actor = session.guestId
-    const mismatch = expectedGuestError(request, actor)
+    const mismatch = expectedGuestError(request, session.guestId)
     if (mismatch) return mismatch
     const db = env.DB
     const unavailable = async (code: string) => await rooms.isSessionLive(db, session)
@@ -182,28 +160,15 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     if ((route.action === 'preview' || route.action === 'join') && Object.hasOwn(data, 'profileToken')) {
       return await handleProfileToken({ action: route.action, db, session, data, now })
     }
-    if ((route.action === 'preview' || route.action === 'restore') && Object.hasOwn(data, 'roomId')) {
-      if (typeof data.roomId !== 'string' || !idPattern.test(data.roomId)) return apiError(400, 'invalid_body')
-      const target = { kind: 'roomId' as const, value: data.roomId }
-      if (route.action === 'preview') {
-        if (!exactKeys(data, 'roomId', 'versioned') || data.versioned !== true) return apiError(400, 'invalid_body')
-        const returning = await invitationReturn(db, target, session, true)
-        return returning?.allowed ? returnOffer(returning, true) : await unavailable('room_not_found')
-      }
-      if (!exactKeys(data, 'roomId', 'membershipVersion', 'rosterVersion') ||
-          !revision(data.membershipVersion) || !revision(data.rosterVersion)) return apiError(400, 'invalid_body')
-      const result = await restoreMembership(db, target, session, data.membershipVersion, data.rosterVersion)
-      if (result) return reply({ roomId: result.room_id, participantId: result.id })
-      return await rooms.isSessionLive(db, session)
-        ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
+    if (route.action === 'restore') return await handleRestore({ db, session, data, now })
+    if (route.action === 'preview' && Object.hasOwn(data, 'roomId')) {
+      return await previewFormerRoom({ db, session, data })
     }
     const credential = invitationCredential(data)
     if (!credential) return apiError(400, 'invalid_body')
     const page = route.action === 'preview' && exactKeys(data, credential.kind, 'page') ? invitationPage(data.page) : null
     const versionedPreview = data.versioned === true && exactKeys(data, credential.kind, 'versioned')
     const preview = route.action === 'preview' && (exactKeys(data, credential.kind) || versionedPreview || page !== null)
-    const restore = route.action === 'restore' && exactKeys(data, credential.kind, 'membershipVersion', 'rosterVersion') &&
-      revision(data.membershipVersion) && revision(data.rosterVersion)
     const claimVersion = data.rosterVersion
     const profileId = route.action === 'join' &&
       (exactKeys(data, credential.kind, 'participantId') ||
@@ -211,25 +176,17 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       && typeof data.participantId === 'string' && idPattern.test(data.participantId) ? data.participantId : null
     const profile = route.action === 'join' && exactKeys(data, credential.kind, 'displayName')
       ? newParticipantName(data.displayName) : null
-    if (!preview && !profileId && !profile && !restore) return apiError(400, 'invalid_body')
+    if (!preview && !profileId && !profile) return apiError(400, 'invalid_body')
     if (credential.kind === 'code') {
-      const retryAfter = await roomCodeRetryAfter(db, actor, now)
-      if (retryAfter !== null) {
-        return apiError(429, 'room_code_rate_limited', { 'Retry-After': String(retryAfter) })
-      }
-    }
-    if (restore) {
-      const result = await restoreMembership(db, credential, session, data.membershipVersion as number, data.rosterVersion as number)
-      if (result) return reply({ roomId: result.room_id, participantId: result.id })
-      return await rooms.isSessionLive(db, session)
-        ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
+      const limited = await checkRoomCodeLimit(db, session, now)
+      if (limited) return limited
     }
     if (preview) {
       const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
-      const returning = await invitationReturn(db, credential, session, includeRoomSummary)
-      if (returning) {
+      const offer = await readReturnOffer(db, credential, session, includeRoomSummary)
+      if (offer) {
         if (!versionedPreview) return apiError(409, 'membership_changed')
-        return returnOffer(returning, includeRoomSummary)
+        return reply(offer)
       }
       const { results: [snapshot] } = await rooms.invitePreview(db, credential, session, page)
       if (!snapshot || snapshot.finalized && !snapshot.active_member && snapshot.total === snapshot.claimed) {
