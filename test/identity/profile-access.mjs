@@ -13,6 +13,7 @@ const digest = (value) => createHash('sha256').update(value).digest('hex')
 const cookieHash = (cookie) => digest(cookie.split('=')[1])
 const actor = (who, headers) => ({ cookie: who.cookie, headers: { 'X-Expected-Guest-Id': who.guestId, ...headers } })
 const issueOptions = (who, purpose, headers) => ({ ...actor(who, headers), method: 'POST', data: { purpose } })
+const revokeOptions = (who, credentialId) => ({ ...actor(who), method: 'DELETE', data: { credentialId } })
 const statusOptions = (who, link) => actor(who, { 'X-Profile-Access-Credential-Id': link.credentialId })
 const redemption = (link, receiver = anonymous, cookie, headers) =>
   ({ method: 'POST', cookie, data: { token: token(link), receiver }, headers })
@@ -59,7 +60,7 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
   }
   const status = async (who, link, state) =>
     assert.deepEqual(await (await expectResponse(statusRoute, 200, statusOptions(who, link))).json(), { state })
-  const revoke = (who, credentialId) => expectResponse(root, 204, { ...actor(who), method: 'DELETE', data: { credentialId } })
+  const revoke = (who, credentialId) => expectResponse(root, 204, revokeOptions(who, credentialId))
   const conflict = (link, code, receiver, cookie) => expectError(redeemRoute, 409, code, redemption(link, receiver, cookie))
   const browserSession = async (who) =>
     assert.deepEqual(await (await expectResponse('/api/session/status', 200, actor(who))).json(), { guestId: who.guestId })
@@ -74,6 +75,11 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
   assert.deepEqual(await state(), before)
   await expectError(root, 403, 'invalid_origin', { ...issueOptions(owner, 'connect'), from: 'https://other.example' })
   await expectError(root, 409, 'identity_changed', issueOptions({ ...owner, guestId: unrelated.guestId }, 'connect'))
+  await expectError(root, 400, 'invalid_expected_guest', { cookie: owner.cookie })
+  await expectError(statusRoute, 400, 'invalid_credential_id', actor(owner))
+  await expectError(root, 400, 'invalid_body', { ...issueOptions(owner, 'connect'), data: { purpose: 'connect', extra: true } })
+  await expectError(root, 400, 'invalid_body', revokeOptions(owner, 'invalid'))
+  assert.deepEqual(await state(), before)
   const link = await issue(owner, 'connect')
   assert.equal((await state()).recovery.find((row) => row.credential_id === link.credentialId).token_hash,
     digest('splitparty:profile-connect:v1:' + token(link)))
@@ -85,6 +91,9 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
   const throttled = await expectResponse(root, 429, issueOptions(owner, 'connect'))
   assert.equal((await throttled.json()).error.code, 'profile_access_cooldown')
   assert.ok(Number(throttled.headers.get('Retry-After')) > 0)
+  // A zero-row revocation is idempotent only for a verified actor.
+  await revoke(other, link.credentialId)
+  await expectError(root, 409, 'identity_changed', revokeOptions({ ...owner, guestId: other.guestId }, link.credentialId))
   await status(owner, link, 'pending')
   await expectError(statusRoute, 404, 'credential_unavailable', statusOptions(other, link))
   await expectError(statusRoute, 409, 'identity_changed', statusOptions({ ...owner, guestId: other.guestId }, link))
@@ -138,6 +147,7 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
   const rotated = await sessionFrom(await expectResponse(redeemRoute, 200, redemption(outstanding)), owner, 'transfer')
   await count(rotated, 1)
   await expectError(statusRoute, 401, 'session_required', statusOptions(owner, link))
+  await expectError(root, 401, 'session_required', revokeOptions(owner, link.credentialId))
   await expectError('/api/session/status', 401, 'session_required', actor(second))
   await browserSession(other)
 
@@ -238,6 +248,13 @@ export async function testProfileAccess({ create, send, expectResponse, expectEr
     await expectError(root, 500, 'identity_operation_failed', issueOptions(latest, 'connect'))
     assert.deepEqual(await state(), beforeIssueFault)
   } finally { await fixture('clear') }
+
+  const connectToRevoke = await mint(latest, 'connect')
+  const transfer = await mint(latest, 'transfer')
+  await revoke(latest, null)
+  await revoke(latest, null)
+  await status(latest, connectToRevoke, 'revoked')
+  await expectError(previewRoute, 400, 'invalid_recovery', { method: 'POST', data: { token: token(transfer) } })
 
   const newOwner = await create()
   const [newConnect, newTransfer] = await Promise.all([mint(newOwner, 'connect'), mint(newOwner, 'transfer')])
