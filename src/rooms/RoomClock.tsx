@@ -4,6 +4,12 @@ import { formatRoomTime } from '../api'
 import { useCopy } from '../language'
 import { Icon } from '../ui'
 
+export function RoomTime({ atMs }: { atMs: number }) {
+  const copy = useCopy()
+  const date = new Date(atMs)
+  return <time dateTime={date.toISOString()}>{formatRoomTime(date, copy('uk-UA', 'en-GB'))}</time>
+}
+
 export function RoomClockTooltip({ label, content, caption, className = 'room-allowance-clock', urgent }: {
   label: string; content: ReactNode; caption?: string; className?: string; urgent?: boolean
 }) {
@@ -58,9 +64,8 @@ export function RoomExpiryBadge({ expiresAt }: { expiresAt: number }) {
   const minutes = remaining % 60
   const label = remaining === 0 ? copy('Час вичерпано', 'Expired') :
     [hours && copy(`${hours} год`, `${hours} hr`), minutes && copy(`${minutes} хв`, `${minutes} min`)].filter(Boolean).join(' ')
-  const expiration = new Date(expiresAt)
   return <RoomClockTooltip label={copy('Час дії кімнати', 'Room expiry')} className="room-expiry-badge" urgent={urgent} caption={label}
-    content={<>{copy('Кімната доступна до', 'Room available until')} <time dateTime={expiration.toISOString()}>{formatRoomTime(expiration, copy('uk-UA', 'en-GB'))}</time>
+    content={<>{copy('Кімната доступна до', 'Room available until')} <RoomTime atMs={expiresAt} />
       <span className="room-expiry-remaining">{remaining > 0 ? copy(`Залишилось ${label}`, `${label} left`) : label}</span>
     </>} />
 }

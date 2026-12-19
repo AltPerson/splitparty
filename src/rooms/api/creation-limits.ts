@@ -8,9 +8,10 @@ type RoomAllowance = { limit: 1 } & (
 type RoomCreationAvailability = {
   available: boolean
   resetAt: number
-  limit?: number
-  remaining?: number
-}
+} & (
+  | { limit: number; remaining: number }
+  | { limit?: never; remaining?: never }
+)
 
 function isRoomAllowance(value: unknown): value is RoomAllowance {
   if (!record(value) || value.limit !== 1) return false
