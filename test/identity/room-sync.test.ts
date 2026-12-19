@@ -97,7 +97,7 @@ async function makeFixture(through = Infinity) {
   const roster = () => Number(sqlite.prepare('SELECT roster_version AS n FROM rooms WHERE id=?').get(room.id)?.n)
   const intent = () => ({ actorVersion: 0, rosterVersion: roster() })
   const input = { description: 'Food', amount: 12_300, payerId: room.participant_id,
-    consumerIds: [room.participant_id, member.id].sort() }
+    consumerIds: [room.participant_id, member.participantId].sort() }
   async function seedRoom(fields: CreateRoomInput) {
     const result = await createRoom(db, fields)
     if (result.kind !== 'created') throw new Error(`Fixture room failed: ${result.kind}`)
@@ -453,7 +453,7 @@ it.each(['roomId', 'token', 'code'] as const)('restores once through %s and char
 
   const restored = await restore(body)
   expect(restored.status).toBe(200)
-  expect(await restored.json()).toEqual({ roomId: room.id, participantId: joined!.id })
+  expect(await restored.json()).toEqual({ roomId: room.id, participantId: joined!.participantId })
   expect(quotaWrites()).toBe(kind === 'code' ? 2 : 0)
   expect(notify).toHaveBeenCalledTimes(1)
 
@@ -519,7 +519,7 @@ it('rejects a subject on leave and requires one on kick before writing', async (
   const { member, intent, revision } = fixture
   const before = revision()
   for (const body of [
-    { action: 'leave', ...intent(), subjectId: member.id, subjectVersion: 0 },
+    { action: 'leave', ...intent(), subjectId: member.participantId, subjectVersion: 0 },
     { action: 'kick', ...intent() },
   ]) {
     const response = await editRoom('membership', body, roomSync)
@@ -534,7 +534,7 @@ it('publishes the rotated cookie and notifies only for a successful membership c
   const { roomSync, idFromName, notify } = notificationFixture()
   const { sqlite, owner, room, member, intent } = fixture
   sqlite.prepare('UPDATE guest_sessions SET absolute_expires_at = idle_expires_at WHERE token_hash = ?').run(owner.hash)
-  const kick = { action: 'kick', subjectId: member.id, subjectVersion: 0, ...intent() }
+  const kick = { action: 'kick', subjectId: member.participantId, subjectVersion: 0, ...intent() }
   const stale = await editRoom('membership', { ...kick, subjectVersion: 1 }, roomSync)
   expect(stale.status).toBe(409)
   expect(await stale.json()).toEqual({ error: { code: 'membership_changed' } })
@@ -543,7 +543,7 @@ it('publishes the rotated cookie and notifies only for a successful membership c
 
   const accepted = await editRoom('membership', kick, roomSync)
   expect(accepted.status).toBe(200)
-  expect(await accepted.json()).toEqual({ participantId: member.id })
+  expect(await accepted.json()).toEqual({ participantId: member.participantId })
   expect(accepted.headers.get('Set-Cookie')).toMatch(/^__Host-splitparty=/)
   expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
   expect(notify).toHaveBeenCalledTimes(1)
@@ -653,8 +653,8 @@ it.each(['GET', 'POST'] as const)('rejects %s deletion if the session ends after
 
 it('invalidates deletion once despite grant revocation and ignores physical cleanup', async () => {
   const f = fixture
-  await changeMembership(f.db, f.room.id, f.owner, { action: 'kick', ...f.intent(), subjectId: f.member.id, subjectVersion: 0 })
-  await changeMembership(f.db, f.room.id, f.owner, { action: 'grant', ...f.intent(), subjectId: f.member.id, subjectVersion: 1 })
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'kick', ...f.intent(), subjectId: f.member.participantId, subjectVersion: 0 })
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'grant', ...f.intent(), subjectId: f.member.participantId, subjectVersion: 1 })
   const before = f.revision()
   expect(await beginRoomDeletion(f.db, f.room.id, f.owner, f.now)).toBe('accepted')
   expect(f.revision()).toBe(before + 1)
@@ -745,7 +745,7 @@ it('restricts single-step expense reuse to the authorized current viewer and a c
   const f = fixture, base = f.revision()
   const read = (rev:number) => readExpenseChange(f.db,f.room.id,f.memberSession,rev)
   const item = await f.addExpense()
-  expect(await read(base)).toMatchObject({ viewer:f.member.id, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
+  expect(await read(base)).toMatchObject({ viewer:f.member.participantId, change:{id:item.id}, expenseUsage:{additions:1,edits:0} })
   expect(await read(base-1)).toBeNull()
   expect(await readExpenseChange(f.db,f.room.id,f.outsider,base)).toBeNull()
   await changeExpense(f.db, {

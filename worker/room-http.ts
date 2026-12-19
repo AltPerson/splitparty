@@ -1,4 +1,3 @@
-import { newParticipantName } from '../domain/room-names'
 import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
@@ -12,7 +11,7 @@ import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
 import { checkRoomCodeLimit, invitationCredential } from './rooms/invitation-credential.http'
-import { alreadyInInvitedRoom, claimProfile, invitationNameConflict, joinAsNew } from './rooms/join-room.store'
+import { handleJoinRoom } from './rooms/join-room.http'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
@@ -101,8 +100,6 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     const mismatch = expectedGuestError(request, session.guestId)
     if (mismatch) return mismatch
     const db = env.DB
-    const unavailable = async (code: string) => await rooms.isSessionLive(db, session)
-      ? apiError(404, code) : apiError(401, 'session_required')
     if ('id' in route && !idPattern.test(route.id)) return apiError(404, 'room_not_found')
     const now = Math.floor(Date.now() / 1000)
     if (route.action === 'delete') return await handleRoomDeletion({ request, db, id: route.id, session, now })
@@ -167,69 +164,37 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     }
     const credential = invitationCredential(data)
     if (!credential) return apiError(400, 'invalid_body')
-    const page = route.action === 'preview' && exactKeys(data, credential.kind, 'page') ? invitationPage(data.page) : null
+    if (route.action === 'join') return await handleJoinRoom({ db, session, credential, data, now })
+    if (route.action !== 'preview') return apiError(400, 'invalid_body')
+    const page = exactKeys(data, credential.kind, 'page') ? invitationPage(data.page) : null
     const versionedPreview = data.versioned === true && exactKeys(data, credential.kind, 'versioned')
-    const preview = route.action === 'preview' && (exactKeys(data, credential.kind) || versionedPreview || page !== null)
-    const claimVersion = data.rosterVersion
-    const profileId = route.action === 'join' &&
-      (exactKeys(data, credential.kind, 'participantId') ||
-        exactKeys(data, credential.kind, 'participantId', 'rosterVersion') && revision(claimVersion))
-      && typeof data.participantId === 'string' && idPattern.test(data.participantId) ? data.participantId : null
-    const profile = route.action === 'join' && exactKeys(data, credential.kind, 'displayName')
-      ? newParticipantName(data.displayName) : null
-    if (!preview && !profileId && !profile) return apiError(400, 'invalid_body')
+    if (!exactKeys(data, credential.kind) && !versionedPreview && !page) return apiError(400, 'invalid_body')
     if (credential.kind === 'code') {
       const limited = await checkRoomCodeLimit(db, session, now)
       if (limited) return limited
     }
-    if (preview) {
-      const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
-      const offer = await readReturnOffer(db, credential, session, includeRoomSummary)
-      if (offer) {
-        if (!versionedPreview) return apiError(409, 'membership_changed')
-        return reply(offer)
-      }
-      const { results: [snapshot] } = await rooms.invitePreview(db, credential, session, page)
-      if (!snapshot || snapshot.finalized && !snapshot.active_member && snapshot.total === snapshot.claimed) {
-        return await unavailable('invitation_not_found')
-      }
-      if (snapshot.finalized && !snapshot.active_member) return apiError(409, 'profile_invitation_required')
-      if (!snapshot.fresh) return apiError(409, 'preview_changed')
-      const { id, name, total, claimed, retained, claimed_json, unclaimed_json } = snapshot
-      return reply({
-        room: { id, name }, participantCount: total, claimedCount: claimed,
-        ...(versionedPreview && request.headers.get('X-SplitParty-Membership') === '1' && { activeMember: Boolean(snapshot.active_member) }),
-        ...(!page && { retainedProfileCount: retained, ...(snapshot.finalized && { finalized: true }) }),
-        ...((versionedPreview || page?.rosterVersion !== undefined) && { rosterVersion: snapshot.roster_version }),
-        ...(page && { group: page.group, offset: page.offset }),
-        ...(claimed_json !== undefined && { claimedDisplayNames: JSON.parse(claimed_json) }),
-        ...(unclaimed_json !== undefined && { unclaimedParticipants: JSON.parse(unclaimed_json) }),
-      })
+    const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
+    const offer = await readReturnOffer(db, credential, session, includeRoomSummary)
+    if (offer) {
+      if (!versionedPreview) return apiError(409, 'membership_changed')
+      return reply(offer)
     }
-    if (profileId) {
-      const result = await claimProfile(db, credential, profileId, session, now, revision(claimVersion) ? claimVersion : null)
-      if (result.claimed) return reply({ roomId: result.claimed.room_id, participantId: result.claimed.id })
-      return result.error ? apiError(409, result.error) : await unavailable('invitation_or_profile_not_found')
+    const { results: [snapshot] } = await rooms.invitePreview(db, credential, session, page)
+    if (!snapshot || snapshot.finalized && !snapshot.active_member && snapshot.total === snapshot.claimed) {
+      return await rooms.isSessionLive(db, session) ? apiError(404, 'invitation_not_found') : apiError(401, 'session_required')
     }
-    if (profile) {
-      try {
-        const joined = await joinAsNew(db, credential, session, profile, now)
-        return joined ? reply({ roomId: joined.room_id, participantId: joined.id }, 201) : await unavailable('invitation_not_found')
-      } catch (error) {
-        const failure = writeError(error)
-        if (rooms.isRosterFull(error) &&
-          await alreadyInInvitedRoom(db, credential, session)) return apiError(409, 'already_joined')
-        if (!rooms.isNameTaken(error)) return failure
-        const conflict = await invitationNameConflict(db, credential, session, profile.normalized)
-        if (!conflict) return await rooms.isSessionLive(db, session) ? failure : apiError(401, 'session_required')
-        if (conflict.finalized) return apiError(409, 'profile_creation_finalized')
-        if (conflict.joined) return apiError(409, 'already_joined')
-        if (!conflict.visible) return failure
-        const { display_name: displayName, unclaimed_id: id, roster_version: rosterVersion } = conflict
-        return reply({ error: { code: 'name_taken', profile: id ? { displayName, id, claimed: false, rosterVersion } : { displayName, claimed: true } } }, 409)
-      }
-    }
-    return apiError(400, 'invalid_body')
+    if (snapshot.finalized && !snapshot.active_member) return apiError(409, 'profile_invitation_required')
+    if (!snapshot.fresh) return apiError(409, 'preview_changed')
+    const { id, name, total, claimed, retained, claimed_json, unclaimed_json } = snapshot
+    return reply({
+      room: { id, name }, participantCount: total, claimedCount: claimed,
+      ...(versionedPreview && request.headers.get('X-SplitParty-Membership') === '1' && { activeMember: Boolean(snapshot.active_member) }),
+      ...(!page && { retainedProfileCount: retained, ...(snapshot.finalized && { finalized: true }) }),
+      ...((versionedPreview || page?.rosterVersion !== undefined) && { rosterVersion: snapshot.roster_version }),
+      ...(page && { group: page.group, offset: page.offset }),
+      ...(claimed_json !== undefined && { claimedDisplayNames: JSON.parse(claimed_json) }),
+      ...(unclaimed_json !== undefined && { unclaimedParticipants: JSON.parse(unclaimed_json) }),
+    })
   } catch (error) {
     return writeError(error)
   }

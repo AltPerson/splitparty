@@ -268,17 +268,11 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
 
 export type NotificationContext = Pick<ExecutionContext, 'waitUntil'>
 
-// Ordinary joins and settlements still identify their target from the request or invitation receipt.
+// Only settlement writes still identify their target from the request path.
 export async function notifyRoomAfterResponse(request: Request, response: Response, env?: WorkerEnv, ctx?: NotificationContext) {
   if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
   const path = new URL(request.url).pathname
-  let room = path.match(/^\/api\/rooms\/([^/]+)\/settlements$/)?.[1]
-  if (path === '/api/invitations/join') {
-    try {
-      const body: unknown = await response.clone().json()
-      if (isRecord(body) && validId(body.roomId)) room = body.roomId
-    } catch { /* A failed receipt read cannot turn a successful mutation into a failure. */ }
-  }
+  const room = path.match(/^\/api\/rooms\/([^/]+)\/settlements$/)?.[1]
   if (validId(room)) await notifyRoom(room, env, ctx)
   return response
 }

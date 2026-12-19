@@ -1,5 +1,7 @@
 import type { ParticipantName } from '../../domain/room-names'
-import { lifecycleChanged, memberships, openInvitation, sealedRound, sessionBindings } from '../room-store'
+import {
+  isNameTaken, isRosterFull, isSessionLive, lifecycleChanged, memberships, openInvitation, sealedRound, sessionBindings,
+} from '../room-store'
 import type { InvitationCredential, Joined, Session } from '../room-store'
 
 type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
@@ -18,19 +20,39 @@ export async function invitationNameConflict(db: D1Database, credential: Invitat
   return row?.finalized ? { finalized: true as const } : row
 }
 
-export function alreadyInInvitedRoom(db: D1Database, credential: InvitationCredential, session: Session) {
+function alreadyInInvitedRoom(db: D1Database, credential: InvitationCredential, session: Session) {
   return db.prepare(`SELECT 1 FROM participants WHERE room_id=(${openInvitation(credential)})
     AND guest_id=? AND membership_state='active'`)
     .bind(credential.value, ...sessionBindings(session), session.guestId).first()
 }
 
-export function joinAsNew(db: D1Database, credential: InvitationCredential, session: Session, profile: ParticipantName, now: number) {
-  return db.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
+export async function resolveJoinConflict(
+  db: D1Database, credential: InvitationCredential, session: Session, normalized: string, error: unknown,
+) {
+  // Full roster and duplicate name can overlap. Check membership before offering a profile.
+  if (isRosterFull(error) && await alreadyInInvitedRoom(db, credential, session)) {
+    return { code: 'already_joined' } as const
+  }
+  if (!isNameTaken(error)) return null
+  const conflict = await invitationNameConflict(db, credential, session, normalized)
+  if (!conflict) return await isSessionLive(db, session) ? null : { code: 'session_required' } as const
+  if (conflict.finalized) return { code: 'profile_creation_finalized' } as const
+  if (conflict.joined) return { code: 'already_joined' } as const
+  if (!conflict.visible) return null
+
+  const { display_name: displayName, unclaimed_id: id, roster_version: rosterVersion } = conflict
+  const profile = id ? { displayName, id, claimed: false, rosterVersion } : { displayName, claimed: true }
+  return { code: 'name_taken', profile } as const
+}
+
+export async function joinAsNew(db: D1Database, credential: InvitationCredential, session: Session, profile: ParticipantName, now: number) {
+  const row = await db.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
     SELECT ?, invited.id, ?, ?, ?, ?, ? FROM (${openInvitation(credential)}) AS invited
     WHERE NOT EXISTS (SELECT 1 FROM participants WHERE room_id = invited.id AND guest_id = ? AND membership_state <> 'active')
     RETURNING id, room_id`)
     .bind(crypto.randomUUID(), session.guestId, profile.display, profile.normalized, now, now, credential.value,
       ...sessionBindings(session), session.guestId).first<Joined>()
+  return row ? { roomId: row.room_id, participantId: row.id } : null
 }
 
 export async function claimProfile(db: D1Database, credential: InvitationCredential, id: string, session: Session,
@@ -50,7 +72,7 @@ export async function claimProfile(db: D1Database, credential: InvitationCredent
       .bind(rosterVersion, id, credential.value, ...sessionBindings(session)),
   ])
   const claimed = write.results[0]
-  if (claimed && 'room_id' in claimed) return { claimed }
+  if (claimed && 'room_id' in claimed) return { claimed: { roomId: claimed.room_id, participantId: claimed.id } }
   const current = status.results[0]
   if (current && 'fresh' in current) {
     if (current.claimed || current.fresh && current.profile_id) return { error: 'profile_unavailable' } as const
