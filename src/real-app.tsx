@@ -1,5 +1,5 @@
 import { clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, isId } from './api'
 import { useApiCopy, useCopy } from './language'
@@ -10,10 +10,9 @@ import { RoomCreationLimits } from './rooms/create/RoomCreationLimits'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
 import { LinkEntry } from './rooms/join/LinkEntry'
 import { ProfileInvitationEntry } from './rooms/join/ProfileInvitationEntry'
-import { JoinRoom, openInvitation } from './rooms/join/JoinRoom'
-import type { JoinDraft } from './rooms/join/JoinRoom'
+import { JoinRoom } from './rooms/join/JoinRoom'
+import { useCodeEntry } from './rooms/join/JoinEntry'
 import { isActiveOwnedRoom } from './rooms/memberships'
-import { roomPath } from './rooms/navigation'
 import type { Navigate } from './rooms/navigation'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { RouteFailure, useRateLimitDeadline } from './route-failure'
@@ -52,22 +51,11 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
   const { session, verifiedGuest, verifiedRooms } = guestRooms
   const guest = verifiedGuest ?? null
   const limitedSessionUntil = useRateLimitDeadline(session.error)
-  const [codeDraft, setCodeDraft] = useState<JoinDraft>()
-  const [codeSessionLost, setCodeSessionLost] = useState(false)
   useEffect(() => {
     if (verifiedGuest !== undefined) clearOtherAttempts(verifiedGuest)
   }, [verifiedGuest])
   const roomView = isId(id)
-  const staleCodeDraft = Boolean(codeDraft && session.data !== undefined && codeDraft.guest !== session.data)
-
-  useEffect(() => { if (pathname !== '/' && pathname !== '/join') setCodeDraft(undefined) }, [pathname])
-
-  useEffect(() => {
-    if (!staleCodeDraft) return
-    setCodeDraft(undefined)
-    setCodeSessionLost(true)
-  }, [staleCodeDraft])
-
+  const { findRoom, codeDraft, codeSessionLost, clearCodeDraft } = useCodeEntry(pathname, session.data)
   useEffect(() => {
     if (recovering || creatingRoom || hash === '#my-rooms' && document.getElementById('my-rooms')) return
     document.querySelector<HTMLElement>('#main h1')?.focus({ preventScroll: true })
@@ -85,21 +73,7 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
       <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}
     memberships={hasLanding && <LandingRooms state={guestRooms} problem={landingProblem}
       navigate={navigate} focus={hash === '#my-rooms'} />}
-    findRoom={async (code, signal) => {
-      try {
-        const { draft, member } = await openInvitation({ code }, signal)
-        signal.throwIfAborted()
-        if (member) return { href: roomPath(draft.preview.room.id) }
-        setCodeSessionLost(false)
-        setCodeDraft(draft)
-        return { href: '/join' }
-      } catch (error) {
-        return {
-          apiError: error,
-          retryAt: error instanceof ApiError && error.status === 429 ? error.retryAt ?? Date.now() + 60_000 : undefined,
-        }
-      }
-    }} />
+    findRoom={findRoom} />
   let screen: ReactNode
   if (returnRoomId !== undefined) {
     screen = <LinkEntry key={hash} returnRoomId={returnRoomId} navigate={navigate} currentGuest={session.data}
@@ -123,16 +97,16 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
         currentGuest={session.data} background={landing} reportFailure={reportFailure} />
       : hash ? <LinkEntry key={hash} token={hash.slice(1)} navigate={navigate} currentGuest={session.data}
         background={landing} reportFailure={reportFailure} /> :
-      !staleCodeDraft && !codeSessionLost && codeDraft && guest === codeDraft.guest
+      !codeSessionLost && codeDraft && guest === codeDraft.guest
         ? <JoinRoom key={codeDraft.preview.room.id} draft={codeDraft} navigate={navigate} background={landing} reportFailure={reportFailure} />
         : <RouteFailure report={reportFailure}
-          message={staleCodeDraft || codeSessionLost ? apiMessage(identityChanged) : copy("Відкрий запрошення або введи код кімнати на головній.", "Open an invitation or enter the room code on the homepage.")} />
+          message={codeSessionLost ? apiMessage(identityChanged) : copy("Відкрий запрошення або введи код кімнати на головній.", "Open an invitation or enter the room code on the homepage.")} />
   } else if (!isId(id)) {
     screen = <RouteFailure report={reportFailure} message={copy("Сторінку не знайдено.", "Page not found.")} />
   } else {
     screen = <RealRoom key={id} guest={guest} id={id} sessionPending={session.isPending} sessionError={session.error}
       reportFailure={reportFailure} navigate={navigate} onSessionLost={() => {
-      setCodeDraft(undefined)
+      clearCodeDraft()
       onSessionLost()
     }} />
   }
