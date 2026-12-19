@@ -39,6 +39,31 @@ async def check(label, *command, timeout=None, env=None, evidence=()):
             raise RuntimeError(f"{label} missing result")
 
 
+def reap_detached():
+    # The visual supervisor waits for its whole process group to disappear.
+    # Reap adopted zombies promptly. Direct checks share our group and belong to asyncio.
+    for pid in map(int, CHILDREN.read_text().split()):
+        try:
+            if os.getpgid(pid) != os.getpgrp():
+                os.waitpid(pid, os.WNOHANG)
+        except (ProcessLookupError, ChildProcessError):
+            continue
+
+
+async def browser_smoke():
+    await check("Chromium setup", "bash", "-ec",
+                "node node_modules/playwright-core/cli.js install --only-shell chromium && echo Installed",
+                timeout=90, evidence=(b"Installed",))
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGCHLD, reap_detached)
+    try:
+        await check("Browser smoke", "node", "test/visual/run.mjs", "api-expense-smoke",
+                    timeout=90, env=dict(os.environ, SPLITPARTY_PLAYWRIGHT_PACKAGE="playwright-core"),
+                    evidence=(b"PASS api-expense-smoke.playwright.js",))
+    finally:
+        loop.remove_signal_handler(signal.SIGCHLD)
+
+
 async def build_and_smoke():
     await check("Typecheck", "npm", "run", "typecheck")
     await check("Lint", "npm", "run", "lint")
@@ -47,6 +72,8 @@ async def build_and_smoke():
     await check("Build", "npm", "run", "build", evidence=(build,))
     smoke = b"Worker HTTP smoke passed"
     await check("Worker HTTP", "bash", "scripts/smoke-worker.sh", timeout=120, evidence=(smoke,))
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        await browser_smoke()
     # Both builds replace dist. The public build and smoke share one deadline.
     await check("Public build and invitations", "bash", "-ec",
                 "npm run build && bash scripts/smoke-worker.sh --public", timeout=120,

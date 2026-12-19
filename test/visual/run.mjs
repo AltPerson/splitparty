@@ -38,6 +38,7 @@ for (const file of scenarios) {
   if (pendingState) pending.add(pendingState)
   if (name === smoke && report.status === 'PASS' && report.result !== true) {
     report.status = 'FAIL'
+    report.phase = 'scenario'
     report.failure = 'Missing expense verification'
   }
   if (report.status === 'FAIL') process.exitCode = 1
