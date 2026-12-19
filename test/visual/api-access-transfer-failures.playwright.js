@@ -77,6 +77,11 @@ async (page, financeHeaders, roomFixture) => {
     await recovery.waitFor({ state: 'hidden' })
 
     const unrelatedCookies = (await other.context().storageState()).cookies
+    await other.emulateMedia({ reducedMotion: 'no-preference' })
+    let attempts = 0
+    other.on('request', request => {
+      if (request.url() === base + '/api/profile-access/redeem' && request.method() === 'POST') attempts++
+    })
     const redemption = await hold(other, '/api/profile-access/redeem', { loseResponse: true })
     const preview = other.waitForResponse(base + '/api/profile-access/preview')
     try { await other.goto(fresh) } catch { throw new Error('Recovery URL did not open') }
@@ -89,6 +94,8 @@ async (page, financeHeaders, roomFixture) => {
         await confirm.press('Enter')
         check(await redemption.received === 200, 'The real Worker redeemed the recovery link')
         await checkLockedNavigation(other, fresh)
+        await other.keyboard.press('Enter')
+        check(await confirm.isDisabled(), 'Repeated Enter during redemption leaves confirmation locked')
         await other.context().addCookies(unrelatedCookies)
       } finally {
         redemption.release()
@@ -99,7 +106,7 @@ async (page, financeHeaders, roomFixture) => {
       sessionCheck.release()
     }
     await other.getByRole('alert').filter({ hasText: 'Не вдалося підтвердити результат' }).waitFor()
-    check(redemption.statuses.length === 1, 'The committed redemption response was dropped without replay')
+    check(attempts === 1 && redemption.statuses.length === 1, 'The committed redemption response was dropped without replay')
     check(other.url() === base + '/', 'Uncertain redemption shows its outcome on the landing page and removes the fragment')
     check((await (await api(other, '/api/session')).json()).guestId === otherGuest, 'The unrelated device retained its original cookie')
     check((await api(owner, '/api/session')).status() === 401, 'The committed redemption revoked the earlier session')
@@ -112,7 +119,6 @@ async (page, financeHeaders, roomFixture) => {
     const lookup = role(other, 'button', 'Перевірити мої кімнати')
     check(await lookup.isEnabled() && await other.locator('main').getByText(/Не вдалося підтвердити результат/).isVisible(),
       'An uncertain redemption retains its explanation and a read-only check after the toast expires')
-    await other.emulateMedia({ reducedMotion: 'no-preference' })
     let sessionReads = 0
     const countSessionRead = request => {
       if (request.method() === 'GET' && request.url() === base + '/api/session') sessionReads++
