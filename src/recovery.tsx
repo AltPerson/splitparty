@@ -2,13 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useApiCopy, useCopy } from './language'
 import { ApiError, isAmbiguousWrite } from './api'
 import { identityApi } from './identity-api'
-import type { AccessCredential, AccessOptions } from './identity-api'
+import type { AccessCredential } from './identity-api'
 import type { AccessPurpose, AccessState } from '../domain/profile-access'
 import { guestSession } from './guest-session'
 import { Icon, Sheet } from './ui'
 import { ShareQr } from './share-qr'
 import { useRecoverySessionStatus } from './recovery-session-status'
 import { useNotifications } from './notifications'
+import { useAccessOptions } from './use-access-options'
 import { CopyButton } from './copy-button'
 
 const terminalNotes = {
@@ -31,17 +32,13 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
   const { begin } = useNotifications()
   const [mode, setMode] = useState<AccessPurpose>()
   const [credentials, setCredentials] = useState<Partial<Record<AccessPurpose, AccessCredential>>>({})
-  const [options, setOptions] = useState<AccessOptions>()
-  const [optionsError, setOptionsError] = useState(false)
-  const [retryingOptions, setRetryingOptions] = useState(false)
-  const [nextIssue, setNextIssue] = useState<Record<AccessPurpose, number>>({ connect: 0, transfer: 0 })
   const [now, setNow] = useState(Date.now)
+  const access = useAccessOptions({ guest, choosing: !mode, setNow })
+  const { options, atLimit, nextIssue } = access
   const [feedback, setFeedback] = useState<{ error: boolean; message: string }>()
   const [busy, setBusy] = useState(false)
   const writing = useRef(false)
   const generation = useRef(0)
-  const optionsRead = useRef<AbortController | undefined>(undefined)
-  const optionsRetryAt = useRef(0)
   const linkView = useRef<HTMLDivElement>(null)
   const modesView = useRef<HTMLDivElement>(null)
   const openedMode = useRef(false)
@@ -58,49 +55,6 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     }
   }, [mode])
 
-  const cancelOptionsRead = useCallback(() => {
-    optionsRead.current?.abort()
-    optionsRead.current = undefined
-    setRetryingOptions(false)
-  }, [])
-
-  const refreshOptions = useCallback(async (retry = false) => {
-    if (optionsRead.current || (optionsRetryAt.current > 0 && (!retry || Date.now() < optionsRetryAt.current)) ||
-      document.visibilityState !== 'visible' || !navigator.onLine) return
-    const request = new AbortController()
-    optionsRead.current = request
-    optionsRetryAt.current = 0
-    setRetryingOptions(retry)
-    setOptions(undefined)
-    setOptionsError(false)
-    try {
-      const next = await guestSession.scoped(guest, (actor) => identityApi.accessOptions(actor, request.signal), request.signal)
-      if (!request.signal.aborted) {
-        const time = Date.now()
-        setNow(time)
-        setOptions(next)
-        // Keep a countdown already in progress when revisiting the chooser.
-        setNextIssue((current) => ({
-          connect: current.connect > time ? current.connect : time + next.retryAfter.connect * 1000,
-          transfer: current.transfer > time ? current.transfer : time + next.retryAfter.transfer * 1000,
-        }))
-      }
-    } catch (error) {
-      if (!request.signal.aborted) {
-        if (error instanceof ApiError && error.status === 429) {
-          setNow(Date.now())
-          optionsRetryAt.current = error.retryAt ?? Date.now() + 60_000
-        }
-        setOptionsError(true)
-      }
-    } finally {
-      if (optionsRead.current === request) {
-        optionsRead.current = undefined
-        setRetryingOptions(false)
-      }
-    }
-  }, [guest])
-
   function clearCredential(state: Exclude<AccessState, 'pending'> | 'unavailable') {
     if (!mode) return
     if (linkView.current?.contains(document.activeElement) && document.activeElement !== regenerate.current) {
@@ -111,7 +65,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     if (state === 'consumed') {
       setFeedback(undefined)
       begin(guest)('sourceConnected')
-      void refreshOptions()
+      void access.refresh()
     } else setFeedback({ error: state === 'unavailable', message: copy(terminalNotes[state][0], terminalNotes[state][1]) })
   }
 
@@ -142,42 +96,17 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     return () => timers.forEach((timer) => window.clearTimeout(timer))
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Keep expiry tied to credentials and mode. The countdown recreates copy every second.
   }, [credentials, mode])
-  useLayoutEffect(() => {
-    if (mode) return
-    const refreshVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void refreshOptions()
-      } else {
-        cancelOptionsRead()
-        setOptions(undefined)
-        setOptionsError(optionsRetryAt.current > 0 || !navigator.onLine)
-      }
-    }
-    refreshVisible()
-    window.addEventListener('focus', refreshVisible)
-    window.addEventListener('online', refreshVisible)
-    window.addEventListener('offline', refreshVisible)
-    document.addEventListener('visibilitychange', refreshVisible)
-    return () => {
-      cancelOptionsRead()
-      window.removeEventListener('focus', refreshVisible)
-      window.removeEventListener('online', refreshVisible)
-      window.removeEventListener('offline', refreshVisible)
-      document.removeEventListener('visibilitychange', refreshVisible)
-    }
-  }, [cancelOptionsRead, mode, refreshOptions])
   useEffect(() => {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- Invalidate the latest generation, including writes started after this effect ran.
       generation.current++
-      cancelOptionsRead()
     }
-  }, [cancelOptionsRead, guest])
+  }, [guest])
 
   async function issue(purpose: AccessPurpose) {
     if (writing.current || Date.now() < nextIssue[purpose]) return
     status.stop()
-    cancelOptionsRead()
+    access.cancel()
     const operation = ++generation.current
     writing.current = true
     setMode(purpose)
@@ -189,7 +118,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       if (generation.current !== operation) return
       const time = Date.now()
       setNow(time)
-      setNextIssue((current) => ({ ...current, [purpose]: issued.expiresAt * 1000 }))
+      access.deferIssue(purpose, issued.expiresAt * 1000)
       if (issued.expiresAt * 1000 > time) setCredentials((current) => ({ ...current, [purpose]: issued }))
       else setFeedback({ error: false, message: copy(...terminalNotes.expired) })
     } catch (error) {
@@ -197,7 +126,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       if (error instanceof ApiError && error.status === 429) {
         setNow(Date.now())
         const retryAt = error.retryAt ?? Date.now() + 60_000
-        setNextIssue((current) => ({ ...current, [purpose]: retryAt }))
+        access.deferIssue(purpose, retryAt)
         if (error.code !== 'profile_access_cooldown') setFeedback({ error: true, message: apiMessage(error) })
         return
       }
@@ -205,7 +134,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       setFeedback({ error: true, message: ambiguous ? copy("Не вдалося підтвердити створення посилання. Якщо його створено, воно діє до хвилини.", "Could not confirm link creation. If it was created, it expires within a minute.") :
         error instanceof ApiError && error.code === 'active_session_limit'
           ? copy("Досягнуто ліміту сесій. Вибери перенесення доступу.", "The session limit has been reached. Choose to transfer access.") : apiMessage(error) })
-      void refreshOptions()
+      void access.refresh()
     } finally {
       writing.current = false
       if (generation.current === operation) setBusy(false)
@@ -213,7 +142,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
   }
 
   function openMode(purpose: AccessPurpose) {
-    if (writing.current || (purpose === 'connect' && (optionsRead.current || !options || atLimit))) return
+    if (writing.current || (purpose === 'connect' && !access.canConnect())) return
     const time = Date.now()
     setNow(time)
     setMode(purpose)
@@ -226,7 +155,7 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
   const remaining = mode ? Math.max(0, Math.ceil((nextIssue[mode] - now) / 1000)) : 0
   const countdown = String(Math.floor(remaining / 60)) + ':' + String(remaining % 60).padStart(2, '0')
   const showLink = credential && credential.expiresAt * 1000 > now
-  const atLimit = options && options.activeSessions >= options.maxActiveSessions
+  const retryingOptions = access.status === 'retrying'
   const title = mode ? copy(modeTitle[mode][0], modeTitle[mode][1]) : copy('Доступ до профілю', 'Profile access')
   const content = mode ? <div className="form-stack profile-access-link" role="region" aria-label={title}
     tabIndex={-1} ref={linkView}>
@@ -249,20 +178,19 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
     <button type="button" className="button quiet profile-access-back" disabled={busy}
       onClick={() => {
         status.stop()
-        cancelOptionsRead()
+        access.discardSnapshot()
         generation.current++
-        setOptions(undefined)
         setMode(undefined)
         setFeedback(undefined)
       }}>
       <Icon name="back" size={16} /> {copy("До способів доступу", "Back to access options")}
     </button>
   </div> : <div className="form-stack profile-access-options" ref={modesView}>
-    {atLimit && <p role="status" className="muted profile-access-count">
+    {options && atLimit && <p role="status" className="muted profile-access-count">
       {options.activeSessions}/{options.maxActiveSessions} {copy("сесії", "sessions")}
     </p>}
-    {optionsError && <p role="alert">{copy("Не вдалося перевірити активні сесії.", "Could not check active sessions.")}</p>}
-    {!options && !optionsError && !retryingOptions && <p role="status" className="muted">{copy("Перевіряємо активні сесії…", "Checking active sessions…")}</p>}
+    {access.status === 'failed' && <p role="alert">{copy("Не вдалося перевірити активні сесії.", "Could not check active sessions.")}</p>}
+    {access.status === 'checking' && <p role="status" className="muted">{copy("Перевіряємо активні сесії…", "Checking active sessions…")}</p>}
     <button type="button" className="profile-access-option" disabled={!options || Boolean(atLimit)}
       onClick={() => openMode('connect')}>
       <span className="profile-access-icon"><Icon name="devices" /></span>
@@ -279,8 +207,8 @@ export function RecoveryDialog({ guest, onClose, onSessionLost, qrVisible, onQrV
       </span>
       <Icon name="chevron" size={17} />
     </button>
-    {(optionsError || retryingOptions) && <button type="button" className="button quiet" disabled={retryingOptions || now < optionsRetryAt.current}
-      aria-busy={retryingOptions || undefined} onClick={() => void refreshOptions(true)}>{copy("Оновити стан сесій", "Refresh session status")}</button>}
+    {(access.status === 'failed' || retryingOptions) && <button type="button" className="button quiet" disabled={retryingOptions || now < access.retryAt}
+      aria-busy={retryingOptions || undefined} onClick={() => void access.refresh('retry')}>{copy("Оновити стан сесій", "Refresh session status")}</button>}
   </div>
   return <Sheet key={mode ?? 'options'} title={title}
     onClose={onClose} onDismiss={status.stop} closingDisabled={busy}>
