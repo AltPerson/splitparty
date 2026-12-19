@@ -232,7 +232,8 @@ function Application() {
     {notice}
   </>
   return <><QueryClientProvider client={queryClient}>
-    <LiveRoutes recovering={target.kind === 'recovery'} reportFailure={reportFailure}
+    {/* Private entry discards the previous guest's dialogs, even if preview returns to the same guest. */}
+    <LiveRoutes key={target.kind} recovering={target.kind === 'recovery'} reportFailure={reportFailure}
       landingProblem={problem?.valid() ? problem : undefined}
       onSessionLost={() => reportFailure({
         reason: notificationMessage('sourceEnded', language), recovery: 'check-rooms',
