@@ -1,6 +1,5 @@
-import { lazy, StrictMode, Suspense, useCallback, useMemo, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { BrowserRouter, useLocation, useNavigate } from 'react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
 import { guestSession, queryClient } from './guest-session'
@@ -26,28 +25,23 @@ const GuideNotice = lazy(() => import('./guide').then(({ GuideNotice }) => ({ de
 const footerNotices = { guide: GuideNotice, privacy: PrivacyNotice, terms: TermsNotice }
 const demoModes = new Set(['home', 'preview', 'walkthrough', 'welcome', 'join', 'participants', 'expenses',
   'debts', 'settlements', 'recovery', 'loading', 'error', 'empty', 'closed', 'receivable', 'examples'])
-type View = Pick<Location, 'pathname' | 'hash'>
+const locationView = () => ({ pathname: location.pathname, hash: location.hash })
 type FooterNotice = keyof typeof footerNotices
 
 function isFooterNotice(notice: unknown): notice is FooterNotice {
   return notice === 'guide' || notice === 'privacy' || notice === 'terms'
 }
 
-// Match raw paths before any router decoding, both at bootstrap and during navigation.
-function destination({ pathname, hash }: View) {
-  if (pathname === '/connect' || pathname === '/recover') return { kind: 'recovery' } as const
-  if (pathname === '/') {
-    const fragment = hash.slice(1)
-    if (isFooterNotice(fragment)) return { kind: 'notice', notice: fragment } as const
-    if (demoModes.has(fragment.split('/')[0])) return { kind: 'demo' } as const
-  }
-  return { kind: 'live' } as const
+function directNotice({ pathname, hash }: ReturnType<typeof locationView>): FooterNotice | null {
+  const notice = hash.slice(1)
+  return pathname === '/' && isFooterNotice(notice) ? notice : null
 }
 
-function contextualNotice(state: unknown): FooterNotice | null {
-  if (!state || typeof state !== 'object') return null
-  if ('legalNotice' in state && isFooterNotice(state.legalNotice)) return state.legalNotice
-  return 'privacyNotice' in state && state.privacyNotice === true ? 'privacy' : null
+function noticeFromHistory(): FooterNotice | null {
+  const notice = history.state?.legalNotice
+  if (isFooterNotice(notice)) return notice
+  // Keep existing Privacy history entries usable after an upgrade.
+  return history.state?.privacyNotice === true ? 'privacy' : null
 }
 
 function followLink(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -59,37 +53,36 @@ function followLink(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
 function Routes() {
   const language = useLanguage()
   const copy = useCopy()
-  const entry = useLocation()
-  const go = useNavigate()
-  const { pathname, hash } = entry
-  const view = useMemo(() => ({ pathname, hash }), [pathname, hash])
-  const target = destination(view)
-  const direct = target.kind === 'notice'
-  // Older tabs wrote notice state directly, before the router owned history.
-  const activeNotice = direct ? target.notice : contextualNotice(entry.state ?? history.state)
+  const [view, setView] = useState(locationView)
+  const [contextualNotice, setContextualNotice] = useState(noticeFromHistory)
+  const direct = directNotice(view)
+  const activeNotice = direct ?? contextualNotice
   const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLElement | null>>>({})
   const previousNotice = useRef<FooterNotice | null>(null)
   const noticeDismissal = useRef<{ next?: FooterNotice } | null>(null)
-  const current = useRef<View | null>(view)
+  const current = useRef(view)
   const handoff = useRef<(() => void) | undefined>(undefined)
   const [problem, setProblem] = useState<LandingProblem>()
   const { begin, invalidate, scope } = useNotifications()
   const showNotice = useCallback((legalNotice: FooterNotice) => {
-    void go({ pathname, search: entry.search, hash }, { state: { legalNotice } })
-  }, [go, pathname, entry.search, hash])
-  const resetFeedback = useCallback(() => {
+    history.pushState({ legalNotice }, '')
+    setContextualNotice(legalNotice)
+  }, [])
+  const sync = useCallback(() => {
     invalidate()
     handoff.current = undefined
     setProblem(undefined)
+    current.current = locationView()
+    setView(current.current)
   }, [invalidate])
   const navigate = useCallback((path: string, replace?: boolean) => {
-    void go(path, { replace })
-    // Bind new feedback immediately, before the next render or another async completion.
-    current.current = null
-    resetFeedback()
+    if (replace) history.replaceState(null, '', path)
+    else history.pushState(null, '', path)
+    setContextualNotice(null)
+    sync()
     window.scrollTo(0, 0)
     document.querySelector('.room-landing')?.scrollTo(0, 0)
-  }, [go, resetFeedback])
+  }, [sync])
   const navigateCurrent = (destination: string) => {
     if (current.current !== view || location.pathname !== view.pathname || location.hash !== view.hash) return false
     navigate(destination, true)
@@ -142,19 +135,10 @@ function Routes() {
     setProblem(landingProblem)
   }
   useLayoutEffect(() => {
-    const next = noticeDismissal.current?.next
-    noticeDismissal.current = null
-    if (current.current === view) {
-      if (next) showNotice(next)
-      return
-    }
-    // Back, Forward and native fragment links have no programmatic handoff.
-    if (current.current) resetFeedback()
-    current.current = view
     const publish = handoff.current
     handoff.current = undefined
     publish?.()
-  }, [entry, view, showNotice, resetFeedback])
+  }, [view])
   useLayoutEffect(() => {
     if (!problem) return
     const removeObsolete = () => {
@@ -165,6 +149,22 @@ function Routes() {
       if (query.queryKey[0] === guestSession.options.queryKey[0]) removeObsolete()
     })
   }, [problem])
+  useEffect(() => {
+    const syncHistory = () => {
+      const next = noticeDismissal.current?.next
+      noticeDismissal.current = null
+      const changedView = location.pathname !== current.current.pathname || location.hash !== current.current.hash
+      if (next && !changedView) showNotice(next)
+      else setContextualNotice(noticeFromHistory())
+      if (changedView) sync()
+    }
+    window.addEventListener('popstate', syncHistory)
+    window.addEventListener('hashchange', syncHistory)
+    return () => {
+      window.removeEventListener('popstate', syncHistory)
+      window.removeEventListener('hashchange', syncHistory)
+    }
+  }, [showNotice, sync])
   useLayoutEffect(() => {
     const closed = previousNotice.current
     previousNotice.current = activeNotice
@@ -174,12 +174,10 @@ function Routes() {
   const notice = Notice && <Suspense fallback={null}>
     <Notice onClose={() => {
       if (direct) navigate('/', true)
-      else if (history.length === 1) {
-        // A restored notice may have no previous history entry.
-        void go({ pathname, search: entry.search, hash }, { replace: true })
-      } else {
+      else {
         noticeDismissal.current = {}
-        void go(-1)
+        setContextualNotice(null)
+        history.back()
       }
     }} />
   </Suspense>
@@ -212,13 +210,13 @@ function Routes() {
       <FooterLanguage><Icon name="globe" size={19} /></FooterLanguage>
     </div>
   </footer>
-  if (target.kind === 'demo') return <>
+  if (view.pathname === '/' && demoModes.has(view.hash.slice(1).split('/')[0])) return <>
     <Suspense fallback={null}><DemoApp
       onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
     {footer}
     {notice}
   </>
-  const recovering = target.kind === 'recovery'
+  const recovering = view.pathname === '/recover' || view.pathname === '/connect'
   const app = <RealApp pathname={recovering ? '/' : view.pathname} hash={recovering ? '' : view.hash} recovering={recovering}
     onSessionLost={() => reportFailure({
       reason: notificationMessage('sourceEnded', language), recovery: 'check-rooms',
@@ -234,14 +232,15 @@ function Routes() {
   </QueryClientProvider>{footer}{notice}</>
 }
 
-if (destination(location).kind === 'live') void guestSession.openDocument().catch(() => undefined)
+const initialView = locationView()
+const opensLiveApp = !directNotice(initialView) && initialView.pathname !== '/connect' && initialView.pathname !== '/recover' &&
+  !(initialView.pathname === '/' && demoModes.has(initialView.hash.slice(1).split('/')[0]))
+if (opensLiveApp) void guestSession.openDocument().catch(() => undefined)
 
 createRoot(root).render(
   <StrictMode>
     <LanguageProvider>
-      <NotificationProvider>
-        <BrowserRouter useTransitions={false}><Routes /></BrowserRouter>
-      </NotificationProvider>
+      <NotificationProvider><Routes /></NotificationProvider>
     </LanguageProvider>
   </StrictMode>,
 )
