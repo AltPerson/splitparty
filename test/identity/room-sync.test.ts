@@ -9,9 +9,10 @@ import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settle
 import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { addUnclaimed, changeMembership, claimProfile, deleteRoom, invitationNameConflict, issueProfileInvite, joinAsNew,
+import { addUnclaimed, changeMembership, claimProfile, invitationNameConflict, issueProfileInvite, joinAsNew,
   redeemProfileInvite, removeProfile, renameProfile, renameRoom, restoreMembership } from '../../worker/room-store'
 import type { Session } from '../../worker/room-store'
+import { beginRoomDeletion } from '../../worker/rooms/delete-room.store'
 import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
 import type { CreateRoomInput } from '../../worker/rooms/create-room.store'
@@ -377,10 +378,14 @@ function requestDeletion(method: 'GET' | 'POST', roomSync: DurableObjectNamespac
 it('keeps deletion committed when cleanup fails and lets the organizer resume it', async () => {
   const { roomSync, idFromName, notify } = notificationFixture()
   const { hooks, executedSql, db, room } = fixture
+  let cleanupFailed = false
   hooks.beforeFirst = async sql => {
-    if (sql.includes('INSERT INTO room_cleanup')) throw new Error('Cleanup unavailable')
+    if (!sql.includes('INSERT INTO room_cleanup')) return
+    cleanupFailed = true
+    throw new Error('Cleanup unavailable')
   }
   const accepted = await requestDeletion('POST', roomSync)
+  expect(cleanupFailed).toBe(true)
   expect(accepted.status).toBe(202)
   expect(await accepted.json()).toEqual({ purgePending: true })
   expect(await getRoomSync(db, room.id)).toBeNull()
@@ -421,7 +426,7 @@ it('invalidates deletion once despite grant revocation and ignores physical clea
   await changeMembership(f.db, f.room.id, f.owner, 'kick', 0, f.roster(), f.member.id, 0)
   await changeMembership(f.db, f.room.id, f.owner, 'grant', 0, f.roster(), f.member.id, 1)
   const before = f.revision()
-  expect(await deleteRoom(f.db, f.room.id, f.owner, f.now)).not.toBeNull()
+  expect(await beginRoomDeletion(f.db, f.room.id, f.owner, f.now)).toBe('accepted')
   expect(f.revision()).toBe(before + 1)
   expect(await getRoomSync(f.db, f.room.id)).toBeNull()
   expect(await validateRoomSubscribers(f.db, f.room.id, [f.owner, f.memberSession])).toEqual([])
