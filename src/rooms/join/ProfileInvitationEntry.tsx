@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, invitationTokenPattern, isAmbiguousWrite } from '../../api'
@@ -10,18 +11,17 @@ import { Sheet } from '../../ui'
 import { previewProfileInvitation, redeemProfileInvitation } from '../api/join-room'
 import type { ProfileInvitationPreview } from '../api/join-room'
 import { roomPath } from '../navigation'
-import type { Navigate } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
 
 type ProfileInvitationProps = {
   token: string
-  navigate: Navigate
   currentGuest: string | null | undefined
   background: ReactNode
   reportFailure: ReportFailure
 }
 
-export function ProfileInvitationEntry({ token, navigate, currentGuest, background, reportFailure }: ProfileInvitationProps) {
+export function ProfileInvitationEntry({ token, currentGuest, background, reportFailure }: ProfileInvitationProps) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const [draft, setDraft] = useState<{ guest: string; preview: ProfileInvitationPreview }>()
@@ -36,7 +36,7 @@ export function ProfileInvitationEntry({ token, navigate, currentGuest, backgrou
   }
 
   const reconciliation = useEntryReconciliation(
-    room => matchesInvitation({ roomId: room.id, participantId: room.participantId }), navigate,
+    room => matchesInvitation({ roomId: room.id, participantId: room.participantId }),
   )
 
   useEffect(() => {
@@ -71,7 +71,7 @@ export function ProfileInvitationEntry({ token, navigate, currentGuest, backgrou
 
       // Leaving the route suppresses navigation but the guest's rooms still changed.
       void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-      if (sameRoute() && sameGuest()) navigate(roomPath(receipt.roomId), true)
+      if (sameRoute() && sameGuest()) void navigate(roomPath(receipt.roomId), { replace: true })
     } catch (failure) {
       if (!sameRoute() || !sameGuest()) return
       if (isAmbiguousWrite(failure)) await reconciliation.reconcile(guest)
@@ -100,7 +100,7 @@ export function ProfileInvitationEntry({ token, navigate, currentGuest, backgrou
 
   return <>
     {background}
-    <Sheet title={copy('Приєднатися до кімнати', 'Join a room')} blurBackdrop closingDisabled={submitting} onClose={() => navigate('/', true)}>
+    <Sheet title={copy('Приєднатися до кімнати', 'Join a room')} blurBackdrop closingDisabled={submitting} onClose={() => void navigate('/', { replace: true })}>
       {(close) => <JoinPreviewLayout room={{ name: preview.room.name, finalized: preview.finalized }}>
         <JoinRoster count={preview.claimedCount}>
           <ul className="join-names" role="list">

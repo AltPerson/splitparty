@@ -5,7 +5,6 @@ import { useCopy } from '../language'
 import { QueryProblem, useRetryPending } from '../route-failure'
 import type { LandingProblem } from '../route-failure'
 import { membershipOptions } from './memberships'
-import type { Navigate } from './navigation'
 import { FormerRooms, Memberships } from './RoomLists'
 
 export function useGuestRooms({ pathname, hasLanding, recovering }: {
@@ -34,10 +33,9 @@ export function useGuestRooms({ pathname, hasLanding, recovering }: {
   return { session, verifiedGuest, memberships, verifiedRooms, recovering }
 }
 
-export function LandingRooms({ state, problem, navigate, focus }: {
+export function LandingRooms({ state, problem, focus }: {
   state: ReturnType<typeof useGuestRooms>
   problem?: LandingProblem
-  navigate: Navigate
   focus: boolean
 }) {
   const { session, verifiedGuest: guest, memberships, verifiedRooms, recovering } = state
@@ -70,7 +68,7 @@ export function LandingRooms({ state, problem, navigate, focus }: {
       </p>
     }
     if (!verifiedRooms.length) return null
-    return <Memberships rooms={verifiedRooms} focus={focus} guest={guest} navigate={navigate} />
+    return <Memberships rooms={verifiedRooms} focus={focus} guest={guest} />
   }
 
   return <>
@@ -83,6 +81,6 @@ export function LandingRooms({ state, problem, navigate, focus }: {
         onClick={() => void checkLandingRooms()}>{copy('Перевірити мої кімнати', 'Check my rooms')}</button>}
     </section>}
     {currentRooms()}
-    {guest && <FormerRooms guest={guest} navigate={navigate} />}
+    {guest && <FormerRooms guest={guest} />}
   </>
 }

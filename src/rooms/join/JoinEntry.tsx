@@ -6,7 +6,6 @@ import { useCopy } from '../../language'
 import { rateLimitDeadline, RouteFailure } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { roomPath } from '../navigation'
-import type { Navigate } from '../navigation'
 import { JoinRoom, openInvitation } from './JoinRoom'
 import type { JoinDraft } from './JoinRoom'
 import { LinkEntry } from './LinkEntry'
@@ -55,7 +54,6 @@ export function JoinEntry({ hash, codeEntry, currentGuest, ...shared }: {
   hash: string
   codeEntry: CodeEntry
   currentGuest: string | null | undefined
-  navigate: Navigate
   background: ReactNode
   reportFailure: ReportFailure
 }) {

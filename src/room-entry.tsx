@@ -1,3 +1,4 @@
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { formatRoomCode, normalizeRoomCode } from '../domain/room-codes'
@@ -12,9 +13,9 @@ import { localizedInvitationUrl } from './api'
 type EntryFailure = ({ error: string } | { apiError: unknown }) & { retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
 
-export function Landing({ findRoom, navigate, memberships, creationUnavailable, creationLimits, canCreate = true }: {
+export function Landing({ findRoom, demo = false, memberships, creationUnavailable, creationLimits, canCreate = true }: {
   findRoom: (code: string, signal: AbortSignal) => EntryAttempt | Promise<EntryAttempt>
-  navigate?: (href: string) => void
+  demo?: boolean
   memberships?: ReactNode
   creationUnavailable?: { label: string; description: string }
   creationLimits?: ReactNode
@@ -31,7 +32,8 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
   const pending = useRef<AbortController | null>(null)
   const [retryAt, setRetryAt] = useState(0)
   const creationReasonId = useId()
-  const demo = !navigate
+  const navigate = useNavigate()
+  const { search } = useLocation()
 
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
@@ -59,8 +61,7 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
       const result = await findRoom(code, request.signal)
       if (request.signal.aborted) return
       if ('href' in result) {
-        if (navigate) navigate(result.href)
-        else window.location.hash = result.href
+        void navigate(demo ? { search, hash: result.href } : result.href)
       } else {
         setFailure(result)
         setRetryAt(result.retryAt ?? 0)
@@ -88,12 +89,8 @@ export function Landing({ findRoom, navigate, memberships, creationUnavailable, 
             <Icon name="lock" size={16} /> {creationUnavailable.label}
           </button>
           <p className="sr-only" id={creationReasonId} role="status">{creationUnavailable.description}</p>
-        </> : <a className="button primary" href={demo ? '#walkthrough/start' : '/create'}
-          aria-haspopup={demo ? undefined : 'dialog'} onClick={(event) => {
-          if (!navigate || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-          event.preventDefault()
-          navigate('/create')
-        }}>{copy('Створити кімнату', 'Create a room')}</a>}
+        </> : <Link className="button primary" to={demo ? { search, hash: '#walkthrough/start' } : '/create'}
+          aria-haspopup={demo ? undefined : 'dialog'}>{copy('Створити кімнату', 'Create a room')}</Link>}
         <div className="entry-divider">{copy('або', 'or')}</div>
       </>}
       <form className="form-stack" onSubmit={submit}>
@@ -140,7 +137,7 @@ export function InvitationContent({ code, href, guest, demo = false }: { code: s
       <CopyButton value={formatted} label={copy("Скопіювати код", "Copy code")} target="код" guest={guest} primary />
       <CopyButton value={url} label={copy("Скопіювати посилання", "Copy link")} target="посилання" guest={guest} />
     </div>
-    {demo && <a className="button navigation-action" href={href}><Icon name="link" /> {copy("Відкрити демо-запрошення", "Open demo invitation")} <Icon name="chevron" size={16} /></a>}
+    {demo && <Link className="button navigation-action" to={href}><Icon name="link" /> {copy("Відкрити демо-запрошення", "Open demo invitation")} <Icon name="chevron" size={16} /></Link>}
     {demo && <p className="muted">{copy("Це демо працює лише в цій вкладці.", "This demo works in this tab only.")}</p>}
   </div>
 }

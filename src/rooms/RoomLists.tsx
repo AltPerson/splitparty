@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router'
 import { useEffect, useRef } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { formerRoomsKey, guestSession } from '../guest-session'
@@ -8,13 +9,11 @@ import { Icon } from '../ui'
 import { listFormerRooms } from './api/room-lists'
 import type { FormerRoom, FormerRoomPage, ListedMembership } from './api/room-lists'
 import { MembershipControl } from './MembershipControl'
-import { financePath, navigateLink, returnPath, roomPath } from './navigation'
-import type { Navigate } from './navigation'
+import { financePath, recordRoomActivity, returnPath, roomPath } from './navigation'
 import { DeleteRoomButton } from './RoomDeletion'
 
 interface RoomListProps {
   guest: string
-  navigate: Navigate
 }
 
 interface MembershipsProps extends RoomListProps {
@@ -22,7 +21,8 @@ interface MembershipsProps extends RoomListProps {
   focus: boolean
 }
 
-export function Memberships({ rooms, focus, guest, navigate }: MembershipsProps) {
+export function Memberships({ rooms, focus, guest }: MembershipsProps) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -46,13 +46,13 @@ export function Memberships({ rooms, focus, guest, navigate }: MembershipsProps)
         </div>
         <RoomParticipantIcons count={room.participantCount} names={room.participantPreview} />
         <div className="membership-actions">
-          <a className="icon-button membership-enter" onClick={navigateLink(navigate)} href={roomPath(room.id)} title={copy('Увійти до кімнати', 'Enter room')}
+          <Link className="icon-button membership-enter" onClick={recordRoomActivity} to={roomPath(room.id)} title={copy('Увійти до кімнати', 'Enter room')}
             aria-label={copy(`Увійти до кімнати: ${room.name}`, `Enter room: ${room.name}`)} aria-describedby={`membership-status-${room.id}`}>
             <Icon name="enter" />
-          </a>
+          </Link>
           <DeleteRoomButton room={room} />
           <MembershipControl guest={guest} room={room} finished={(action, unfinished) => {
-            if (action === 'leave' && unfinished) navigate(financePath(room.id))
+            if (action === 'leave' && unfinished) void navigate(financePath(room.id))
             else heading.current?.focus({ preventScroll: true })
           }} />
         </div>
@@ -80,7 +80,7 @@ function useFormerRooms(guest: string) {
   return query
 }
 
-export function FormerRooms({ guest, navigate }: RoomListProps) {
+export function FormerRooms({ guest }: RoomListProps) {
   const copy = useCopy()
   const query = useFormerRooms(guest)
   if (query.isError) return <QueryProblem error={query.error} retry={() => void query.refetch()} busy={query.isFetching} />
@@ -104,17 +104,17 @@ export function FormerRooms({ guest, navigate }: RoomListProps) {
         </div>
         {participantCount !== undefined && <RoomParticipantIcons count={participantCount} names={participantPreview} />}
         <div className="membership-actions">
-          <a className="icon-button former-room-calculations" href={financePath(id)} onClick={navigateLink(navigate)}
+          <Link className="icon-button former-room-calculations" to={financePath(id)} onClick={recordRoomActivity}
             title={copy('Переглянути розрахунки', 'View balances')}
             aria-label={copy(`Переглянути розрахунки: ${name}`, `View balances: ${name}`)}>
             <Icon name="wallet" />
-          </a>
-          {canReturn && <a className="icon-button membership-enter" href={returnPath(id)} onClick={navigateLink(navigate)}
+          </Link>
+          {canReturn && <Link className="icon-button membership-enter" to={returnPath(id)} onClick={recordRoomActivity}
             title={copy('Повернутися до кімнати', 'Return to room')}
             aria-label={copy(`Повернутися до кімнати: ${name}`, `Return to room: ${name}`)}
             aria-haspopup="dialog">
             <Icon name="enter" />
-          </a>}
+          </Link>}
         </div>
       </li>)}
     </ul>

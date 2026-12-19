@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../../domain/room-capacity'
@@ -19,8 +20,7 @@ import { RoomSyncNotice, useRoomSync } from '../use-room-sync'
 import { AddRoomPerson } from './FreeProfiles'
 import type { RoomAction } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'
-import { financePath, navigateLink } from './navigation'
-import type { Navigate } from './navigation'
+import { financePath, recordRoomActivity } from './navigation'
 import { roomChildQueries } from './overview/load-room-overview'
 import { useRoomOverview } from './overview/use-room-overview'
 import { RoomExpiryBadge } from './RoomClock'
@@ -30,10 +30,11 @@ import { RoomPeople } from './RoomPeople'
 import { roomAccessFailure } from './room-access'
 import { useRoomName } from './use-room-name'
 
-export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, reportFailure, navigate }: {
+export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, reportFailure }: {
   id: string; guest: string | null; sessionPending: boolean; sessionError: unknown
-  onSessionLost: () => void; reportFailure: ReportFailure; navigate: Navigate
+  onSessionLost: () => void; reportFailure: ReportFailure
 }) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const mounted = useMounted()
   const [leavingGuest, setLeavingGuest] = useState<string>()
@@ -48,7 +49,7 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
       const current = queryClient.getQueryData<RoomDetails>(roomKey(actor, id))
       if (current && !sameRoomViewer(departing, current.room)) return
       if (unfinished !== undefined && sameGuest() && window.location.href === href) {
-        navigate(unfinished ? financePath(id) : '/', true)
+        void navigate(unfinished ? financePath(id) : '/', { replace: true })
       }
     }
   }
@@ -73,7 +74,7 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
     <div inert={showLoadingPrompt}><RealHeader room /><RoomSkeleton /></div>
     {showLoadingPrompt
       ? <LoadingPrompt title={copy("Відкриваємо кімнату", "Opening room")} status={sessionPending ? copy("Перевіряємо сесію…", "Checking your session…") : copy("Завантажуємо кімнату…", "Loading room…")}
-        icon="lock" cancel={() => navigate('/', true)} />
+        icon="lock" cancel={() => void navigate('/', { replace: true })} />
       : <p className="sr-only" role="status">{copy("Відкриваємо кімнату…", "Opening room…")}</p>}
   </>
   if (!guest || !query.data || failure) {
@@ -84,7 +85,7 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
       presentation={error instanceof ApiError && error.code === 'room_not_found' ? 'error-toast' : undefined} />
   }
   return <RoomShell key={overview.scope} guest={guest} data={query.data} overview={overview}
-    sync={sync} navigate={navigate} refreshOnWake={refreshOnWake}
+    sync={sync} refreshOnWake={refreshOnWake}
     leaveControl={<MembershipControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
     transfer={transfer} setTransfer={open => setTransferGuest(open ? guest : undefined)}
     onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible}
@@ -129,7 +130,6 @@ type RoomShellProps = {
   overview: ReturnType<typeof useRoomOverview>
   sync: ReturnType<typeof useRoomSync>
   refreshOnWake: boolean
-  navigate: Navigate
   leaveControl: ReactNode
   transfer: boolean
   setTransfer: (open: boolean) => void
@@ -140,7 +140,7 @@ type RoomShellProps = {
 
 // The viewer key resets dialog state without losing the route's pending leave.
 function RoomShell({
-  guest, data, overview, sync, refreshOnWake, navigate, leaveControl,
+  guest, data, overview, sync, refreshOnWake, leaveControl,
   transfer, setTransfer, onSessionLost, qrVisible, onQrVisible,
 }: RoomShellProps) {
   const { query, readError, refresh, roomReadVersion } = overview
@@ -183,7 +183,7 @@ function RoomShell({
 
   return <RoomCurrencyContext.Provider value={room.currency ?? defaultRoomCurrency}>
     <RealHeader room actions={<div className="live-room-top-actions">
-      <a className="icon-button" onClick={navigateLink(navigate)} href="/#my-rooms" aria-label={copy('До моїх кімнат', 'Back to my rooms')} title={copy('До моїх кімнат', 'Back to my rooms')}><Icon name="back" /></a>
+      <Link className="icon-button" onClick={recordRoomActivity} to="/#my-rooms" aria-label={copy('До моїх кімнат', 'Back to my rooms')} title={copy('До моїх кімнат', 'Back to my rooms')}><Icon name="back" /></Link>
       <button ref={profileAccessButton} className="icon-button profile-access-trigger" type="button"
         aria-label={copy("Доступ до профілю", "Profile access")} title={copy("Доступ до профілю", "Profile access")} aria-haspopup="dialog"
         onClick={() => { setDialog(null); setTransfer(true) }}>
