@@ -63,6 +63,16 @@ async (page) => {
 
     await actor.goto(base)
     await enterCode()
+    // Leave the code flow without a reload. Back must not reopen the previous preview.
+    await actor.evaluate(() => {
+      globalThis.history.pushState(null, '', '/create')
+      globalThis.dispatchEvent(new globalThis.PopStateEvent('popstate'))
+    })
+    await role(actor, 'dialog', 'Створити кімнату').waitFor()
+    await actor.goBack()
+    await actor.getByRole('alert').filter({ hasText: 'Відкрий запрошення або введи код кімнати' }).waitFor()
+    await actor.waitForURL(base + '/')
+    await enterCode()
     await name.fill('Старий гість')
     await switchGuest(actor, replacement)
     await actor.waitForURL(base + '/')

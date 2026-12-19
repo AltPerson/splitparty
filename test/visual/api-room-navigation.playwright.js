@@ -21,6 +21,28 @@ async (page, financeHeaders) => {
   try {
     const [owner, member, device, outside] = await Promise.all([context(), context(), context(), context()])
     for (const tab of [owner, member, outside]) await request(tab, '/api/session', 201, 'POST')
+    // Opening a sheet over Home must keep the same input and list observers mounted.
+    let formerReads = 0
+    const countFormer = request => {
+      if (request.url() === base + '/api/rooms/former') formerReads++
+    }
+    outside.on('request', countFormer)
+    const initialList = outside.waitForResponse(response => response.url() === base + '/api/rooms/former')
+    await outside.goto(base)
+    await initialList
+    const codeField = role(outside, 'textbox', 'Є код кімнати?')
+    await codeField.fill('ABCD')
+    await role(outside, 'link', 'Створити кімнату').click()
+    const create = role(outside, 'dialog', 'Створити кімнату')
+    await create.waitFor()
+    await outside.keyboard.press('Escape')
+    await create.waitFor({ state: 'detached' })
+    await outside.waitForURL(base + '/')
+    await focus(outside, role(outside, 'heading', 'Спільні витрати з друзями'))
+    check(await codeField.inputValue() === 'ABCD' && formerReads === 1,
+      'Closing Create preserved the unfinished code and did not remount former rooms')
+    outside.off('request', countFormer)
+
     const name = 'Вихідні в Карпатах'
     const { room, joinCode } = await request(owner, '/api/rooms', 201, 'POST', { name, displayName: 'Влад' })
     const joined = await request(member, '/api/invitations/join', 201, 'POST', { code: joinCode, displayName: 'Мая' })
@@ -66,6 +88,15 @@ async (page, financeHeaders) => {
     await role(owner, 'button', 'Видалити кімнату').waitFor()
     owner.off('request', observeActivity)
     check(activity.length === 1 && guestId && activity[0] === guestId, 'Keyboard navigation records one guest-bound activity read')
+
+    activity.length = 0
+    owner.on('request', observeActivity)
+    const document = owner.waitForRequest(request => request.isNavigationRequest() && request.url() === base + '/')
+    await owner.locator('.brand').click()
+    await document
+    await enterRoom.waitFor()
+    owner.off('request', observeActivity)
+    check(activity.length === 1, 'Brand navigation renews the document session once')
 
     await owner.goto(url)
     const deleteRoom = role(owner, 'button', 'Видалити кімнату')
@@ -231,6 +262,7 @@ async (page, financeHeaders) => {
       await tab.goto(roomUrl + '/settlements')
       const calculations = role(tab, 'dialog', 'Мої розрахунки')
       await role(calculations, 'heading', 'Ще немає підтверджених сум').waitFor()
+      await tab.locator('main#main.room-landing').waitFor({ state: 'attached' })
       const guidance = pending ? 'Є витрати з твоєю участю, які ще не порахували.'
         : 'Розрахунки з’являться після підтвердження витрат організатором.'
       await calculations.getByText(guidance, { exact: true }).waitFor()

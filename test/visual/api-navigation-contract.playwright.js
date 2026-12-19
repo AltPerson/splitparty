@@ -47,7 +47,7 @@ async (page) => {
   }
   try {
     for (const path of ['/JOIN', '/join/', '/RECOVER', '/connect/', '/create/', '/rooms/' + id + '/',
-      '/unrecognized']) {
+      '/rooms/not-an-id', '/rooms/not-an-id/settlements', '/rooms/' + id + '/settlements/', '/unrecognized']) {
       await open(path + '#' + token)
       await tab.locator('.notification[data-tone="error"]').filter({ hasText: 'Сторінку не знайдено' }).waitFor()
       await tab.waitForURL(origin + '/')
@@ -120,6 +120,14 @@ async (page) => {
     check(await restored.evaluate(() => globalThis.history.length === 1), 'Expected no Back destination')
     await restored.keyboard.press('Escape')
     await restored.locator('dialog').waitFor({ state: 'detached', timeout: 5000 })
+    await restored.locator('.footer-utilities button[aria-label="Умови використання"]').click()
+    const terms = restored.getByRole('dialog', { name: 'Умови використання', exact: true })
+    await terms.waitFor({ timeout: 2500 })
+    await restored.keyboard.press('Escape')
+    await restored.locator('dialog').waitFor({ state: 'detached' })
+    await restored.reload()
+    await restored.locator('.footer-utilities').waitFor()
+    check(await restored.locator('dialog').count() === 0, 'Reload restored a dismissed notice')
     await restored.close()
 
     const guide = tab.locator('.footer-utilities a[href="/#guide"]')
