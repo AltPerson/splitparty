@@ -9,7 +9,7 @@ type Room = { id: string; name: string; currency: RoomCurrency; name_revision: n
 export type Membership = Room & { participant_id: string; is_organizer: number; membership_version: number; roster_version: number
   membership_state: 'active' | 'left' | 'kicked'; can_delete: number; first_used_at: number | null }
 type Profile = { profile_id: string; display_name: string; claimed: number; profile_state: string; profile_version: number; can_revoke: number; can_remove: number }
-type Joined = { id: string; room_id: string }
+export type Joined = { id: string; room_id: string }
 type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
 export type Invitation = { token: string; join_code: string }
 export type InvitationCredential = { kind: 'token' | 'code'; value: string }
@@ -52,7 +52,7 @@ const membershipColumns = `r.id, r.name, r.currency, r.name_revision, r.created_
   (r.organizer_guest_id = p.guest_id) AS can_delete, r.first_used_at`
 export const memberships = 'participants AS p JOIN rooms AS r ON r.id = p.room_id'
 export const liveRoom = 'r.deleted_at IS NULL AND r.expires_at > unixepoch()'
-const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
+export const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
 export const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
   AND EXISTS (${liveSession})`
 const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
@@ -106,7 +106,7 @@ export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM 
 // Only for display. Invitations and profile creation still lock at the first seal.
 const hasPending = `EXISTS (SELECT 1 FROM expenses
   WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
-const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
+export const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
 
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
@@ -290,37 +290,4 @@ export async function claimProfile(db: D1Database, credential: InvitationCredent
     if (!current.fresh) return { error: 'preview_changed' } as const
   }
   return {}
-}
-
-export function issueProfileInvite(db: D1Database, room: string, id: string, session: Session, hash: string) {
-  const member = membershipScope(room, session)
-  return db.prepare(`UPDATE participants SET profile_invite_hash = ?
-    WHERE id = ? AND room_id = ? AND guest_id IS NULL AND membership_state = 'active'
-      AND EXISTS (${member.sql})
-      AND EXISTS (SELECT 1 FROM rooms r WHERE r.id = participants.room_id AND r.closed_at IS NULL AND ${sealedRound})
-    RETURNING id`).bind(hash, id, room, ...member.values).first<{ id: string }>()
-}
-
-const eligibleProfileInvite = `p.profile_invite_hash = ? AND p.guest_id IS NULL AND p.membership_state = 'active'
-  AND r.closed_at IS NULL AND ${liveRoom} AND ${sealedRound} AND EXISTS (${liveSession})
-  AND NOT EXISTS (SELECT 1 FROM participants member WHERE member.room_id = r.id AND member.guest_id = ?)`
-
-export function previewProfileInvite(db: D1Database, hash: string, session: Session) {
-  const activeMembers = "FROM participants WHERE room_id = r.id AND membership_state = 'active' AND guest_id IS NOT NULL"
-  return db.prepare(`SELECT r.id AS room_id, r.name, p.id, p.display_name,
-    ${settlementComplete} AS finalized,
-    (SELECT count(*) ${activeMembers}) AS claimed_count,
-    (SELECT json_group_array(display_name) FROM (
-      SELECT display_name ${activeMembers} ORDER BY created_at, id LIMIT ${invitationPageSize}
-    )) AS claimed_names
-    FROM ${memberships} WHERE ${eligibleProfileInvite}`)
-    .bind(hash, ...sessionBindings(session), session.guestId)
-    .first<{ room_id: string; name: string; id: string; display_name: string; finalized: number; claimed_count: number; claimed_names: string }>()
-}
-
-export function redeemProfileInvite(db: D1Database, hash: string, session: Session, now: number) {
-  return db.prepare(`UPDATE participants SET guest_id = ?, claimed_at = MAX(?, created_at), profile_invite_hash = NULL
-    WHERE id = (SELECT p.id FROM ${memberships} WHERE ${eligibleProfileInvite})
-    RETURNING id, room_id`)
-    .bind(session.guestId, now, hash, ...sessionBindings(session), session.guestId).first<Joined>()
 }

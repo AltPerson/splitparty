@@ -13,6 +13,7 @@ import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
+import { issueProfileInvite, previewProfileInvite, redeemProfileInvite } from './rooms/profile-invitation.store'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
@@ -179,7 +180,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         return apiError(400, 'invalid_body')
       }
       const token = newSecret()
-      const issued = await rooms.issueProfileInvite(db, route.id, data.participantId, session, await hashSecret(token))
+      const issued = await issueProfileInvite(db, route.id, data.participantId, session, await hashSecret(token))
       if (!issued) {
         const member = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
         if (!member) return await unavailable('room_not_found')
@@ -195,7 +196,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       }
       const hash = await hashSecret(data.profileToken)
       if (route.action === 'preview') {
-        const profile = await rooms.previewProfileInvite(db, hash, session)
+        const profile = await previewProfileInvite(db, hash, session)
         return profile ? reply({
           room: { id: profile.room_id, name: profile.name },
           finalized: Boolean(profile.finalized),
@@ -203,7 +204,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
           claimedCount: profile.claimed_count, claimedDisplayNames: JSON.parse(profile.claimed_names),
         }) : await unavailable('invitation_not_found')
       }
-      const joined = await rooms.redeemProfileInvite(db, hash, session, now)
+      const joined = await redeemProfileInvite(db, hash, session, now)
       return joined ? reply({ roomId: joined.room_id, participantId: joined.id }) : await unavailable('invitation_not_found')
     }
     if ((route.action === 'preview' || route.action === 'restore') && Object.hasOwn(data, 'roomId')) {
