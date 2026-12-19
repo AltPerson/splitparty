@@ -13,7 +13,6 @@ export type Joined = { id: string; room_id: string }
 type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
 export type Invitation = { token: string; join_code: string }
 export type InvitationCredential = { kind: 'token' | 'code'; value: string }
-type ReturnTarget = InvitationCredential | { kind: 'roomId'; value: string }
 export type Session = { guestId: string; hash: string }
 export type MemberIntent = { actorVersion: number; rosterVersion: number }
 export type FinancialMembership = Membership & { lifecycle_changed: number }
@@ -82,7 +81,7 @@ export async function memberRows<T>(db: D1Database, scope: ReturnType<typeof mem
   const [membership, rows] = await db.batch([db.prepare(scope.sql).bind(...scope.values), query])
   return membership.results.length ? rows.results as T[] : null
 }
-function openInvitation(credential: InvitationCredential) {
+export function openInvitation(credential: InvitationCredential) {
   const column = credential.kind === 'code' ? 'join_code' : 'token'
   return `SELECT r.id FROM room_invitations AS i JOIN rooms AS r ON r.id = i.room_id
     WHERE i.${column} = ? AND r.closed_at IS NULL AND ${liveRoom} AND EXISTS (${liveSession})`
@@ -205,37 +204,6 @@ export function invitePreview(db: D1Database, credential: InvitationCredential, 
 
 export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"
 export const openInvitingRoom = `r.closed_at IS NULL AND ${liveRoom} AND EXISTS (SELECT 1 FROM room_invitations WHERE room_id = r.id)`
-
-function openReturnRoom(target: ReturnTarget) {
-  return target.kind === 'roomId'
-    ? `SELECT r.id FROM rooms r WHERE r.id = ? AND ${openInvitingRoom} AND EXISTS (${liveSession})`
-    : openInvitation(target)
-}
-
-export function invitationReturn(db: D1Database, target: ReturnTarget, session: Session, includeRoomSummary: boolean) {
-  return db.prepare(`SELECT p.id, r.id AS room_id, r.name, p.display_name, p.membership_version, r.roster_version,
-      ${includeRoomSummary ? `
-        (SELECT count(*) FROM participants WHERE room_id=r.id AND membership_state='active') AS participant_count,
-        ${activeRosterPreview} AS participant_preview,
-        ${settlementComplete} AS finalized,` : ''}
-      ${returnableMembership} AS allowed
-    FROM ${memberships} WHERE r.id = (${openReturnRoom(target)}) AND p.guest_id = ? AND p.membership_state <> 'active'`)
-    .bind(target.value, ...sessionBindings(session), session.guestId)
-    .first<{ id: string; room_id: string; name: string; display_name: string; membership_version: number; roster_version: number; allowed: number;
-      participant_count?: number; participant_preview?: string; finalized?: number }>()
-}
-
-export function restoreMembership(
-  db: D1Database, target: ReturnTarget, session: Session, generation: number, roster: number,
-) {
-  return db.prepare(`UPDATE participants SET membership_state = 'active', return_granted_by = NULL,
-    membership_version = membership_version + 1, lifecycle_actor_id = id
-    WHERE room_id = (${openReturnRoom(target)}) AND guest_id = ? AND membership_version = ?
-      AND room_id IN (SELECT id FROM rooms WHERE roster_version = ?)
-      AND ${returnableMembership}
-    RETURNING id, room_id`)
-    .bind(target.value, ...sessionBindings(session), session.guestId, generation, roster).first<Joined>()
-}
 
 export async function invitationNameConflict(db: D1Database, credential: InvitationCredential, session: Session, normalized: string) {
   const row = await db.prepare(`SELECT p.display_name, CASE WHEN p.guest_id IS NULL THEN p.id END AS unclaimed_id, r.roster_version,

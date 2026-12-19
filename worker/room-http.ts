@@ -15,6 +15,7 @@ import { handleRoomDeletion } from './rooms/delete-room.http'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
+import { invitationReturn, restoreMembership } from './rooms/room-return.store'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
@@ -42,7 +43,7 @@ export function roomRoute(path: string): Route | undefined {
   return { action: 'detail', allow: 'GET', id }
 }
 
-function returnOffer(returning: NonNullable<Awaited<ReturnType<typeof rooms.invitationReturn>>>, includeRoomSummary: boolean) {
+function returnOffer(returning: NonNullable<Awaited<ReturnType<typeof invitationReturn>>>, includeRoomSummary: boolean) {
   return reply({
     room: { id: returning.room_id, name: returning.name }, rosterVersion: returning.roster_version,
     returning: {
@@ -186,12 +187,12 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       const target = { kind: 'roomId' as const, value: data.roomId }
       if (route.action === 'preview') {
         if (!exactKeys(data, 'roomId', 'versioned') || data.versioned !== true) return apiError(400, 'invalid_body')
-        const returning = await rooms.invitationReturn(db, target, session, true)
+        const returning = await invitationReturn(db, target, session, true)
         return returning?.allowed ? returnOffer(returning, true) : await unavailable('room_not_found')
       }
       if (!exactKeys(data, 'roomId', 'membershipVersion', 'rosterVersion') ||
           !revision(data.membershipVersion) || !revision(data.rosterVersion)) return apiError(400, 'invalid_body')
-      const result = await rooms.restoreMembership(db, target, session, data.membershipVersion, data.rosterVersion)
+      const result = await restoreMembership(db, target, session, data.membershipVersion, data.rosterVersion)
       if (result) return reply({ roomId: result.room_id, participantId: result.id })
       return await rooms.isSessionLive(db, session)
         ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
@@ -218,14 +219,14 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       }
     }
     if (restore) {
-      const result = await rooms.restoreMembership(db, credential, session, data.membershipVersion as number, data.rosterVersion as number)
+      const result = await restoreMembership(db, credential, session, data.membershipVersion as number, data.rosterVersion as number)
       if (result) return reply({ roomId: result.room_id, participantId: result.id })
       return await rooms.isSessionLive(db, session)
         ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
     }
     if (preview) {
       const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
-      const returning = await rooms.invitationReturn(db, credential, session, includeRoomSummary)
+      const returning = await invitationReturn(db, credential, session, includeRoomSummary)
       if (returning) {
         if (!versionedPreview) return apiError(409, 'membership_changed')
         return returnOffer(returning, includeRoomSummary)
