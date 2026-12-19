@@ -323,7 +323,7 @@ it('publishes one final revision for fifty expenses and still publishes a late p
   await expect(issueProfileInvite(f.db, f.room.id, free!.id, f.owner, hash)).resolves.toEqual({ id: free!.id })
   expect(f.revision()).toBe(before + 1)
   const claim = await redeemProfileInvite(f.db, hash, f.later, f.now)
-  expect(claim?.id).toBe(free!.id)
+  expect(claim).toEqual({ roomId: f.room.id, participantId: free!.id })
   expect(f.revision()).toBe(before + 2)
   await expect(addUnclaimed(f.db, f.room.id, f.owner, { display: 'Blocked', normalized: 'blocked' }, f.now, 0))
     .rejects.toThrow('profile_creation_finalized')
