@@ -27,6 +27,34 @@ async (page) => {
     check(await target.locator('dialog[open]').count() === 1, 'Profile access opens directly from the header')
     return dialog
   }
+  async function cancelBeforeConfirmation(tab, label) {
+    await tab.emulateMedia({ reducedMotion: 'no-preference' })
+    const confirm = button(tab, label)
+    await confirm.focus()
+    await confirm.evaluate(node => {
+      node.addEventListener('keydown', event => {
+        if (event.key === 'Enter') globalThis.sessionStorage.setItem('enterDuringExit', 'yes')
+      })
+    })
+
+    // Native cancellation navigates home. Keep the old document alive through Enter.
+    const release = Promise.withResolvers()
+    await tab.route(base + '/', async route => {
+      await release.promise
+      await route.continue()
+    }, { times: 1 })
+    try {
+      const leaving = tab.waitForRequest(base + '/')
+      await tab.keyboard.press('Escape')
+      await leaving
+      await tab.keyboard.press('Enter')
+    } finally {
+      release.resolve()
+    }
+    await tab.waitForURL(base + '/')
+    const entered = await tab.evaluate(() => globalThis.sessionStorage.getItem('enterDuringExit'))
+    if (entered !== 'yes') throw new Error('Enter missed the original confirmation during dismissal')
+  }
   const options = '/api/profile-access'
   const redemption = options + '/redeem'
   const statusPath = options + '/status'
@@ -141,9 +169,9 @@ async (page) => {
     check(posted === 0, 'Preview makes no redemption')
     check(await confirmation.evaluate((node) => node.scrollWidth <= node.clientWidth), 'Narrow confirmation fits')
     await confirmation.screenshot({ path: 'profile-access-confirmation-320.png' })
-    await receiver.keyboard.press('Escape')
-    await receiver.waitForURL(base + '/')
-    check(posted === 0 && (await api(receiver, session)).status() === 401, 'Cancel leaves the receiver anonymous')
+    await cancelBeforeConfirmation(receiver, 'Підтвердити підключення')
+    if (posted !== 0) throw new Error('Dismissed confirmation attempted to connect')
+    check((await api(receiver, session)).status() === 401, 'Cancel leaves the receiver anonymous')
 
     const previewPath = base + options + '/preview'
     let legacyFallbacks = 0
@@ -195,10 +223,16 @@ async (page) => {
     await button(sheet, /^Перенести доступ/).click()
     await button(transferSheet, 'Оновити посилання').click({ timeout: 65_000 })
     const transfer = await transferSheet.locator('code').textContent()
+    let transferWrites = 0
+    spare.on('request', request => { if (request.url() === base + redemption) transferWrites++ })
+    await spare.goto(transfer)
+    await cancelBeforeConfirmation(spare, 'Підтвердити перенесення')
+    check(transferWrites === 0, 'Dismissal never transfers access')
     await spare.goto(transfer)
     await button(spare, 'Підтвердити перенесення').click()
     await role(spare, 'link', 'Увійти до кімнати: Спільний профіль').waitFor()
     await spare.getByRole('status').filter({ hasText: 'Доступ відновлено' }).waitFor()
+    check(transferWrites === 1, 'Reopened transfer writes exactly once')
     await source.waitForURL(base + '/')
     await source.getByRole('alert').filter({ hasText: 'Доступ на цьому пристрої завершено.' }).waitFor()
     check(sessionPolls > 0 && (await api(receiver, session)).status() === 401, 'Transfer at the cap ends both old sessions')
