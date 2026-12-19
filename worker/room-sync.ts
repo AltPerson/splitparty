@@ -248,7 +248,7 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
   }
   if (!env?.DB || !env.ROOM_SYNC) return apiError(503, 'sync_unavailable')
   try {
-    const actor = await authenticatedSession(request, url, env, false)
+    const actor = await authenticatedSession(request, url, env, { renew: false })
     if (!actor) return apiError(401, 'session_required')
     if (actor.guestId !== expectedGuest) return apiError(409, 'identity_changed')
     // Only server-resolved identities enter the DO. Never forward user-supplied internal headers.

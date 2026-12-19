@@ -34,7 +34,9 @@ Work on the application from `master`. Start with [the local setup](README.md#ru
 
 [Local](wrangler.jsonc) and [staging](wrangler.staging.example.jsonc) send API requests to [worker/index.ts](worker/index.ts). [Public](wrangler.public.example.jsonc) runs [worker/public.ts](worker/public.ts) first. It handles transport headers, assets and localized `/join` previews, then delegates API requests and scheduled events. See [public entry tests](worker/public.test.ts) and the [localized invitation smoke check](test/README.md#build-and-smoke).
 
-In the table, paths are relative to `/api`. `R` stands for `/rooms/:id`. Follow each handler through [request guards](worker/http-security.ts) and [session resolution](worker/guest-http.ts) to the store. Check renewal per caller. A status read, an explicit activity and an admission write have different effects.
+In the table, paths are relative to `/api`. `R` stands for `/rooms/:id`. Follow each handler through [request guards](worker/http-security.ts) and [session resolution](worker/session-auth.ts) to the store. [Worker bindings](worker/environment.ts) and [secret hashing](worker/http-security.ts) are independent of guest routes.
+
+Check renewal at the caller. Room lists and details, expenses and calculations can renew on explicit same-origin reads with a valid expected guest. Sync, previews and settlement reads stay passive. Settlement finalization, expense writes and room writes other than previews request renewal. Only room creation, join, restore and membership admissions pass a rotation callback. The room handler publishes the successor cookie only on success. See [session activity and rotation](test/identity/run.mjs) and [successor hash assertions](test/identity/room-sync.test.ts).
 
 | Routes | Handler → storage | Proof |
 | --- | --- | --- |

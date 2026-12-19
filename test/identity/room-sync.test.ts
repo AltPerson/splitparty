@@ -155,8 +155,8 @@ it('uses the successor hash for admission but keeps passive reads on the predece
   expect(executedSql).toHaveLength(1)
 
   const admission = new Request(url, { method: 'POST', headers })
-  const publish = vi.fn()
-  const successor = await authenticatedSession(admission, url, env, true, publish)
+  const publish = vi.fn<(cookie: string) => void>()
+  const successor = await authenticatedSession(admission, url, env, { renew: true, rotatedCookie: publish })
   expect(publish).toHaveBeenCalledTimes(1)
   const cookie = publish.mock.calls[0][0].split(';')[0]
   const secret = cookie.slice('__Host-splitparty='.length)

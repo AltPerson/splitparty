@@ -302,7 +302,7 @@ describe('room socket boundary', () => {
     const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => stub } } as unknown as WorkerEnv
     const request = publicUpgrade({ 'X-SplitParty-Guest': otherId, 'X-SplitParty-Session': 'stolen' })
     expect((await handleRoomSync(request, new URL(request.url), room, configured)).status).toBe(204)
-    expect(authenticatedSession).toHaveBeenCalledWith(request, new URL(request.url), configured, false)
+    expect(authenticatedSession).toHaveBeenCalledWith(request, new URL(request.url), configured, { renew: false })
     expect(forwarded[0].headers.get('X-SplitParty-Guest')).toBe(guestId)
     expect(forwarded[0].headers.get('X-SplitParty-Session')).toBe(actor.hash)
     const mismatched = publicUpgrade({ 'Sec-WebSocket-Protocol': `${roomSyncProtocol}, guest.${otherId}` })

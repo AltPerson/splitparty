@@ -125,7 +125,9 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     const admission = request.method === 'POST' && (
       route.action === 'rooms' || route.action === 'join' || route.action === 'restore' || route.action === 'membership'
     )
-    const session = await authenticatedSession(request, url, env, renew, admission ? rotatedCookie : undefined)
+    const session = await authenticatedSession(request, url, env, {
+      renew, rotatedCookie: admission ? rotatedCookie : undefined,
+    })
     if (!session) return apiError(401, 'session_required')
     const actor = session.guestId
     const mismatch = expectedGuestError(request, actor)

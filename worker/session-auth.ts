@@ -51,23 +51,30 @@ export function explicitReadActivity(request: Request, url: URL) {
   return origin === null ? site === 'same-origin' : origin === url.origin && (site === null || site === 'same-origin')
 }
 
-export async function authenticatedSession(request: Request, url: URL, env: WorkerEnv, renew = false,
-  rotatedCookie?: (cookie: string) => void) {
+type SessionActivity = {
+  renew: boolean
+  rotatedCookie?: (cookie: string) => void
+}
+
+export async function authenticatedSession(request: Request, url: URL, env: WorkerEnv,
+  { renew, rotatedCookie }: SessionActivity = { renew: false }) {
   const secure = url.protocol === 'https:'
   const secret = readSessionSecret(request, secure)
   if (!secret) return
   const hash = await hashSecret(secret)
   const now = Math.floor(Date.now() / 1000)
   const expected = request.headers.get('X-Expected-Guest-Id')
+  // Unlike session bootstrap, a product GET can renew only for a known guest.
   const mayRenew = renew && (validId(expected) || expected === null && request.method !== 'GET')
   if (mayRenew && rotatedCookie) {
-    const rotated = await rotateGuestSession(env.DB, { secret, hash, expected, policy: sessionPolicy(env, now), hashSecret })
+    const rotated = await rotateGuestSession(env.DB, { secret, hash, expected, policy: sessionPolicy(env, now) })
     if (rotated) {
       rotatedCookie(sessionCookie(secure, rotated))
       return { guestId: rotated.guestId, hash: rotated.hash }
     }
   }
-  const guest = await (mayRenew ? resolveGuest(env.DB, hash, now, duration(env.SESSION_IDLE_SECONDS, sessionIdleSeconds, now), expected ?? undefined)
-    : identifyGuest(env.DB, hash, now))
+  const guest = mayRenew
+    ? await resolveGuest(env.DB, hash, now, duration(env.SESSION_IDLE_SECONDS, sessionIdleSeconds, now), expected ?? undefined)
+    : await identifyGuest(env.DB, hash, now)
   if (guest) return { guestId: guest.guest_id, hash }
 }

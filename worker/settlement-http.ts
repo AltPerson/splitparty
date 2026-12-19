@@ -89,7 +89,8 @@ export async function handleSettlement(request: Request, url: URL, route: Route,
   if (rejected) return rejected
   if (!env?.DB) return apiError(503, 'identity_unavailable')
   try {
-    const session = await authenticatedSession(request, url, env, request.method === 'POST' && route.action === 'rounds')
+    const renew = request.method === 'POST' && route.action === 'rounds'
+    const session = await authenticatedSession(request, url, env, { renew })
     if (!session) return apiError(401, 'session_required')
     const mismatch = expectedGuestError(request, session.guestId)
     if (mismatch) return mismatch

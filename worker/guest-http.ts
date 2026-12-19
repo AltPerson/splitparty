@@ -171,7 +171,7 @@ async function handleSession(db: D1Database, { request, url, now, policy }: Gues
     const active = request.method === 'POST' || explicitReadActivity(request, url)
     const mayRenew = active && (expected === null || validId(expected))
     if (mayRenew) {
-      const rotated = await rotateGuestSession(db, { secret: currentSecret, hash, expected, policy, hashSecret })
+      const rotated = await rotateGuestSession(db, { secret: currentSecret, hash, expected, policy })
       if (rotated) return Response.json({ guestId: rotated.guestId }, {
         headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, rotated) },
       })

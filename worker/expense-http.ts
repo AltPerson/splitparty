@@ -194,7 +194,7 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
 
   try {
     const renew = request.method !== 'GET' || explicitReadActivity(request, url)
-    const session = await authenticatedSession(request, url, env, renew)
+    const session = await authenticatedSession(request, url, env, { renew })
     if (!session) return apiError(401, 'session_required')
     const mismatch = expectedGuestError(request, session.guestId)
     if (mismatch) return mismatch
