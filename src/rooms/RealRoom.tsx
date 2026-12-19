@@ -3,11 +3,10 @@ import type { ReactNode } from 'react'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../../domain/room-capacity'
 import { defaultRoomCurrency } from '../../domain/room-currency'
 import { ApiError, sameRoomViewer } from '../api'
-import type { Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from '../api'
+import type { Membership, RoomDetails, RoomOverview } from '../api'
 import { clearAttempt } from '../expense-attempt'
 import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../guest-session'
 import { useApiCopy, useCopy } from '../language'
-import type { RoomCalculations } from '../live-calculations'
 import { LiveExpenses } from '../live-expenses'
 import { participantCount } from '../participant-count'
 import { RecoveryDialog } from '../recovery'
@@ -28,6 +27,7 @@ import { RoomExpiryBadge } from './RoomClock'
 import { DeleteRoomButton } from './RoomDeletion'
 import { RoomInvitation } from './RoomInvitation'
 import { RoomPeople } from './RoomPeople'
+import { roomAccessFailure } from './room-access'
 import { useRoomName } from './use-room-name'
 
 export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, reportFailure, navigate }: {
@@ -62,33 +62,12 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
   const loading = sessionPending || (guest !== null && (query.isPending || (!query.isFetchedAfterMount && query.isFetching)))
   const limitedUntil = useRateLimitDeadline(guest ? query.error : sessionError)
   const showLoadingPrompt = useLoadingPromptDelay(loading)
-  const fatal = query.error instanceof ApiError && ([401, 403, 404].includes(query.error.status) || query.error.code === 'identity_changed')
-  // Block all denials, but only an application-confirmed loss of access invalidates a pending save.
-  const lostAccess = query.error instanceof ApiError && (
-    (query.error.status === 404 && query.error.code === 'room_not_found') ||
-    (query.error.status === 401 && query.error.code === 'session_required') ||
-    query.error.code === 'identity_changed')
-  const sync = useRoomSync(guest, id, Boolean(guest && query.data && !fatal && !sessionPending && refreshOnWake))
-  const expiresAt = query.data ? query.data.room.createdAt + roomLifetimeSeconds : undefined
-  useEffect(() => {
-    if (!guest || expiresAt === undefined) return
-    const timer = window.setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: roomKey(guest, id), exact: true })
-    }, Math.max(0, expiresAt * 1000 - Date.now() + 1000))
-    return () => window.clearTimeout(timer)
-  }, [guest, id, expiresAt])
-  useEffect(() => {
-    if (!guest || !fatal) return
-    if (lostAccess) clearAttempt(guest, id)
-    const prefix = roomKey(guest, id)
-    const filter = roomChildQueries(prefix)
-    void queryClient.cancelQueries(filter)
-    queryClient.removeQueries(filter)
-    queryClient.setQueryData<RoomDetails | null>(prefix, null)
-    void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-    void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
-  }, [guest, id, fatal, lostAccess])
-  if (guest && leavingGuest === guest && (fatal || !query.data)) {
+  const failure = roomAccessFailure(query.error)
+  const sync = useRoomSync(guest, id, Boolean(guest && query.data && !failure && !sessionPending && refreshOnWake))
+  useRoomExpiry({ guest, id, expiresAtMs: query.data ? roomExpiryMs(query.data.room) : undefined })
+  useDeniedRoomCleanup({ guest, id, failure })
+
+  if (guest && leavingGuest === guest && (failure || !query.data)) {
     return <><RealHeader room /><RoomSkeleton /><p className="sr-only" role="status">{copy("Виходимо з кімнати…", "Leaving the room…")}</p></>
   }
   if (loading) return <>
@@ -98,38 +77,75 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
         icon="lock" cancel={() => navigate('/', true)} />
       : <p className="sr-only" role="status">{copy("Відкриваємо кімнату…", "Opening room…")}</p>}
   </>
-  if (!guest || !query.data || fatal) {
+  if (!guest || !query.data || failure) {
     const error = guest ? query.error : sessionError ?? new ApiError(401, 'session_required')
-    const retry = limitedUntil === undefined && !canRetryRead(error) ? undefined : !guest ? 'session' : () => {
-      void queryClient.resetQueries({ queryKey: roomKey(guest, id), exact: true })
-    }
-    return <RouteFailure report={reportFailure} message={apiMessage(error)} retry={retry} retryAt={limitedUntil}
+    const canRetry = limitedUntil !== undefined || canRetryRead(error)
+    const retry = guest ? () => { void queryClient.resetQueries({ queryKey: roomKey(guest, id), exact: true }) } : 'session'
+    return <RouteFailure report={reportFailure} message={apiMessage(error)} retry={canRetry ? retry : undefined} retryAt={limitedUntil}
       toastOnly={error instanceof ApiError && error.code === 'room_not_found' ? 'error' : undefined} />
   }
-  return <RoomShell key={overview.scope} guest={guest} data={query.data}
-    readError={overview.readError} historyError={query.error} fetching={query.isFetching}
-    sync={sync} refresh={overview.refresh} roomReadVersion={overview.roomReadVersion}
+  return <RoomShell key={overview.scope} guest={guest} data={query.data} overview={overview}
+    sync={sync} navigate={navigate} refreshOnWake={refreshOnWake}
     leaveControl={<MembershipControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
-    navigate={navigate}
-    personal={{ data: query.data.personal, busy: query.isFetching, error: query.error, show: overview.showPersonal }}
-    showHistory={overview.showHistory} refreshHistory={overview.refreshHistory}
     transfer={transfer} setTransfer={open => setTransferGuest(open ? guest : undefined)}
     onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible}
   />
 }
 
+function roomExpiryMs(room: Membership) {
+  return (room.createdAt + roomLifetimeSeconds) * 1000
+}
+
+type RoomScope = { guest: string | null; id: string }
+
+function useRoomExpiry({ guest, id, expiresAtMs }: RoomScope & { expiresAtMs?: number }) {
+  useEffect(() => {
+    if (!guest || expiresAtMs === undefined) return
+    const timer = window.setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: roomKey(guest, id), exact: true })
+    }, Math.max(0, expiresAtMs - Date.now() + 1000))
+    return () => window.clearTimeout(timer)
+  }, [guest, id, expiresAtMs])
+}
+
+function useDeniedRoomCleanup({ guest, id, failure }: RoomScope & { failure: ReturnType<typeof roomAccessFailure> }) {
+  useEffect(() => {
+    if (!guest || !failure) return
+    if (failure === 'confirmed-loss') clearAttempt(guest, id)
+    const prefix = roomKey(guest, id)
+    const filter = roomChildQueries(prefix)
+    void queryClient.cancelQueries(filter)
+    queryClient.removeQueries(filter)
+    queryClient.setQueryData<RoomDetails | null>(prefix, null)
+    void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
+    void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
+  }, [guest, id, failure])
+}
+
 type RoomDialog = 'invite' | 'people'
 
-function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal, roomReadVersion, readError, historyError, fetching, transfer, setTransfer, onSessionLost, qrVisible, onQrVisible, navigate, sync, leaveControl }: {
-  guest: string; data: RoomOverview; refresh: RefreshOverview; readError: unknown; historyError: unknown; fetching: boolean; personal: RoomCalculations
-  showHistory: (open: boolean) => void; refreshHistory: () => Promise<HistorySnapshot>
-  roomReadVersion: () => number
-  transfer: boolean; setTransfer: (open: boolean) => void; onSessionLost: () => void
-  qrVisible: boolean; onQrVisible: (visible: boolean) => void
+type RoomShellProps = {
+  guest: string
+  data: RoomOverview
+  overview: ReturnType<typeof useRoomOverview>
+  sync: ReturnType<typeof useRoomSync>
+  refreshOnWake: boolean
   navigate: Navigate
   leaveControl: ReactNode
-  sync: ReturnType<typeof useRoomSync>
-}) {
+  transfer: boolean
+  setTransfer: (open: boolean) => void
+  onSessionLost: () => void
+  qrVisible: boolean
+  onQrVisible: (visible: boolean) => void
+}
+
+// The viewer key resets dialog state without losing the route's pending leave.
+function RoomShell({
+  guest, data, overview, sync, refreshOnWake, navigate, leaveControl,
+  transfer, setTransfer, onSessionLost, qrVisible, onQrVisible,
+}: RoomShellProps) {
+  const { query, readError, refresh, roomReadVersion } = overview
+  const { isFetching: fetching, error: queryError } = query
   const copy = useCopy()
   const { room, participants } = data
   const roomName = useRoomName({ guest, room, refresh, refreshAfterWrite, roomReadVersion })
@@ -140,16 +156,22 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
   const [peopleStatus, setPeopleStatus] = useState<'loading' | 'retrying' | 'error' | 'ready'>('loading')
   const readingPeople = useRef(false)
   const active = room.closedAt === null
-  const settled = data.finalizedCount > 0 && (data.expenseLoadError ? data.hasPending === false : data.pending.length === 0)
-  const canInvite = active && !readError && data.finalizedCount === 0
+  const finalized = data.finalizedCount > 0
+  const rosterOpen = active && data.finalizedCount === 0
+  const canInvite = rosterOpen && !readError
   const canAddProfile = canInvite && participants.length < retainedRoomProfileLimit
-  const expiresAt = (room.createdAt + roomLifetimeSeconds) * 1000
   const activeCount = participants.filter(({ membershipState }) => membershipState !== 'left' && membershipState !== 'kicked').length
 
-  async function refreshPeople(retry = false) {
+  function roomStatus() {
+    const noPending = data.expenseLoadError ? data.hasPending === false : data.pending.length === 0
+    if (finalized && noPending) return copy('Пораховано', 'Settled')
+    return active ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')
+  }
+
+  async function refreshPeople(status: 'loading' | 'retrying') {
     if (readingPeople.current) return
     readingPeople.current = true
-    setPeopleStatus(retry ? 'retrying' : 'loading')
+    setPeopleStatus(status)
     try { await refresh(); setPeopleStatus('ready') }
     catch { setPeopleStatus('error') }
     finally { readingPeople.current = false }
@@ -177,8 +199,8 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
           <div className="live-room-title">
             {roomName.heading}
             <div className="live-room-badges">
-              <span className={active ? 'room-badge' : 'room-badge room-badge-closed'}>{settled ? copy('Пораховано', 'Settled') : active ? copy('Відкрита', 'Open') : copy('Закрита', 'Closed')}</span>
-              <RoomExpiryBadge expiresAt={expiresAt} />
+              <span className={active ? 'room-badge' : 'room-badge room-badge-closed'}>{roomStatus()}</span>
+              <RoomExpiryBadge expiresAt={roomExpiryMs(room)} />
             </div>
           </div>
           {roomName.error && <p className="field-error" role="alert">{roomName.error}</p>}
@@ -194,7 +216,7 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
           aria-haspopup="dialog" onClick={(event) => {
             event.currentTarget.focus()
             setDialog('people')
-            void refreshPeople()
+            void refreshPeople('loading')
           }}>
           <Icon name="people" size={19} /> {copy('Люди', 'People')} · <span>{participants.length}/{retainedRoomProfileLimit}</span>
         </button>
@@ -208,17 +230,21 @@ function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal
       {roomName.refreshPending && <QueryProblem error={readError} busy={fetching} retry={event => void roomName.retryRead(event.currentTarget)}
         savedNotice={copy("Назву збережено. Не вдалося оновити кімнату.", "Room name saved. Could not refresh the room.")} />}
       <RoomSyncNotice {...sync} />
-      <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError} roomRetryShown={roomName.refreshPending} historyError={historyError} fetching={fetching} refreshRoom={refresh} showHistory={showHistory} refreshHistory={refreshHistory} personal={personal} refreshOnWake={!(transfer && qrVisible)} />
+      <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError}
+        roomRetryShown={roomName.refreshPending} historyError={queryError} fetching={fetching}
+        refreshRoom={refresh} showHistory={overview.showHistory} refreshHistory={overview.refreshHistory}
+        personal={{ data: data.personal, busy: fetching, error: queryError, show: overview.showPersonal }}
+        refreshOnWake={refreshOnWake} />
       {dialog === 'people' && <Sheet title={copy("Люди", "People")} closingDisabled={dialogBusy} onClose={() => setDialog(null)}>
         {() => <div className="form-stack">
-          {active && !data.finalizedCount && <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite}
+          {rosterOpen && <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite}
             available={canAddProfile && peopleStatus === 'ready'} onBusy={setPendingRoomAction} />}
-          <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite} finalized={data.finalizedCount > 0} />
+          <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite} finalized={finalized} />
           {peopleStatus === 'loading' && <p role="status">{copy("Оновлюємо список…", "Refreshing the list…")}</p>}
           {(peopleStatus === 'error' || peopleStatus === 'retrying') && <>
             {peopleStatus === 'error' && <p role="alert">{copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")}</p>}
             <button className="button soft" type="button" disabled={peopleStatus === 'retrying'}
-              aria-busy={peopleStatus === 'retrying' || undefined} onClick={() => void refreshPeople(true)}>{copy("Оновити список", "Refresh list")}</button>
+              aria-busy={peopleStatus === 'retrying' || undefined} onClick={() => void refreshPeople('retrying')}>{copy("Оновити список", "Refresh list")}</button>
           </>}
         </div>}
       </Sheet>}
