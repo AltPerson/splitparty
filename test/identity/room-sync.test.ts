@@ -351,7 +351,7 @@ it('tracks roster, return and room-name changes without changing existing rename
   expect(f.revision()).toBe(++expected)
   await renameRoom(f.db, f.room.id, f.owner, 'Gathering', 0, 0)
   expect(f.revision()).toBe(++expected) // Existing rename advances name_revision even with identical text.
-  await changeMembership(f.db, f.room.id, f.memberSession, 'leave', 0, f.roster(), null, 0)
+  await changeMembership(f.db, f.room.id, f.memberSession, { action: 'leave', ...f.intent() })
   expect(f.revision()).toBe(++expected)
   expect(await validateRoomSubscribers(f.db, f.room.id, [f.memberSession])).toEqual([])
   await restoreMembership(f.db, f.invitation, f.memberSession, 1, f.roster())
@@ -423,6 +423,22 @@ it('notifies for an added profile but keeps a rejected stale addition silent', a
   expect(revision()).toBe(before + 1)
   expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
   expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('rejects a subject on leave and requires one on kick before writing', async () => {
+  const { roomSync, notify } = notificationFixture()
+  const { member, intent, revision } = fixture
+  const before = revision()
+  for (const body of [
+    { action: 'leave', ...intent(), subjectId: member.id, subjectVersion: 0 },
+    { action: 'kick', ...intent() },
+  ]) {
+    const response = await editRoom('membership', body, roomSync)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: { code: 'invalid_body' } })
+  }
+  expect(revision()).toBe(before)
+  expect(notify).not.toHaveBeenCalled()
 })
 
 it('publishes the rotated cookie and notifies only for a successful membership change', async () => {
@@ -548,8 +564,8 @@ it.each(['GET', 'POST'] as const)('rejects %s deletion if the session ends after
 
 it('invalidates deletion once despite grant revocation and ignores physical cleanup', async () => {
   const f = fixture
-  await changeMembership(f.db, f.room.id, f.owner, 'kick', 0, f.roster(), f.member.id, 0)
-  await changeMembership(f.db, f.room.id, f.owner, 'grant', 0, f.roster(), f.member.id, 1)
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'kick', ...f.intent(), subjectId: f.member.id, subjectVersion: 0 })
+  await changeMembership(f.db, f.room.id, f.owner, { action: 'grant', ...f.intent(), subjectId: f.member.id, subjectVersion: 1 })
   const before = f.revision()
   expect(await beginRoomDeletion(f.db, f.room.id, f.owner, f.now)).toBe('accepted')
   expect(f.revision()).toBe(before + 1)
