@@ -1,3 +1,4 @@
+import { memberInvitation } from '../../worker/room-store'
 import { authenticatedSession } from '../../worker/session-auth'
 import { hashSecret } from '../../worker/http-security'
 import worker from '../../worker/index'
@@ -148,6 +149,21 @@ async function makeFixture(through = Infinity) {
 let fixture: Awaited<ReturnType<typeof makeFixture>>
 beforeEach(async () => { fixture = await makeFixture() })
 afterEach(() => { fixture?.sqlite.close() })
+
+it('returns the same persisted code to competing readers of a legacy invitation', async () => {
+  const { db, sqlite, room, owner, memberSession, invitation, executedSql } = fixture
+  sqlite.prepare('DELETE FROM room_invitations WHERE room_id = ?').run(room.id)
+  sqlite.prepare('INSERT INTO room_invitations (room_id, token) VALUES (?, ?)').run(room.id, invitation.value)
+  const [first, second] = await Promise.all([
+    memberInvitation(db, room.id, owner),
+    memberInvitation(db, room.id, memberSession),
+  ])
+  const stored = sqlite.prepare('SELECT token, join_code FROM room_invitations WHERE room_id = ?').get(room.id)
+  expect(stored).toEqual({ token: invitation.value, join_code: expect.stringMatching(/^[A-Z0-9]{8}$/) })
+  expect(first).toEqual(stored)
+  expect(second).toEqual(stored)
+  expect(executedSql.filter(sql => sql.includes('UPDATE room_invitations'))).toHaveLength(2)
+})
 
 it('uses the successor hash for admission but keeps passive reads on the predecessor', async () => {
   const { db, owner, sqlite, executedSql } = fixture
