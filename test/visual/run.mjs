@@ -10,6 +10,10 @@ import { supervise } from './lifecycle.mjs'
 
 const visual = fileURLToPath(new URL('.', import.meta.url))
 const requested = new Set(process.argv.slice(2))
+const smoke = 'api-expense-smoke'
+if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
+  assert.ok(requested.size === 1 && requested.has(smoke), 'Expected only the PR smoke scenario')
+}
 const all = readdirSync(visual).filter(file => file.endsWith('.playwright.js')).sort()
 const scenarios = all.filter(file => !requested.size || requested.has(file.split('.')[0]))
 assert.ok(scenarios.length && (!requested.size || scenarios.length === requested.size), 'Unknown scenario name')
@@ -32,6 +36,11 @@ for (const file of scenarios) {
   const dir = join(output, name)
   const { report, pendingState } = await supervise(file, dir, stop.signal)
   if (pendingState) pending.add(pendingState)
+  if (name === smoke && report.status === 'PASS' && report.result !== true) {
+    report.status = 'FAIL'
+    report.phase = 'scenario'
+    report.failure = 'Missing expense verification'
+  }
   if (report.status === 'FAIL') process.exitCode = 1
   report.artifacts = existsSync(dir)
     ? readdirSync(dir).filter(path => /^[\w-]+\.png$/.test(path)).sort().map(path => name + '/' + path)
@@ -39,6 +48,10 @@ for (const file of scenarios) {
   report.ms = Date.now() - started
   results.push(report)
   writeFileSync(join(output, 'results.json'), JSON.stringify(results, null, 2))
+  if (name === smoke) {
+    console.log('Browser timings (ms)', { ...report.timings, launchWithinReadiness: report.browserLaunchMs })
+    if (report.failure) console.log(report.phase, report.failure)
+  }
   console.log(report.status, file)
 }
 if (pending.size) {

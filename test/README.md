@@ -6,6 +6,15 @@ Start at the repository root with [Node and npm ci](../README.md#run-locally). U
 
 After one `npm ci`, [CI](../.github/workflows/ci.yml) runs [quality](../scripts/quality.py) on Linux. Typecheck, lint, unit tests, normal build and smoke, then public build and smoke run in order because both builds replace `dist`. In parallel, the [three D1 runs](#identity-and-local-d1) run one at a time. Either path failing stops the job. Logs are grouped by command with elapsed seconds. [Release](../scripts/public-release.test.mjs) and [migration](../scripts/public-migrations.test.mjs) tests exercise guards offline.
 
+On pull requests only, the normal HTTP smoke is followed by [one Chromium expense scenario](visual/api-expense-smoke.playwright.js) before the public build. Set `GITHUB_EVENT_NAME=pull_request` for this combined path. The pinned Playwright CLI installs its matching headless shell on cache miss. The host needs Chromium system libraries. To exercise just that scenario after a normal build, run:
+
+```sh
+node node_modules/playwright-core/cli.js install --only-shell chromium
+SPLITPARTY_PLAYWRIGHT_PACKAGE=playwright-core node test/visual/run.mjs api-expense-smoke
+```
+
+The PR runner rejects missing or different selections. Success requires the final assertion marker, clean teardown and zero browser or Node errors. Browser launch overlaps Worker readiness, so its timing is included in readiness. No screenshots or storage state are saved by this case.
+
 To reproduce the combined check, run `python3 scripts/quality.py` from a clean checkout after installing dependencies. It requires Python 3.11+, Linux child adoption and read access to `/proc/thread-self/children` to stop detached Wrangler processes before removing temporary state. The runner checks these cleanup capabilities and all five ports before starting either path. Keep the Vitest, Vite, smoke and D1 completion messages in sync with the runner's evidence checks.
 
 If your host lacks these prerequisites, run `npm run typecheck`, `npm run lint` and `npm test` separately, then run both build and smoke checks below and all [three local D1 modes](#identity-and-local-d1) one at a time.
