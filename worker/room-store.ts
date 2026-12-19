@@ -1,5 +1,4 @@
 import { generateRoomCode } from '../domain/room-codes'
-import type { ParticipantName } from '../domain/room-names'
 import { invitationPageSize } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import type { RoomCurrency } from '../domain/room-currency'
@@ -10,7 +9,6 @@ export type Membership = Room & { participant_id: string; is_organizer: number; 
   membership_state: 'active' | 'left' | 'kicked'; can_delete: number; first_used_at: number | null }
 type Profile = { profile_id: string; display_name: string; claimed: number; profile_state: string; profile_version: number; can_revoke: number; can_remove: number }
 export type Joined = { id: string; room_id: string }
-type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
 export type Invitation = { token: string; join_code: string }
 export type InvitationCredential = { kind: 'token' | 'code'; value: string }
 export type Session = { guestId: string; hash: string }
@@ -54,7 +52,7 @@ export const liveRoom = 'r.deleted_at IS NULL AND r.expires_at > unixepoch()'
 export const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
 export const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
   AND EXISTS (${liveSession})`
-const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
+export const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
   SELECT 1 FROM room_lifecycle_audit a WHERE a.room_id = r.id AND a.subject_id IS NOT NULL
 ))`
 export function roomAccess(db: D1Database, id: string, session: Session, personal = false) {
@@ -204,58 +202,3 @@ export function invitePreview(db: D1Database, credential: InvitationCredential, 
 
 export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"
 export const openInvitingRoom = `r.closed_at IS NULL AND ${liveRoom} AND EXISTS (SELECT 1 FROM room_invitations WHERE room_id = r.id)`
-
-export async function invitationNameConflict(db: D1Database, credential: InvitationCredential, session: Session, normalized: string) {
-  const row = await db.prepare(`SELECT p.display_name, CASE WHEN p.guest_id IS NULL THEN p.id END AS unclaimed_id, r.roster_version,
-    ${sealedRound} AS finalized,
-    p.membership_state = 'active' AS visible,
-    EXISTS (SELECT 1 FROM participants AS member WHERE member.room_id = p.room_id AND member.guest_id = ?) AS joined
-    FROM ${memberships} WHERE p.room_id = (${openInvitation(credential)}) AND p.normalized_name = ?
-      AND NOT EXISTS (SELECT 1 FROM participants AS viewer WHERE viewer.room_id = p.room_id
-        AND viewer.guest_id = ? AND viewer.membership_state <> 'active')`)
-    .bind(session.guestId, credential.value, ...sessionBindings(session), normalized, session.guestId)
-    .first<{ display_name: string; unclaimed_id: string | null; joined: number; visible: number; roster_version: number; finalized: number }>()
-  // The room may have finalized since the conflicting insert. Only the current snapshot can offer a profile.
-  return row?.finalized ? { finalized: true as const } : row
-}
-
-export function alreadyInInvitedRoom(db: D1Database, credential: InvitationCredential, session: Session) {
-  return db.prepare(`SELECT 1 FROM participants WHERE room_id=(${openInvitation(credential)})
-    AND guest_id=? AND membership_state='active'`)
-    .bind(credential.value, ...sessionBindings(session), session.guestId).first()
-}
-
-export function joinAsNew(db: D1Database, credential: InvitationCredential, session: Session, profile: ParticipantName, now: number) {
-  return db.prepare(`INSERT INTO participants (id, room_id, guest_id, display_name, normalized_name, created_at, claimed_at)
-    SELECT ?, invited.id, ?, ?, ?, ?, ? FROM (${openInvitation(credential)}) AS invited
-    WHERE NOT EXISTS (SELECT 1 FROM participants WHERE room_id = invited.id AND guest_id = ? AND membership_state <> 'active')
-    RETURNING id, room_id`)
-    .bind(crypto.randomUUID(), session.guestId, profile.display, profile.normalized, now, now, credential.value,
-      ...sessionBindings(session), session.guestId).first<Joined>()
-}
-
-export async function claimProfile(db: D1Database, credential: InvitationCredential, id: string, session: Session,
-  now: number, rosterVersion: number | null) {
-  const invited = openInvitation(credential)
-  const fresh = `COALESCE(r.roster_version = ?, NOT ${lifecycleChanged})`
-  const [write, status] = await db.batch<Joined | ClaimStatus>([
-    db.prepare(`UPDATE participants SET guest_id = ?, claimed_at = MAX(?, created_at)
-      WHERE id = ? AND room_id = (${invited}) AND guest_id IS NULL AND membership_state = 'active'
-        AND EXISTS (SELECT 1 FROM rooms AS r WHERE r.id = participants.room_id AND NOT ${sealedRound} AND ${fresh}) AND NOT EXISTS (
-        SELECT 1 FROM participants AS previous WHERE previous.room_id = participants.room_id
-          AND previous.guest_id = ? AND previous.membership_state <> 'active'
-      ) RETURNING id, room_id`)
-      .bind(session.guestId, now, id, credential.value, ...sessionBindings(session), rosterVersion, session.guestId),
-    db.prepare(`SELECT ${fresh} AS fresh, p.id AS profile_id, p.guest_id IS NOT NULL AS claimed
-      FROM rooms AS r LEFT JOIN participants AS p ON p.room_id = r.id AND p.id = ? WHERE r.id = (${invited}) AND NOT ${sealedRound}`)
-      .bind(rosterVersion, id, credential.value, ...sessionBindings(session)),
-  ])
-  const claimed = write.results[0]
-  if (claimed && 'room_id' in claimed) return { claimed }
-  const current = status.results[0]
-  if (current && 'fresh' in current) {
-    if (current.claimed || current.fresh && current.profile_id) return { error: 'profile_unavailable' } as const
-    if (!current.fresh) return { error: 'preview_changed' } as const
-  }
-  return {}
-}

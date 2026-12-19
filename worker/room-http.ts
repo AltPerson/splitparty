@@ -12,6 +12,7 @@ import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
 import { checkRoomCodeLimit, invitationCredential } from './rooms/invitation-credential.http'
+import { alreadyInInvitedRoom, claimProfile, invitationNameConflict, joinAsNew } from './rooms/join-room.store'
 import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
@@ -206,20 +207,20 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       })
     }
     if (profileId) {
-      const result = await rooms.claimProfile(db, credential, profileId, session, now, revision(claimVersion) ? claimVersion : null)
+      const result = await claimProfile(db, credential, profileId, session, now, revision(claimVersion) ? claimVersion : null)
       if (result.claimed) return reply({ roomId: result.claimed.room_id, participantId: result.claimed.id })
       return result.error ? apiError(409, result.error) : await unavailable('invitation_or_profile_not_found')
     }
     if (profile) {
       try {
-        const joined = await rooms.joinAsNew(db, credential, session, profile, now)
+        const joined = await joinAsNew(db, credential, session, profile, now)
         return joined ? reply({ roomId: joined.room_id, participantId: joined.id }, 201) : await unavailable('invitation_not_found')
       } catch (error) {
         const failure = writeError(error)
         if (rooms.isRosterFull(error) &&
-          await rooms.alreadyInInvitedRoom(db, credential, session)) return apiError(409, 'already_joined')
+          await alreadyInInvitedRoom(db, credential, session)) return apiError(409, 'already_joined')
         if (!rooms.isNameTaken(error)) return failure
-        const conflict = await rooms.invitationNameConflict(db, credential, session, profile.normalized)
+        const conflict = await invitationNameConflict(db, credential, session, profile.normalized)
         if (!conflict) return await rooms.isSessionLive(db, session) ? failure : apiError(401, 'session_required')
         if (conflict.finalized) return apiError(409, 'profile_creation_finalized')
         if (conflict.joined) return apiError(409, 'already_joined')
