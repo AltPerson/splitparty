@@ -126,6 +126,40 @@ async (page) => {
       await tab.goBack()
       await notice.waitFor({ state: 'detached' })
     }
+    // Both same-URL entries predate BrowserRouter. Neither has a router key.
+    for (const state of [{ privacyNotice: true }, { legalNotice: 'privacy' }]) {
+      const legacy = await context.newPage()
+      await legacy.evaluate(url => globalThis.location.replace(url), origin)
+      await legacy.waitForURL(origin + '/')
+      await legacy.locator('.footer-utilities').waitFor()
+      await legacy.evaluate(value => {
+        globalThis.history.replaceState(null, '')
+        globalThis.history.pushState(value, '')
+      }, state)
+      check(await legacy.evaluate(() => globalThis.history.length === 2), 'Expected two legacy entries')
+      await legacy.reload()
+      const privacy = legacy.getByRole('dialog', { name: 'Конфіденційність', exact: true })
+      const opener = legacy.locator('.footer-utilities button[aria-label="Конфіденційність"]:focus')
+      await privacy.waitFor()
+      await legacy.goBack()
+      await legacy.locator('dialog').waitFor({ state: 'detached', timeout: 3000 })
+      await opener.waitFor({ timeout: 3000 })
+      await legacy.goForward()
+      await privacy.waitFor()
+      await legacy.reload()
+      await privacy.waitFor()
+      await legacy.keyboard.press('Escape')
+      await opener.waitFor({ timeout: 3000 })
+      await legacy.locator('.footer-utilities button[aria-label="Умови використання"]').click()
+      await legacy.getByRole('dialog', { name: 'Умови використання' }).waitFor({ timeout: 3000 })
+      await legacy.keyboard.press('Escape')
+      await legacy.locator('dialog').waitFor({ state: 'detached' })
+      await legacy.reload()
+      await legacy.locator('.footer-utilities').waitFor()
+      check(await legacy.locator('dialog').count() === 0, 'A dismissed legacy notice returned on reload')
+      await legacy.close()
+    }
+
     // A restored tab can have a legacy dialog state with no preceding history entry.
     const restored = await context.newPage()
     await restored.evaluate(url => globalThis.location.replace(url), origin)

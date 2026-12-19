@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useCallback, useMemo, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useCallback, useMemo, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import { BrowserRouter, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -49,6 +49,17 @@ function contextualNotice(state: unknown): FooterNotice | null {
   return 'privacyNotice' in state && state.privacyNotice === true ? 'privacy' : null
 }
 
+// Two pre-router entries can share a URL and have no location key. Observe only
+// their notice value. BrowserRouter still owns all navigation and history writes.
+function subscribeLegacyNotice(refresh: () => void) {
+  window.addEventListener('popstate', refresh)
+  return () => window.removeEventListener('popstate', refresh)
+}
+
+function readLegacyNotice() {
+  return contextualNotice(history.state)
+}
+
 function followLink(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
@@ -65,8 +76,8 @@ function Application() {
   const view = useMemo(() => ({ pathname, hash }), [pathname, hash])
   const target = destination(view)
   const direct = target.kind === 'notice'
-  // Older tabs wrote notice state directly, before the router owned history.
-  const activeNotice = direct ? target.notice : contextualNotice(entry.state ?? history.state)
+  const legacyNotice = useSyncExternalStore(subscribeLegacyNotice, readLegacyNotice)
+  const activeNotice = direct ? target.notice : contextualNotice(entry.state) ?? legacyNotice
   const noticeOpeners = useRef<Partial<Record<FooterNotice, HTMLElement | null>>>({})
   const previousNotice = useRef<FooterNotice | null>(null)
   const noticeDismissal = useRef<{ next?: FooterNotice } | null>(null)
@@ -156,7 +167,7 @@ function Application() {
     const publish = handoff.current
     handoff.current = undefined
     publish?.()
-  }, [entry, view, showNotice, resetFeedback, navigation, target.kind])
+  }, [entry, activeNotice, view, showNotice, resetFeedback, navigation, target.kind])
   useLayoutEffect(() => {
     if (!problem) return
     const removeObsolete = () => {
