@@ -1,6 +1,7 @@
 import { QueryClient, queryOptions } from '@tanstack/react-query'
-import { api, ApiError, isAmbiguousWrite } from './api'
-import type { AccessPreview } from './api'
+import { ApiError, isAmbiguousWrite } from './api'
+import { identityApi } from './identity-api'
+import type { AccessPreview } from './identity-api'
 import { installQueryFocus } from './query-focus'
 
 installQueryFocus()
@@ -18,7 +19,7 @@ export const settlementRoundKey = (guestId: string, roomId: string, id: string) 
 export const personalFinanceKey = (guestId: string, roomId: string) => [...roomKey(guestId, roomId), 'personal-finance'] as const
 export const formerRoomsKey = (guestId: string) => [...guestKey(guestId), 'former-rooms'] as const
 
-export function makeGuestSession(cache: QueryClient, transport = api) {
+export function makeGuestSession(cache: QueryClient, transport = identityApi) {
   let initialization: Promise<string> | undefined
   let recovering = false
   let recoveryGeneration = 0
