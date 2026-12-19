@@ -103,13 +103,15 @@ const hasPending = `EXISTS (SELECT 1 FROM expenses
   WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
 export const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
 
+export type ListedRoom = Membership & { finalized: number; participant_count: number; participant_preview: string }
+
 export function listRooms(db: D1Database, session: Session) {
   return db.prepare(`SELECT ${membershipColumns},
     ${settlementComplete} AS finalized,
     (SELECT count(*) FROM participants WHERE room_id = r.id AND membership_state = 'active') AS participant_count,
     ${activeRosterPreview} AS participant_preview
     FROM ${memberships} WHERE ${ordinaryMember} ORDER BY r.created_at DESC, r.id`)
-    .bind(session.guestId, ...sessionBindings(session)).all<Membership & { finalized: number; participant_count: number; participant_preview: string }>()
+    .bind(session.guestId, ...sessionBindings(session)).all<ListedRoom>()
 }
 
 // The full roster and the conditional expense read must use identical removal eligibility.

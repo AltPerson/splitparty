@@ -18,6 +18,7 @@ export async function memberInvitation(db: D1Database, id: string, session: Sess
     WHERE join_code IS NULL AND room_id = (${activeMember})
     RETURNING token, join_code`).bind(code, ...scope).first<Invitation>())
   if (assigned) return assigned
+  // Another member may have filled the missing code first. Recheck access before returning it.
   const current = await read()
   return current?.join_code ? { token: current.token, join_code: current.join_code } : null
 }

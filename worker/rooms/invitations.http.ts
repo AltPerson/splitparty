@@ -31,6 +31,14 @@ function invitationPage(value: unknown): InvitationPage | null {
   return { group, offset, participantCount, claimedCount, rosterVersion }
 }
 
+function parsePreview(data: Record<string, unknown>, key: InvitationCredential['kind']) {
+  if (exactKeys(data, key)) return { versioned: false, page: null }
+  if (data.versioned === true && exactKeys(data, key, 'versioned')) return { versioned: true, page: null }
+  if (!exactKeys(data, key, 'page')) return
+  const page = invitationPage(data.page)
+  if (page) return { versioned: false, page }
+}
+
 export async function handleInvitationPreview({ request, db, session, credential, data, now }: {
   request: Request
   db: D1Database
@@ -39,31 +47,34 @@ export async function handleInvitationPreview({ request, db, session, credential
   data: Record<string, unknown>
   now: number
 }) {
-  const page = exactKeys(data, credential.kind, 'page') ? invitationPage(data.page) : null
-  const versionedPreview = data.versioned === true && exactKeys(data, credential.kind, 'versioned')
-  if (!exactKeys(data, credential.kind) && !versionedPreview && !page) return apiError(400, 'invalid_body')
+  const preview = parsePreview(data, credential.kind)
+  if (!preview) return apiError(400, 'invalid_body')
+  const { page, versioned } = preview
   if (credential.kind === 'code') {
     const limited = await checkRoomCodeLimit(db, session, now)
     if (limited) return limited
   }
-  const includeRoomSummary = versionedPreview && request.headers.get('X-SplitParty-Room-Summary') === '1'
+
+  const includeRoomSummary = versioned && request.headers.get('X-SplitParty-Room-Summary') === '1'
   const offer = await readReturnOffer(db, credential, session, includeRoomSummary)
   if (offer) {
-    if (!versionedPreview) return apiError(409, 'membership_changed')
+    if (!versioned) return apiError(409, 'membership_changed')
     return reply(offer)
   }
+
   const { results: [snapshot] } = await invitePreview(db, credential, session, page)
   if (!snapshot || snapshot.finalized && !snapshot.active_member && snapshot.total === snapshot.claimed) {
     return await isSessionLive(db, session) ? apiError(404, 'invitation_not_found') : apiError(401, 'session_required')
   }
   if (snapshot.finalized && !snapshot.active_member) return apiError(409, 'profile_invitation_required')
   if (!snapshot.fresh) return apiError(409, 'preview_changed')
+
   const { id, name, total, claimed, retained, claimed_json, unclaimed_json } = snapshot
   return reply({
     room: { id, name }, participantCount: total, claimedCount: claimed,
-    ...(versionedPreview && request.headers.get('X-SplitParty-Membership') === '1' && { activeMember: Boolean(snapshot.active_member) }),
+    ...(versioned && request.headers.get('X-SplitParty-Membership') === '1' && { activeMember: Boolean(snapshot.active_member) }),
     ...(!page && { retainedProfileCount: retained, ...(snapshot.finalized && { finalized: true }) }),
-    ...((versionedPreview || page?.rosterVersion !== undefined) && { rosterVersion: snapshot.roster_version }),
+    ...((versioned || page?.rosterVersion !== undefined) && { rosterVersion: snapshot.roster_version }),
     ...(page && { group: page.group, offset: page.offset }),
     ...(claimed_json !== undefined && { claimedDisplayNames: JSON.parse(claimed_json) }),
     ...(unclaimed_json !== undefined && { unclaimedParticipants: JSON.parse(unclaimed_json) }),

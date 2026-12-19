@@ -15,7 +15,7 @@ import { handleAddParticipant, handleMembershipChange } from './rooms/membership
 import { handleIssueProfileInvite, handleProfileToken } from './rooms/profile-invitation.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { handleRestore, previewFormerRoom } from './rooms/room-return.http'
-import { roomDetailsView, roomView } from './rooms/room-views'
+import { listedRoomView, roomDetailResponse } from './rooms/room-views'
 import { formerRooms } from './calculation-store'
 
 type Route =
@@ -92,11 +92,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       switch (route.action) {
         case 'rooms': {
           const { results } = await rooms.listRooms(db, session)
-          return reply({ rooms: results.map((row) => ({
-            ...roomView(row),
-            ...(row.finalized ? { finalized: true } : {}),
-            participantCount: row.participant_count, participantPreview: JSON.parse(row.participant_preview),
-          })) })
+          return reply({ rooms: results.map(listedRoomView) })
         }
         case 'allowance': {
           const allowance = await roomAllowance(db, session)
@@ -110,8 +106,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         case 'detail': {
           const { results } = await rooms.roomDetails(db, route.id, session, url.searchParams.get('include') === 'finalizedCount')
           if (!results.length) return apiError(404, 'room_not_found')
-          return reply({ ...roomDetailsView(results), finalizedCount: results[0].finalized_count,
-            ...(results[0].has_pending !== undefined && { hasPending: Boolean(results[0].has_pending) }) })
+          return reply(roomDetailResponse(results))
         }
         case 'invitation': {
           return await handleMemberInvitation({ db, id: route.id, session, url })

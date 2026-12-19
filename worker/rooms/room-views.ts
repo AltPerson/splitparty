@@ -1,5 +1,5 @@
 import { formatRoomCode } from '../../domain/room-codes'
-import type { Invitation, Membership, RoomDetailRow } from '../room-store'
+import type { Invitation, ListedRoom, Membership, RoomDetailRow } from '../room-store'
 
 export function roomView(row: Membership) {
   return {
@@ -8,6 +8,25 @@ export function roomView(row: Membership) {
     membershipVersion: row.membership_version, rosterVersion: row.roster_version, nameRevision: row.name_revision,
     canDelete: Boolean(row.can_delete),
     firstUsedAt: row.first_used_at,
+  }
+}
+
+export function listedRoomView(row: ListedRoom) {
+  return {
+    ...roomView(row),
+    ...(row.finalized ? { finalized: true } : {}),
+    participantCount: row.participant_count,
+    participantPreview: JSON.parse(row.participant_preview),
+  }
+}
+
+// Expense responses use only the roster. The room endpoint can also request settlement counts.
+export function roomDetailResponse(results: RoomDetailRow[]) {
+  const { finalized_count, has_pending } = results[0]
+  return {
+    ...roomDetailsView(results),
+    finalizedCount: finalized_count,
+    ...(has_pending !== undefined && { hasPending: Boolean(has_pending) }),
   }
 }
 
