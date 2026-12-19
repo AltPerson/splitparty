@@ -113,6 +113,11 @@ async (page, financeHeaders, roomFixture) => {
     check(await lookup.isEnabled() && await other.locator('main').getByText(/Не вдалося підтвердити результат/).isVisible(),
       'An uncertain redemption retains its explanation and a read-only check after the toast expires')
     await other.emulateMedia({ reducedMotion: 'no-preference' })
+    let sessionReads = 0
+    const countSessionRead = request => {
+      if (request.method() === 'GET' && request.url() === base + '/api/session') sessionReads++
+    }
+    other.on('request', countSessionRead)
     const checkSession = await hold(other, '/api/session', { method: 'GET' })
     try {
       await lookup.press('Enter')
@@ -124,7 +129,8 @@ async (page, financeHeaders, roomFixture) => {
       checkSession.release()
     }
     await lookup.waitFor({ state: 'detached' })
-    check(checkSession.statuses.length === 1, 'A second Enter during the check does not start another session read')
+    other.off('request', countSessionRead)
+    check(sessionReads === 1, 'A second Enter during the check does not start another session read')
     check(redemption.statuses.length === 1 && other.url() === base + '/', 'Checking rooms does not replay redemption')
 
     const raceGuest = await createSession(racingIssuer)
