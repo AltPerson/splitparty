@@ -9,9 +9,10 @@ import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settle
 import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { addUnclaimed, changeMembership, claimProfile, invitationNameConflict, issueProfileInvite, joinAsNew,
+import { claimProfile, invitationNameConflict, issueProfileInvite, joinAsNew,
   redeemProfileInvite, restoreMembership } from '../../worker/room-store'
 import type { Session } from '../../worker/room-store'
+import { addUnclaimed, changeMembership } from '../../worker/rooms/membership.store'
 import { removeProfile, renameProfile, renameRoom } from '../../worker/rooms/room-edits.store'
 import { beginRoomDeletion } from '../../worker/rooms/delete-room.store'
 import { handleCreateRoom } from '../../worker/rooms/create-room.http'

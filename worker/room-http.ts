@@ -12,6 +12,7 @@ import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
+import { addUnclaimed, changeMembership } from './rooms/membership.store'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
@@ -181,7 +182,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       const generation = data.membershipVersion ?? 0
       if (!profile || !revision(generation) || (!exactKeys(data, 'displayName') &&
         !exactKeys(data, 'displayName', 'membershipVersion'))) return apiError(400, 'invalid_body')
-      const created = await rooms.addUnclaimed(db, route.id, session, profile, now, generation)
+      const created = await addUnclaimed(db, route.id, session, profile, now, generation)
       return created ? reply({ id: created.id, displayName: profile.display, claimed: false }, 201)
         : await roomWriteError(db, route.id, session, false)
     }
@@ -195,7 +196,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         !revision(subjectVersion) || typeof subjectId !== 'string' || !idPattern.test(subjectId)) {
         return apiError(400, 'invalid_body')
       }
-      const result = await rooms.changeMembership(db, route.id, session, action, actorVersion, rosterVersion,
+      const result = await changeMembership(db, route.id, session, action, actorVersion, rosterVersion,
         action === 'leave' ? null : subjectId as string, action === 'leave' ? actorVersion : subjectVersion as number)
       if (result) return reply({ participantId: result.id })
       if (!await rooms.roomAccess(db, route.id, session).first()) return await unavailable('room_not_found')
