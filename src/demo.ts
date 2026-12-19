@@ -20,16 +20,6 @@ export const people: DemoPerson[] = [
 ]
 export const person = (id: string) => people.find((item) => item.id === id)
 
-const ukrainianPlural = new Intl.PluralRules('uk')
-export function countLabel(count: number, one: string, few: string, many: string) {
-  const plural = ukrainianPlural.select(count)
-  return `${count} ${plural === 'one' ? one : plural === 'few' ? few : many}`
-}
-export function participantCount(count: number, language: 'uk' | 'en' = 'uk') {
-  if (language === 'en') return `${count} ${count === 1 ? 'person' : 'people'}`
-  return countLabel(count, 'людина', 'людини', 'людей')
-}
-
 export function participantLabel(id: string, viewer: string, profile?: DemoPerson, language: 'uk' | 'en' = 'uk') {
   return id === viewer ? (language === 'en' ? 'Me' : 'Я') : profile?.name ?? (language === 'en' ? 'Person' : 'Людина')
 }

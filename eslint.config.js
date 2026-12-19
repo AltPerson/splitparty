@@ -10,7 +10,7 @@ export default defineConfig(
   {
     files: [
       'src/App.tsx', 'src/main.tsx', 'src/participants.tsx', 'src/real-app.tsx', 'src/route-failure.tsx',
-      'src/live-expenses.tsx', 'src/rooms/**/*.{ts,tsx}', 'src/room-entry.tsx', 'src/join-preview.tsx', 'src/recovery.tsx',
+      'src/expenses.tsx', 'src/live-expenses.tsx', 'src/rooms/**/*.{ts,tsx}', 'src/room-entry.tsx', 'src/join-preview.tsx', 'src/recovery.tsx',
       'src/use-room-sync.tsx', 'src/ui.tsx',
     ],
     plugins: { 'react-hooks': reactHooks },
