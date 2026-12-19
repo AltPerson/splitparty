@@ -1,6 +1,6 @@
 import { accessOptions, accessStatus, changeRecovery, createGuest, identifyGuest, issueAccess, maxActiveSessions,
   previewAccess, redeemRecovery, resolveGuest, revokeAccess, revokeSession } from './guest-store'
-import type { SessionPolicy } from './guest-store'
+import type { RecoveryClaim, SessionPolicy } from './guest-store'
 import { legacyRecoverySeconds, sessionAbsoluteSeconds, sessionIdleSeconds } from './retention-policy'
 import { rotateGuestSession } from './session-rotation'
 import { accessPath, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
@@ -90,33 +90,48 @@ async function profileAccess(request: Request, url: URL, path: GuestRoute, env: 
   if (url.search) return error(400, 'unexpected_query')
   const data = body?.value
   const preview = path === '/api/profile-access/preview'
-  if (preview || path === '/api/profile-access/redeem') {
-    if (!isRecord(data) || !exactKeys(data, ...(preview ? ['token'] : ['token', 'receiver'])) ||
-      typeof data.token !== 'string' || !secretPattern.test(data.token)) return error(400, 'invalid_body')
-    const token = data.token
-    const hashes = { transfer: await hashSecret(token), connect: await connectHash(token) }
-    if (preview) {
-      const plan = await previewAccess(db, hashes, hash ?? null)
-      if (!plan) return error(400, 'invalid_recovery')
-      const receiver = plan.receiver === 'anonymous' ? { kind: plan.receiver }
-        : { kind: plan.receiver, proof: await receiverProof(token, hash!) }
-      return reply({ purpose: plan.purpose, receiver })
-    }
-    if (!isAccessReceiver(data.receiver)) return error(400, 'invalid_body')
-    const { kind } = data.receiver
-    if (kind !== 'anonymous' && (!hash || data.receiver.proof !== await receiverProof(token, hash))) {
-      return error(409, 'receiver_changed')
-    }
-    const secret = newSecret()
-    const issued = await redeemRecovery(db, { hashes, sessionHash: await hashSecret(secret), policy, receiver: { hash: hash ?? null, kind } })
-    if ('code' in issued) return error(issued.code === 'invalid_recovery' ? 400 : 409, issued.code!)
-    const secure = url.protocol === 'https:'
-    return Response.json({ guestId: issued.guest_id, purpose: issued.purpose }, {
-      headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(nameForTransport(secure), secure, secret, policy.absolute) },
-    })
+  if (!preview && path !== '/api/profile-access/redeem') {
+    return handleAccessIssuer(db, { request, url, path, hash, data })
   }
 
-  return handleAccessIssuer(db, { request, url, path, hash, data })
+  const keys = preview ? ['token'] : ['token', 'receiver']
+  if (!isRecord(data) || !exactKeys(data, ...keys) || typeof data.token !== 'string' || !secretPattern.test(data.token)) {
+    return error(400, 'invalid_body')
+  }
+  const token = data.token
+  const hashes = { transfer: await hashSecret(token), connect: await connectHash(token) }
+  if (preview) {
+    const plan = await previewAccess(db, hashes, hash ?? null)
+    if (!plan) return error(400, 'invalid_recovery')
+    const { purpose, receiver: kind } = plan
+    if (kind === 'anonymous') return reply({ purpose, receiver: { kind } })
+    if (!hash) throw new Error('Missing receiver session for profile preview')
+    return reply({ purpose, receiver: { kind, proof: await receiverProof(token, hash) } })
+  }
+
+  if (!isAccessReceiver(data.receiver)) return error(400, 'invalid_body')
+  const { kind } = data.receiver
+  if (kind !== 'anonymous' && (!hash || data.receiver.proof !== await receiverProof(token, hash))) {
+    return error(409, 'receiver_changed')
+  }
+  return completeRecovery(db, {
+    hashes, receiver: { hash: hash ?? null, kind }, policy, secure: url.protocol === 'https:',
+  })
+}
+
+async function completeRecovery(db: D1Database, { policy, secure, ...claim }:
+  RecoveryClaim & { policy: SessionPolicy; secure: boolean }) {
+  const secret = newSecret()
+  const issued = await redeemRecovery(db, { ...claim, sessionHash: await hashSecret(secret), policy })
+  // Legacy clients send no receiver and expect only a guest ID or a generic refusal.
+  if ('code' in issued) {
+    if (!claim.receiver || issued.code === 'invalid_recovery') return error(400, 'invalid_recovery')
+    return error(409, issued.code)
+  }
+  const guestId = issued.guest_id
+  const receipt = claim.receiver ? { guestId, purpose: issued.purpose } : { guestId }
+  const cookie = sessionCookie(nameForTransport(secure), secure, secret, policy.absolute)
+  return Response.json(receipt, { headers: { ...privateHeaders, 'Set-Cookie': cookie } })
 }
 
 type IssuerRequest = {
@@ -254,14 +269,9 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
     const policy = sessionPolicy(env, now)
     if (isProfileAccess) return await profileAccess(request, url, path, env, await sessionHash(request, secure), policy)
     if (credentialInput) {
-      const secret = newSecret()
-      const issued = await redeemRecovery(db, {
+      return await completeRecovery(db, {
         hashes: { transfer: await hashSecret(credentialInput), connect: null },
-        sessionHash: await hashSecret(secret), policy, receiver: null,
-      })
-      if ('code' in issued) return error(400, 'invalid_recovery')
-      return Response.json({ guestId: issued.guest_id }, {
-        headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(cookieName, secure, secret, policy.absolute) },
+        receiver: null, policy, secure,
       })
     }
 
