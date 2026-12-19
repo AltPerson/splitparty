@@ -1,5 +1,5 @@
 import { handleGuest, isGuestRoute } from './guest-http'
-import type { GuestEnv } from './guest-http'
+import type { WorkerEnv } from './environment'
 import { handleRoom, roomRoute } from './room-http'
 import { expenseRoute, handleExpense } from './expense-http'
 import { handleSettlement, settlementRoute } from './settlement-http'
@@ -14,7 +14,7 @@ import type { NotificationContext } from './room-sync'
 export { RoomSync } from './room-sync'
 
 export default {
-  async scheduled(_controller: ScheduledController, env: GuestEnv) {
+  async scheduled(_controller: ScheduledController, env: WorkerEnv) {
     const activity = await cleanupExpiredRooms(env.DB)
     console.log('Room cleanup', activity)
     try {
@@ -28,7 +28,7 @@ export default {
       console.error('Orphan guest cleanup failed')
     }
   },
-  async fetch(request: Request, env?: GuestEnv, ctx?: NotificationContext): Promise<Response> {
+  async fetch(request: Request, env?: WorkerEnv, ctx?: NotificationContext): Promise<Response> {
     const url = new URL(request.url)
     const syncRoom = roomSyncRoute(url.pathname)
     if (syncRoom !== undefined) return handleRoomSync(request, url, syncRoom, env)
@@ -37,9 +37,9 @@ export default {
     if (result.roomToNotify) await notifyRoom(result.roomToNotify, env, ctx)
     return result.response
   },
-} satisfies ExportedHandler<GuestEnv>
+} satisfies ExportedHandler<WorkerEnv>
 
-function dispatch(request: Request, url: URL, env?: GuestEnv) {
+function dispatch(request: Request, url: URL, env?: WorkerEnv) {
   if (isGuestRoute(url.pathname)) return handleGuest(request, url, url.pathname, env)
   const calculation = calculationRoute(url.pathname)
   if (calculation) return handleCalculation(request, url, calculation, env)

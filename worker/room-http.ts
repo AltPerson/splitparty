@@ -2,9 +2,9 @@ import { normalizeRoomCode } from '../domain/room-codes'
 import { newParticipantName, newRoomLabel } from '../domain/room-names'
 import { invitationPageSize, profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
-import { authenticatedSession, hashSecret, explicitReadActivity } from './guest-http'
-import type { GuestEnv } from './guest-http'
-import { apiError, exactKeys, expectedGuestError, idPattern, isRecord, newSecret, readBody, readJson, reply, requestGuard, secretPattern } from './http-security'
+import { authenticatedSession, explicitReadActivity } from './session-auth'
+import type { WorkerEnv } from './environment'
+import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readBody, readJson, reply, requestGuard, secretPattern } from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
@@ -96,14 +96,14 @@ function writeError(error: unknown) {
   return apiError(500, 'room_operation_failed')
 }
 
-export async function handleRoom(request: Request, url: URL, route: Route, env?: GuestEnv) {
+export async function handleRoom(request: Request, url: URL, route: Route, env?: WorkerEnv) {
   let rotatedCookie: string | undefined
   const response = await roomResponse(request, url, route, env, cookie => { rotatedCookie = cookie })
   if (rotatedCookie && response.ok) response.headers.set('Set-Cookie', rotatedCookie)
   return response
 }
 
-async function roomResponse(request: Request, url: URL, route: Route, env: GuestEnv | undefined,
+async function roomResponse(request: Request, url: URL, route: Route, env: WorkerEnv | undefined,
   rotatedCookie: (cookie: string) => void) {
   const rejected = requestGuard(request, url, route.allow, env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
@@ -125,7 +125,9 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Guest
     const admission = request.method === 'POST' && (
       route.action === 'rooms' || route.action === 'join' || route.action === 'restore' || route.action === 'membership'
     )
-    const session = await authenticatedSession(request, url, env, renew, admission ? rotatedCookie : undefined)
+    const session = await authenticatedSession(request, url, env, {
+      renew, rotatedCookie: admission ? rotatedCookie : undefined,
+    })
     if (!session) return apiError(401, 'session_required')
     const actor = session.guestId
     const mismatch = expectedGuestError(request, actor)

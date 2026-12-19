@@ -1,12 +1,12 @@
 import { cleanupOrphanGuests } from '../../worker/guest-cleanup'
-import type { GuestEnv } from '../../worker/guest-http'
+import type { WorkerEnv } from '../../worker/environment'
 import worker from '../../worker/index'
 
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
 
-export async function testGuestCleanup(env: GuestEnv, room: string) {
+export async function testGuestCleanup(env: WorkerEnv, room: string) {
   const db = env.DB
   const foreignKeys = (await db.prepare(`
     SELECT name FROM sqlite_schema, pragma_foreign_key_list(name) AS fk

@@ -1,7 +1,7 @@
 import { isRoomSyncEvent, roomSyncCloseCodes, roomSyncGuestProtocolPrefix, roomSyncPong, roomSyncProtocol } from '../domain/room-sync'
 import type { RoomSyncEvent } from '../domain/room-sync'
-import { authenticatedSession } from './guest-http'
-import type { GuestEnv } from './guest-http'
+import { authenticatedSession } from './session-auth'
+import type { WorkerEnv } from './environment'
 import { apiError, isRecord, privateHeaders, readBody, requestGuard, validId } from './http-security'
 import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from './room-sync-store'
 import type { AuthorizedRoomSubscriber } from './room-sync-store'
@@ -56,7 +56,7 @@ function finish(socket: WebSocket, reason: 'room' | 'access' | 'capacity') {
 export class RoomSync implements DurableObject {
   private tail: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly ctx: DurableObjectState, private readonly env: GuestEnv) {}
+  constructor(private readonly ctx: DurableObjectState, private readonly env: WorkerEnv) {}
 
   private serial<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.tail.then(operation)
@@ -233,7 +233,7 @@ export function roomSyncRoute(path: string): string | undefined {
   return path.match(/^\/api\/rooms\/([^/]+)\/live$/)?.[1]
 }
 
-export async function handleRoomSync(request: Request, url: URL, room: string, env?: GuestEnv) {
+export async function handleRoomSync(request: Request, url: URL, room: string, env?: WorkerEnv) {
   const rejected = requestGuard(request, url, 'GET', env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   if (request.headers.get('Origin') !== url.origin) return apiError(403, 'invalid_origin')
@@ -248,7 +248,7 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
   }
   if (!env?.DB || !env.ROOM_SYNC) return apiError(503, 'sync_unavailable')
   try {
-    const actor = await authenticatedSession(request, url, env, false)
+    const actor = await authenticatedSession(request, url, env, { renew: false })
     if (!actor) return apiError(401, 'session_required')
     if (actor.guestId !== expectedGuest) return apiError(409, 'identity_changed')
     // Only server-resolved identities enter the DO. Never forward user-supplied internal headers.
@@ -269,7 +269,7 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
 export type NotificationContext = Pick<ExecutionContext, 'waitUntil'>
 
 // Room and settlement actions still identify their target from the request or invitation receipt.
-export async function notifyRoomAfterResponse(request: Request, response: Response, env?: GuestEnv, ctx?: NotificationContext) {
+export async function notifyRoomAfterResponse(request: Request, response: Response, env?: WorkerEnv, ctx?: NotificationContext) {
   if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
   const path = new URL(request.url).pathname
   let room = path.match(/^\/api\/rooms\/([^/]+)\/(?:settlements|participants|delete|membership|remove-profile|rename-profile|rename)$/)?.[1]
@@ -284,7 +284,7 @@ export async function notifyRoomAfterResponse(request: Request, response: Respon
 }
 
 /** Notification failure is independent of the committed HTTP result. A room alarm repairs missed signals. */
-export async function notifyRoom(room: string, env?: GuestEnv, ctx?: NotificationContext) {
+export async function notifyRoom(room: string, env?: WorkerEnv, ctx?: NotificationContext) {
   const namespace = env?.ROOM_SYNC
   if (!namespace) return
   const notify = (async () => {

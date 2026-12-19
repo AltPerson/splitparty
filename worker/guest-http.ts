@@ -1,21 +1,12 @@
 import { accessOptions, accessStatus, createGuest, identifyGuest, issueAccess, maxActiveSessions,
   previewAccess, redeemRecovery, resolveGuest, revokeAccess, revokeSession, updateLegacyRecovery } from './guest-store'
 import type { RecoveryClaim, SessionPolicy } from './guest-store'
-import { legacyRecoverySeconds, sessionAbsoluteSeconds, sessionIdleSeconds } from './retention-policy'
+import type { WorkerEnv } from './environment'
+import { explicitReadActivity, readSessionSecret, sessionCookie, sessionHash, sessionPolicy } from './session-auth'
 import { rotateGuestSession } from './session-rotation'
 import { accessPath, isAccessPurpose, isAccessReceiver } from '../domain/profile-access'
-import { apiError as error, exactKeys, expectedGuestError, isRecord, newSecret, privateHeaders, readBody, readJson, reply,
+import { apiError as error, exactKeys, expectedGuestError, hashSecret, isRecord, newSecret, privateHeaders, readBody, readJson, reply,
   requestGuard, secretPattern, validId } from './http-security'
-
-export type GuestEnv = {
-  DB: D1Database
-  ROOM_SYNC?: DurableObjectNamespace
-  ALLOW_LOCAL_HTTP?: string
-  SESSION_IDLE_SECONDS?: string
-  SESSION_ABSOLUTE_SECONDS?: string
-  RECOVERY_TTL_SECONDS?: string
-  ROOM_DAILY_CREATION_LIMIT?: string
-}
 
 const routes = {
   '/api/session': 'GET, POST, DELETE',
@@ -33,54 +24,10 @@ export function isGuestRoute(path: string): path is GuestRoute {
   return Object.hasOwn(routes, path)
 }
 
-function duration(value: string | undefined, maximum: number, now: number) {
-  if (value === undefined) return maximum
-  const seconds = Number(value)
-  if (!/^\d+$/.test(value) || seconds < 1 || seconds > maximum || !Number.isSafeInteger(now + seconds)) {
-    throw new Error('Invalid credential lifetime')
-  }
-  return seconds
-}
-
-function sessionPolicy(env: GuestEnv, now: number): SessionPolicy {
-  return {
-    idle: duration(env.SESSION_IDLE_SECONDS, sessionIdleSeconds, now),
-    absolute: duration(env.SESSION_ABSOLUTE_SECONDS, sessionAbsoluteSeconds, now),
-    recovery: duration(env.RECOVERY_TTL_SECONDS, legacyRecoverySeconds, now),
-  }
-}
-
-export async function hashSecret(secret: string) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function readCookie(request: Request, name: string) {
-  const prefix = `${name}=`
-  const cookies = (request.headers.get('Cookie') ?? '').split(';')
-    .map((part) => part.trim()).filter((part) => part.startsWith(prefix))
-  if (cookies.length !== 1) return
-  const secret = cookies[0].slice(prefix.length)
-  if (secretPattern.test(secret)) return secret
-}
-
-function sessionCookie(secure: boolean, { secret, maxAge }: { secret: string; maxAge: number }) {
-  return `${nameForTransport(secure)}=${secret}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
-}
-
-function nameForTransport(secure: boolean) {
-  return secure ? '__Host-splitparty' : 'splitparty-dev'
-}
-
-async function sessionHash(request: Request, secure: boolean) {
-  const cookie = readCookie(request, nameForTransport(secure))
-  return cookie ? hashSecret(cookie) : undefined
-}
-
 const connectHash = (token: string) => hashSecret(`splitparty:profile-connect:v1:${token}`)
 const receiverProof = (token: string, hash: string) => hashSecret(`splitparty:access-receiver:v1:${token}:${hash}`)
 
-async function profileAccess(request: Request, url: URL, path: GuestRoute, env: GuestEnv,
+async function profileAccess(request: Request, url: URL, path: GuestRoute, env: WorkerEnv,
   hash: string | undefined, policy: SessionPolicy) {
   const db = env.DB
   const { method } = request
@@ -206,39 +153,11 @@ async function handleAccessIssuer(db: D1Database, { request, url, path, hash, da
   return options instanceof Response ? options : reply(options)
 }
 
-export function explicitReadActivity(request: Request, url: URL) {
-  if (request.method !== 'GET' || request.headers.get('X-Session-Activity') !== 'explicit') return false
-  const origin = request.headers.get('Origin')
-  const site = request.headers.get('Sec-Fetch-Site')
-  return origin === null ? site === 'same-origin' : origin === url.origin && (site === null || site === 'same-origin')
-}
-
-export async function authenticatedSession(request: Request, url: URL, env: GuestEnv, renew = false,
-  rotatedCookie?: (cookie: string) => void) {
-  const secure = url.protocol === 'https:'
-  const secret = readCookie(request, nameForTransport(secure))
-  if (!secret) return
-  const hash = await hashSecret(secret)
-  const now = Math.floor(Date.now() / 1000)
-  const expected = request.headers.get('X-Expected-Guest-Id')
-  const mayRenew = renew && (validId(expected) || expected === null && request.method !== 'GET')
-  if (mayRenew && rotatedCookie) {
-    const rotated = await rotateGuestSession(env.DB, { secret, hash, expected, policy: sessionPolicy(env, now), hashSecret })
-    if (rotated) {
-      rotatedCookie(sessionCookie(secure, rotated))
-      return { guestId: rotated.guestId, hash: rotated.hash }
-    }
-  }
-  const guest = await (mayRenew ? resolveGuest(env.DB, hash, now, duration(env.SESSION_IDLE_SECONDS, sessionIdleSeconds, now), expected ?? undefined)
-    : identifyGuest(env.DB, hash, now))
-  if (guest) return { guestId: guest.guest_id, hash }
-}
-
 type GuestRequest = { request: Request; url: URL; now: number; policy: SessionPolicy }
 
 async function handleSession(db: D1Database, { request, url, now, policy }: GuestRequest) {
   const secure = url.protocol === 'https:'
-  const currentSecret = readCookie(request, nameForTransport(secure))
+  const currentSecret = readSessionSecret(request, secure)
   if (request.method === 'DELETE') {
     if (currentSecret) await revokeSession(db, await hashSecret(currentSecret), now)
     const expired = sessionCookie(secure, { secret: '', maxAge: 0 })
@@ -252,7 +171,7 @@ async function handleSession(db: D1Database, { request, url, now, policy }: Gues
     const active = request.method === 'POST' || explicitReadActivity(request, url)
     const mayRenew = active && (expected === null || validId(expected))
     if (mayRenew) {
-      const rotated = await rotateGuestSession(db, { secret: currentSecret, hash, expected, policy, hashSecret })
+      const rotated = await rotateGuestSession(db, { secret: currentSecret, hash, expected, policy })
       if (rotated) return Response.json({ guestId: rotated.guestId }, {
         headers: { ...privateHeaders, 'Set-Cookie': sessionCookie(secure, rotated) },
       })
@@ -303,7 +222,7 @@ async function recoveryInput(request: Request): Promise<string | Response> {
   return error(400, 'invalid_body')
 }
 
-export async function handleGuest(request: Request, url: URL, path: GuestRoute, env?: GuestEnv) {
+export async function handleGuest(request: Request, url: URL, path: GuestRoute, env?: WorkerEnv) {
   const rejected = requestGuard(request, url, routes[path], env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   const secure = url.protocol === 'https:'

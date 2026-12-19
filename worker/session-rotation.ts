@@ -1,4 +1,4 @@
-import { newSecret } from './http-security'
+import { hashSecret, newSecret } from './http-security'
 import { activeSession, oldSession, rotationWindowSeconds } from './retention-policy'
 import type { SessionPolicy } from './guest-store'
 
@@ -19,10 +19,9 @@ type RotationInput = {
   hash: string
   expected: string | null
   policy: SessionPolicy
-  hashSecret: (secret: string) => Promise<string>
 }
 
-export async function rotateGuestSession(db: D1Database, { secret, hash, expected, policy, hashSecret }: RotationInput) {
+export async function rotateGuestSession(db: D1Database, { secret, hash, expected, policy }: RotationInput) {
   // Short-lived local fixtures intentionally exercise exact expiry.
   if (policy.absolute <= rotationWindowSeconds || policy.idle <= rotationWindowSeconds) return null
   const eligible = `source.token_hash = ?1 AND (?2 IS NULL OR source.guest_id = ?2)
