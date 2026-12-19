@@ -9,11 +9,12 @@ import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settle
 import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { claimProfile, invitationNameConflict, joinAsNew, restoreMembership } from '../../worker/room-store'
+import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/room-store'
 import type { Session } from '../../worker/room-store'
 import { addUnclaimed, changeMembership } from '../../worker/rooms/membership.store'
 import { issueProfileInvite, redeemProfileInvite } from '../../worker/rooms/profile-invitation.store'
 import { removeProfile, renameProfile, renameRoom } from '../../worker/rooms/room-edits.store'
+import { restoreMembership } from '../../worker/rooms/room-return.store'
 import { beginRoomDeletion } from '../../worker/rooms/delete-room.store'
 import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
@@ -407,6 +408,37 @@ it('checks existing membership before exposing a visible name conflict on overla
 function editRoom(action: string, body: object, roomSync: DurableObjectNamespace) {
   return postAsGuest('/api/rooms/' + fixture.room.id + '/' + action, body, roomSync)
 }
+
+it.each(['roomId', 'token', 'code'] as const)('restores once through %s and charges only valid code requests', async kind => {
+  const { db, room, later, invitation, now, intent, roster, executedSql } = fixture
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const joined = await joinAsNew(db, invitation, later, { display: 'Later', normalized: 'later' }, now)
+  await changeMembership(db, room.id, later, { action: 'leave', ...intent() })
+
+  if (!('join_code' in room)) throw new Error('Expected a room with a join code')
+  const targets = { roomId: room.id, token: invitation.value, code: room.join_code }
+  const body = { [kind]: targets[kind], membershipVersion: 1, rosterVersion: roster() }
+  const restore = (data: object) => postAsGuest('/api/invitations/restore', data, roomSync, {
+    guestId: later.guestId, secret: 't'.repeat(43),
+  })
+  const quotaWrites = () => executedSql.filter(sql => sql.includes('INSERT INTO room_code_rate_limits')).length
+  expect((await restore({ ...body, membershipVersion: -1 })).status).toBe(400)
+  expect(quotaWrites()).toBe(0)
+  expect(notify).not.toHaveBeenCalled()
+
+  const restored = await restore(body)
+  expect(restored.status).toBe(200)
+  expect(await restored.json()).toEqual({ roomId: room.id, participantId: joined!.id })
+  expect(quotaWrites()).toBe(kind === 'code' ? 2 : 0)
+  expect(notify).toHaveBeenCalledTimes(1)
+
+  const replay = await restore(body)
+  expect(replay.status).toBe(409)
+  expect(await replay.json()).toEqual({ error: { code: 'membership_changed' } })
+  expect(quotaWrites()).toBe(kind === 'code' ? 4 : 0)
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
 
 it('notifies only the claimed room and only on first profile invitation redemption', async () => {
   const { db, room, owner, now, input, addExpense, intent, later } = fixture
