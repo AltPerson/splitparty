@@ -1,0 +1,121 @@
+// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
+async (page) => {
+  const origin = new globalThis.URL(page.url()).origin
+  const context = await page.context().browser().newContext({ locale: 'uk-UA' })
+  const tab = await context.newPage()
+  const token = 'NavProbe'.repeat(5) + 'xyz'
+  const id = '56c780fb-7d23-4b7f-8983-cd4f011da698'
+  const calls = []
+  let exposed = false
+  const inspect = value => { if (value.includes(token)) exposed = true }
+  context.on('request', request => {
+    const { pathname, search } = new globalThis.URL(request.url())
+    if (request.isNavigationRequest()) calls.length = 0
+    inspect(pathname + search + JSON.stringify(request.headers()))
+    if (pathname.startsWith('/api/')) calls.push({
+      pathname, method: request.method(), activity: request.headers()['x-session-activity'],
+    })
+  })
+  tab.on('console', message => inspect(message.text()))
+  tab.on('pageerror', error => inspect(error.message))
+  await context.addInitScript(() => {
+    const states = []
+    globalThis.recordedStates = states
+    for (const method of ['pushState', 'replaceState']) {
+      const original = globalThis.history[method].bind(globalThis.history)
+      globalThis.history[method] = (state, ...args) => {
+        states.push(state)
+        return original(state, ...args)
+      }
+    }
+  })
+  function check(value, message) {
+    if (value) return
+    const error = new Error(message)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
+  async function open(path) {
+    const response = await tab.goto(origin + path)
+    check(response.status() === 200, 'Expected an SPA document')
+    return response
+  }
+  async function checkPrivateState() {
+    inspect(await tab.evaluate(() => JSON.stringify([globalThis.recordedStates, globalThis.history.state,
+      globalThis.sessionStorage, globalThis.localStorage])))
+    check(!exposed, 'Fragment escaped into history data, storage, diagnostics or a request URL/header')
+  }
+  try {
+    for (const path of ['/JOIN', '/join/', '/RECOVER', '/connect/', '/create/', '/rooms/' + id + '/',
+      '/unrecognized']) {
+      await open(path + '#' + token)
+      await tab.locator('.notification[data-tone="error"]').filter({ hasText: 'Сторінку не знайдено' }).waitFor()
+      await tab.waitForURL(origin + '/')
+      check(calls.filter(call => call.pathname === '/api/session' && call.activity === 'explicit').length === 1,
+        'Unknown paths start one active document read')
+      check(calls.every(call => call.method === 'GET' && !call.pathname.includes(id)), 'Unknown route invoked a live action')
+      await checkPrivateState()
+    }
+
+    // Local assets canonicalize this direct request. A history traversal has no server redirect.
+    const encoded = '/rooms/%35' + id.slice(1)
+    const document = await open(encoded)
+    check(document.request().redirectedFrom() && new globalThis.URL(document.url()).pathname === '/rooms/' + id,
+      'Expected canonical room URL after the asset redirect')
+    await tab.waitForURL(origin + '/')
+    await tab.getByText(/Сесія більше не діє/).first().waitFor()
+    await tab.evaluate(path => {
+      globalThis.history.pushState(null, '', path)
+      globalThis.dispatchEvent(new globalThis.PopStateEvent('popstate'))
+    }, encoded)
+    await tab.locator('.notification').filter({ hasText: 'Сторінку не знайдено' }).waitFor()
+    await tab.waitForURL(origin + '/')
+
+    for (const path of ['/recover', '/connect']) {
+      await tab.goto('about:blank')
+      await open(path + '#' + token)
+      await tab.waitForURL(origin + '/')
+      check(calls[0]?.pathname === '/api/profile-access/preview',
+        'Private route skipped the preview')
+      check(!calls.some(call => call.pathname === '/api/session' && call.activity), 'Private route renewed a session')
+      check(calls.filter(call => call.method === 'POST').length === 1, 'Unexpected redemption or repeated preview')
+      await checkPrivateState()
+    }
+
+    await tab.goto(origin + '/#preview')
+    await tab.reload()
+    await tab.locator('.footer-utilities').waitFor()
+    check(calls.length === 0, 'Demo bootstrapped live data')
+    const before = await tab.evaluate(() => globalThis.history.length)
+    await open('/join?lang=en#' + token)
+    await tab.waitForURL(origin + '/')
+    check(calls.some(call => call.pathname === '/api/invitations/preview'), 'Localized link skipped preview')
+    check(await tab.evaluate(() => globalThis.history.length) === before + 1, 'Failure pushed a second entry')
+    await checkPrivateState()
+    await tab.goBack()
+    await tab.waitForURL(origin + '/#preview')
+    await tab.goForward()
+    await tab.waitForURL(origin + '/')
+
+    for (const [state, name] of [[{ privacyNotice: true }, 'Конфіденційність'], [{ legalNotice: 'terms' }, 'Умови використання']]) {
+      await tab.evaluate(value => globalThis.history.pushState(value, ''), state)
+      await tab.reload()
+      const notice = tab.getByRole('dialog', { name, exact: true })
+      await notice.waitFor()
+      await tab.goBack()
+      await notice.waitFor({ state: 'detached' })
+      await tab.goForward()
+      await notice.waitFor()
+      await tab.goBack()
+      await notice.waitFor({ state: 'detached' })
+    }
+    const guide = tab.locator('.footer-utilities a[href="/#guide"]')
+    const popup = context.waitForEvent('page')
+    await guide.click({ modifiers: ['Control'] })
+    const separate = await popup
+    await separate.waitForURL(origin + '/#guide')
+    check(tab.url() === origin + '/' && await tab.locator('dialog[open]').count() === 0, 'Modified click changed the opener')
+  } finally {
+    await context.close()
+  }
+}
