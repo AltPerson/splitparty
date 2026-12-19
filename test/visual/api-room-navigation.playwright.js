@@ -45,7 +45,27 @@ async (page, financeHeaders) => {
     await role(owner, 'button', 'Приєднатися до кімнати').waitFor()
     await owner.unroute(base + '/api/rooms', listFailure)
     await retryRooms.click()
-    await role(owner, 'link', 'Увійти до кімнати: ' + name).waitFor()
+    const enterRoom = role(owner, 'link', 'Увійти до кімнати: ' + name)
+    await enterRoom.waitFor()
+    const { guestId } = await request(owner, '/api/session', 200)
+    const activity = []
+    const observeActivity = request => {
+      if (request.url() === base + '/api/session' && request.headers()['x-session-activity'] === 'explicit') {
+        activity.push(request.headers()['x-expected-guest-id'])
+      }
+    }
+    owner.on('request', observeActivity)
+    const popup = owner.context().waitForEvent('page')
+    await enterRoom.click({ modifiers: ['Control'] })
+    const separate = await popup
+    await separate.waitForURL(url)
+    await separate.close()
+    check(owner.url() === base + '/' && activity.length === 0, 'Modified click must leave the opener passive')
+    await enterRoom.press('Enter')
+    await owner.waitForURL(url)
+    await role(owner, 'button', 'Видалити кімнату').waitFor()
+    owner.off('request', observeActivity)
+    check(activity.length === 1 && guestId && activity[0] === guestId, 'Keyboard navigation records one guest-bound activity read')
 
     await owner.goto(url)
     const deleteRoom = role(owner, 'button', 'Видалити кімнату')
