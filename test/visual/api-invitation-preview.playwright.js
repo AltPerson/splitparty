@@ -48,7 +48,8 @@ async (page) => {
       check(await free.count() === count, 'The preview shows every free profile in the small roster')
       if (count) {
         check(await role(tokenGuest, 'button', 'Продовжити').isDisabled(), 'Preview never preselects a free profile')
-        await free.first().check()
+        // Profiles created in the same second are ordered by id, independently of their names.
+        await role(tokenGuest, 'radio', 'Профіль 1 Вільний').check()
         check(await role(tokenGuest, 'button', 'Приєднатися як Профіль 1').isEnabled(), 'The chosen profile is named before joining')
       } else {
         check(await role(tokenGuest, 'textbox', 'Як тебе називати?').isVisible(), 'An empty roster of free profiles opens the name form')
