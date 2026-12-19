@@ -5,7 +5,12 @@ async (page) => {
   const other = await page.context().browser().newContext()
   const source = await context.newPage()
   context.setDefaultTimeout(12_000)
-  const check = (condition, message) => { if (!condition) throw new Error(message) }
+  const check = (condition, message, caller = check) => {
+    if (condition) return
+    const error = new Error(message)
+    Error.captureStackTrace(error, caller)
+    throw error
+  }
   const role = (scope, kind, name) => scope.getByRole(kind, { name, exact: true })
   const statusPath = '/api/session/status'
   const held = new Map()
@@ -17,7 +22,7 @@ async (page) => {
   const delay = () => source.waitForTimeout(100)
   async function waitForCount(count) {
     for (let tries = 0; statusRequests.length < count && tries < 30; tries++) await delay()
-    check(statusRequests.length === count, 'Expected ' + count + ' status requests, got ' + statusRequests.length)
+    check(statusRequests.length === count, 'Expected ' + count + ' status requests, got ' + statusRequests.length, waitForCount)
   }
   async function session() { return source.request.get(base + '/api/session') }
   async function closeTransfer(dialog) {
@@ -93,12 +98,14 @@ async (page) => {
     })
     await failure.waitFor()
     await waitForCount(1)
+    // Wall time spent waiting for the runner must not advance the backoff under test.
+    await source.clock.pauseAt(new Date(await source.evaluate(() => Date.now() + 1000)))
     const readsBeforeWake = overviewReads
     const wakeBurst = () => source.evaluate(() => {
       for (const event of ['focus', 'online', 'pageshow', 'focus']) globalThis.dispatchEvent(new globalThis.Event(event))
     })
     await wakeBurst()
-    await source.clock.runFor(4000)
+    await source.clock.runFor(3000) // Plus the first second advanced by pauseAt.
     check(statusRequests.length === 1 && await qr.isVisible(), 'Focus cannot bypass transient backoff')
     next = '429'
     await source.clock.runFor(1500)
@@ -137,6 +144,7 @@ async (page) => {
     await source.clock.runFor(12_000)
     check(statusRequests.length === 5, 'Hidden document pauses polling')
     next = 'held'
+    await source.clock.resume()
     await changeVisibility(true)
     await waitForCount(6)
     await wakeBurst()
