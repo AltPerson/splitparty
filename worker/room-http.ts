@@ -1,15 +1,18 @@
 import { normalizeRoomCode } from '../domain/room-codes'
-import { newParticipantName, newRoomLabel } from '../domain/room-names'
+import { newParticipantName } from '../domain/room-names'
 import { invitationPageSize, profileInvitationPrefix } from '../domain/invitation-preview'
 import type { InvitationPage } from '../domain/invitation-preview'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret, readJson, reply, requestGuard, revision, secretPattern } from './http-security'
-import { removeProfile, renameProfile, renameRoom } from './rooms/room-edits.store'
+import {
+  apiError, exactKeys, expectedGuestError, hashSecret, idPattern, isRecord, newSecret,
+  readJson, reply, requestGuard, revision, secretPattern,
+} from './http-security'
 import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
+import { handleRoomEdit } from './rooms/room-edits.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
 import { formerRooms } from './calculation-store'
@@ -81,16 +84,10 @@ async function roomWriteError(db: D1Database, id: string, session: rooms.Session
 }
 
 function writeError(error: unknown) {
-  const message = error instanceof Error ? error.message : ''
-  if (message.includes('room_not_found')) return apiError(404, 'room_not_found')
-  if (message.includes('profile_invitation_required')) return apiError(409, 'profile_invitation_required')
-  if (message.includes('profile_creation_finalized')) return apiError(409, 'profile_creation_finalized')
-  if (message.includes('roster_full')) return apiError(409, 'roster_full')
-  if (message.includes('foreign_room_limit')) return apiError(409, 'foreign_room_limit')
-  if (message.includes('pending_expenses_exist')) return apiError(409, 'pending_expenses_exist')
-  if (message.includes('UNIQUE constraint failed: participants.room_id, participants.normalized_name')) return apiError(409, 'name_taken')
-  if (message.includes('UNIQUE constraint failed: participants.room_id, participants.guest_id')) return apiError(409, 'already_joined')
-  return apiError(500, 'room_operation_failed')
+  const code = rooms.roomWriteFailure(error)
+  if (code === 'room_not_found') return apiError(404, code)
+  if (code === 'room_operation_failed') return apiError(500, code)
+  return apiError(409, code)
 }
 
 export async function handleRoom(request: Request, url: URL, route: Route, env?: WorkerEnv) {
@@ -176,34 +173,8 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     if (route.action === 'rooms') {
       return await handleCreateRoom({ db, session, url, data, dailyLimit })
     }
-    if (route.action === 'rename') {
-      const name = newRoomLabel(data.name)
-      const { actorVersion, nameRevision } = data
-      if (!name || !revision(actorVersion) || !revision(nameRevision) || !exactKeys(data, 'name', 'actorVersion', 'nameRevision')) {
-        return apiError(400, 'invalid_body')
-      }
-      const changed = await renameRoom(db, route.id, session, name, actorVersion, nameRevision)
-      if (changed) return reply(changed)
-      const current = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
-      if (!current) return await unavailable('room_not_found')
-      return apiError(409, current.closed_at !== null ? 'room_closed' :
-        current.membership_version !== actorVersion ? 'membership_changed' : 'room_name_changed')
-    }
-    if (route.action === 'remove-profile' || route.action === 'rename-profile') {
-      const { participantId, actorVersion, rosterVersion } = data
-      const renaming = route.action === 'rename-profile'
-      const profile = renaming ? newParticipantName(data.displayName) : undefined
-      if ((renaming && !profile) || !exactKeys(data, 'participantId', 'actorVersion', 'rosterVersion', ...(renaming ? ['displayName'] : [])) || typeof participantId !== 'string' ||
-        !idPattern.test(participantId) || !revision(actorVersion) || !revision(rosterVersion)) return apiError(400, 'invalid_body')
-      const intent = { actorVersion, rosterVersion }
-      const changed = profile ? await renameProfile(db, route.id, participantId, session, intent, profile)
-        : await removeProfile(db, route.id, participantId, session, intent)
-      if (changed) return reply({ participantId: changed.id, ...(profile && { displayName: profile.display }) })
-      const current = await rooms.roomAccess(db, route.id, session).first<rooms.Membership>()
-      if (!current) return await unavailable('room_not_found')
-      if (current.closed_at !== null) return apiError(409, 'room_closed')
-      return apiError(409, current.roster_version === rosterVersion && current.membership_version === actorVersion
-        ? renaming ? 'profile_rename_unavailable' : 'profile_removal_unavailable' : 'membership_changed')
+    if (route.action === 'rename' || route.action === 'remove-profile' || route.action === 'rename-profile') {
+      return await handleRoomEdit({ action: route.action, db, id: route.id, session, data })
     }
     if (route.action === 'participants') {
       const profile = newParticipantName(data.displayName)
@@ -339,10 +310,9 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
         return joined ? reply({ roomId: joined.room_id, participantId: joined.id }, 201) : await unavailable('invitation_not_found')
       } catch (error) {
         const failure = writeError(error)
-        if (error instanceof Error && error.message.includes('roster_full') &&
+        if (rooms.isRosterFull(error) &&
           await rooms.alreadyInInvitedRoom(db, credential, session)) return apiError(409, 'already_joined')
-        if (!(error instanceof Error) ||
-          !error.message.includes('UNIQUE constraint failed: participants.room_id, participants.normalized_name')) return failure
+        if (!rooms.isNameTaken(error)) return failure
         const conflict = await rooms.invitationNameConflict(db, credential, session, profile.normalized)
         if (!conflict) return await rooms.isSessionLive(db, session) ? failure : apiError(401, 'session_required')
         if (conflict.finalized) return apiError(409, 'profile_creation_finalized')

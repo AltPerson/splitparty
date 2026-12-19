@@ -18,6 +18,28 @@ export type Session = { guestId: string; hash: string }
 export type MemberIntent = { actorVersion: number; rosterVersion: number }
 export type FinancialMembership = Membership & { lifecycle_changed: number }
 
+// Join can require both follow-up checks even when another constraint wins the public error.
+export function isRosterFull(error: unknown) {
+  return error instanceof Error && error.message.includes('roster_full')
+}
+
+export function isNameTaken(error: unknown) {
+  return error instanceof Error && error.message.includes('UNIQUE constraint failed: participants.room_id, participants.normalized_name')
+}
+
+export function roomWriteFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  if (message.includes('room_not_found')) return 'room_not_found'
+  if (message.includes('profile_invitation_required')) return 'profile_invitation_required'
+  if (message.includes('profile_creation_finalized')) return 'profile_creation_finalized'
+  if (isRosterFull(error)) return 'roster_full'
+  if (message.includes('foreign_room_limit')) return 'foreign_room_limit'
+  if (message.includes('pending_expenses_exist')) return 'pending_expenses_exist'
+  if (isNameTaken(error)) return 'name_taken'
+  if (message.includes('UNIQUE constraint failed: participants.room_id, participants.guest_id')) return 'already_joined'
+  return 'room_operation_failed'
+}
+
 export const liveSession = `SELECT 1 FROM guest_sessions WHERE token_hash = ? AND guest_id = ? AND ${activeSession('guest_sessions')}`
 export const sessionBindings = (session: Session) => [session.hash, session.guestId] as const
 
