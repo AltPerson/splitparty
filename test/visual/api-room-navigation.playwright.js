@@ -4,7 +4,12 @@ async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
-  const check = (condition, reason) => { if (!condition) throw new Error(reason) }
+  function check(condition, reason) {
+    if (condition) return
+    const error = new Error(reason)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: typeof name === 'string' })
   const request = async (tab, path, status, method = 'GET', data) => {
     const response = await tab.request.fetch(base + path, { method, headers: await financeHeaders(tab, base, path, method), data })
@@ -69,6 +74,37 @@ async (page, financeHeaders) => {
     await retryRooms.click()
     const enterRoom = role(owner, 'link', 'Увійти до кімнати: ' + name)
     await enterRoom.waitFor()
+    // A remounted session observer would turn a bad URL into a failed session check.
+    let sessionReads = 0
+    let detailReads = 0
+    const rejectSession = route => {
+      sessionReads++
+      return listFailure(route)
+    }
+    const countDetails = request => {
+      if (request.url() === base + path) detailReads++
+    }
+    owner.on('request', countDetails)
+    await owner.route(base + '/api/session', rejectSession)
+    const encoded = '/rooms/%' + room.id.charCodeAt(0).toString(16) + room.id.slice(1)
+    for (const rejected of ['/join/', '/connect/', encoded, '/JOIN', '/rooms/not-an-id']) {
+      await owner.evaluate(path => {
+        globalThis.history.pushState(null, '', path)
+        globalThis.history.pushState(null, '', '/')
+      }, rejected)
+      await owner.goBack()
+      await owner.waitForURL(base + '/')
+      const error = owner.locator('.notification').filter({ hasText: 'Сторінку не знайдено' })
+      await error.waitFor()
+      await role(owner, 'button', 'Закрити сповіщення').click()
+      await error.waitFor({ state: 'detached' })
+      check(sessionReads === 0, 'Rejected entry triggered a session read')
+      check(detailReads === 0, 'Rejected entry triggered a room read')
+      check(await enterRoom.isVisible(), 'Rejected entry hid the guest room')
+    }
+    await owner.unroute(base + '/api/session', rejectSession)
+    owner.off('request', countDetails)
+
     const { guestId } = await request(owner, '/api/session', 200)
     const activity = []
     const observeActivity = request => {

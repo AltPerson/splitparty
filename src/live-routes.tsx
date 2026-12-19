@@ -31,11 +31,6 @@ type Feedback = {
 }
 
 export function LiveRoutes({ recovering, ...feedback }: Feedback & { recovering: boolean }) {
-  const { pathname } = useLocation()
-  const missing = <NotFound report={feedback.reportFailure} />
-  // Router matching decodes segments and tolerates trailing slashes. Live URLs do neither.
-  if (pathname.includes('%') || pathname.includes('//') || (pathname !== '/' && pathname.endsWith('/'))) return missing
-
   return <Routes>
     <Route element={<LiveLayout {...feedback} landing recovering={recovering} />}>
       <Route path="/" element={<Home />} />
@@ -46,7 +41,7 @@ export function LiveRoutes({ recovering, ...feedback }: Feedback & { recovering:
     </Route>
     <Route element={<LiveLayout {...feedback} />}>
       <Route path="/rooms/:roomId" caseSensitive element={<Room />} />
-      <Route path="*" element={missing} />
+      <Route path="*" element={<NotFound report={feedback.reportFailure} />} />
     </Route>
   </Routes>
 }
@@ -73,8 +68,11 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
   const { roomId } = useParams()
   const navigate = useNavigate()
   const copy = useCopy()
-  const invalidRoom = roomId !== undefined && !isId(roomId)
-  const hasLanding = landing && !invalidRoom
+  // Reject decoded matches and trailing slashes before any screen reads, but
+  // keep the session observer mounted through the replacement back to Home.
+  const invalidPath = pathname.includes('%') || pathname.includes('//') ||
+    (pathname !== '/' && pathname.endsWith('/')) || (roomId !== undefined && !isId(roomId))
+  const hasLanding = landing && !invalidPath
   const rooms = useGuestRooms({ pathname, hasLanding, recovering })
   const { session, verifiedGuest } = rooms
   const entry = useCodeEntry({ pathname, currentGuest: session.data, verifiedGuest })
@@ -90,7 +88,7 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
     document.querySelector<HTMLElement>('#main h1')?.focus({ preventScroll: true })
   }, [pathname, hash, recovering])
 
-  if (invalidRoom) return <NotFound report={feedback.reportFailure} />
+  if (invalidPath) return <NotFound report={feedback.reportFailure} />
   const header = <>
     <a className="skip-link" href="#main" onClick={event => {
       event.preventDefault()
