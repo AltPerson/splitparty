@@ -1,5 +1,5 @@
-import { accessOptions, accessStatus, changeRecovery, createGuest, identifyGuest, issueAccess, maxActiveSessions,
-  previewAccess, redeemRecovery, resolveGuest, revokeAccess, revokeSession } from './guest-store'
+import { accessOptions, accessStatus, createGuest, identifyGuest, issueAccess, maxActiveSessions,
+  previewAccess, redeemRecovery, resolveGuest, revokeAccess, revokeSession, updateLegacyRecovery } from './guest-store'
 import type { RecoveryClaim, SessionPolicy } from './guest-store'
 import { legacyRecoverySeconds, sessionAbsoluteSeconds, sessionIdleSeconds } from './retention-policy'
 import { rotateGuestSession } from './session-rotation'
@@ -234,9 +234,9 @@ export async function authenticatedSession(request: Request, url: URL, env: Gues
   if (guest) return { guestId: guest.guest_id, hash }
 }
 
-type SessionRequest = { request: Request; url: URL; now: number; policy: SessionPolicy }
+type GuestRequest = { request: Request; url: URL; now: number; policy: SessionPolicy }
 
-async function handleSession(db: D1Database, { request, url, now, policy }: SessionRequest) {
+async function handleSession(db: D1Database, { request, url, now, policy }: GuestRequest) {
   const secure = url.protocol === 'https:'
   const currentSecret = readCookie(request, nameForTransport(secure))
   if (request.method === 'DELETE') {
@@ -270,6 +270,30 @@ async function handleSession(db: D1Database, { request, url, now, policy }: Sess
   return Response.json({ guestId }, { status: 201, headers: { ...privateHeaders, 'Set-Cookie': cookie } })
 }
 
+async function handleLegacyRecovery(db: D1Database, { request, url, now, policy }: GuestRequest) {
+  const session = await sessionHash(request, url.protocol === 'https:')
+  if (!session) return error(401, 'session_required')
+  if (request.headers.has('X-Expected-Guest-Id')) {
+    const actor = await identifyGuest(db, session, now)
+    if (!actor) return error(401, 'session_required')
+    const mismatch = expectedGuestError(request, actor.guest_id)
+    if (mismatch) return mismatch
+  }
+
+  const credential = request.method === 'POST' ? newSecret() : undefined
+  const expiresAt = now + policy.recovery
+  const changed = await updateLegacyRecovery(db, {
+    sessionHash: session, now, idle: policy.idle,
+    replacement: credential ? { tokenHash: await hashSecret(credential), expiresAt } : null,
+  })
+  if (!changed) return error(401, 'session_required')
+  if (!credential) return new Response(null, { status: 204, headers: privateHeaders })
+
+  const link = new URL('/recover', url.origin)
+  link.hash = credential
+  return reply({ recoveryUrl: link.href, expiresAt }, 201)
+}
+
 async function recoveryInput(request: Request): Promise<string | Response> {
   const parsed = await readJson(request, 512)
   if (parsed instanceof Response) return parsed
@@ -280,7 +304,6 @@ async function recoveryInput(request: Request): Promise<string | Response> {
 }
 
 export async function handleGuest(request: Request, url: URL, path: GuestRoute, env?: GuestEnv) {
-  const { method } = request
   const rejected = requestGuard(request, url, routes[path], env?.ALLOW_LOCAL_HTTP)
   if (rejected) return rejected
   const secure = url.protocol === 'https:'
@@ -310,25 +333,10 @@ export async function handleGuest(request: Request, url: URL, path: GuestRoute, 
       })
     }
 
-    if (path === '/api/session') return await handleSession(db, { request, url, now, policy })
-
-    const session = await sessionHash(request, secure)
-    if (!session) return error(401, 'session_required')
-    if (request.headers.has('X-Expected-Guest-Id')) {
-      const actor = await identifyGuest(db, session, now)
-      if (!actor) return error(401, 'session_required')
-      const mismatch = expectedGuestError(request, actor.guest_id)
-      if (mismatch) return mismatch
-    }
-    const credential = method === 'POST' ? newSecret() : undefined
-    const changed = await changeRecovery(db, session, now, policy, credential && await hashSecret(credential))
-    if (!changed) return error(401, 'session_required')
-    if (!credential) return new Response(null, { status: 204, headers: privateHeaders })
-    const link = new URL('/recover', url.origin)
-    link.hash = credential
-    return Response.json({ recoveryUrl: link.href, expiresAt: now + policy.recovery }, {
-      status: 201, headers: privateHeaders,
-    })
+    const context = { request, url, now, policy }
+    if (path === '/api/session') return await handleSession(db, context)
+    if (path === '/api/recovery') return await handleLegacyRecovery(db, context)
+    throw new Error('Unhandled guest route')
   } catch {
     // Do not expose D1 errors, request bodies, URL fragments, or credentials.
     return error(500, 'identity_operation_failed')

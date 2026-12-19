@@ -308,10 +308,14 @@ async function testRecovery(a, b) {
   assert.ok(!JSON.stringify(beforeRegeneration).includes(first.token), 'Raw recovery token stored')
   const expected = { 'X-Expected-Guest-Id': a.guestId }
   for (const method of ['POST', 'DELETE']) {
+    await expectError(recoveryPath, 400, 'unexpected_body', { method, cookie: a.cookie, data: {} })
+    await expectError(recoveryPath, 400, 'invalid_expected_guest', {
+      method, cookie: a.cookie, headers: { 'X-Expected-Guest-Id': 'invalid' },
+    })
     await expectError(recoveryPath, 409, 'identity_changed', { method, cookie: b.cookie, headers: expected })
     await expectError(recoveryPath, 401, 'session_required', { method, headers: expected })
   }
-  assert.deepEqual(await state(), beforeRegeneration, 'Expected guest mismatch changed recovery state')
+  assert.deepEqual(await state(), beforeRegeneration, 'Rejected recovery request changed identity state')
   await withFault('recovery-insert', async () => {
     await expectError(recoveryPath, 500, 'identity_operation_failed', { method: 'POST', cookie: a.cookie })
     assert.deepEqual(await state(), beforeRegeneration, 'Failed regeneration revoked or replaced the active token')
