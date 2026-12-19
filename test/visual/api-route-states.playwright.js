@@ -211,6 +211,8 @@ async (page) => {
         check(await retry(receiver).count() === 1, 'Private preview retry survives the first anonymous session verification')
         const previewError = mark(receiver, 'Сервіс поки недоступний')
         await previewError.waitFor({ timeout: 3000 })
+        // Headless Chromium may park the pointer on the full-width toast and pause expiry.
+        await receiver.mouse.move(width / 2, 450)
         await previewError.waitFor({ state: 'detached', timeout: 5000 })
         check(await retry(receiver).count() === 1 && await retry(receiver).isEnabled(),
           'Private preview retry remains available after the toast expires')
@@ -254,6 +256,8 @@ async (page) => {
         await receiver.goto(connectUrl)
         await receiver.waitForURL(base + '/')
         await previewError.waitFor({ timeout: 3000 })
+        // Headless Chromium may park the pointer on the full-width toast and pause expiry.
+        await receiver.mouse.move(width / 2, 450)
         await previewError.waitFor({ state: 'detached', timeout: 5000 })
         check(await recovery(receiver).getByText(/Відкрий початкове приватне посилання/).isVisible() &&
           await retry(receiver).count() === 0 && redemptions === 0,

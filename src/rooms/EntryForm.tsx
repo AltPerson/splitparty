@@ -1,3 +1,4 @@
+import { Link, useLocation } from 'react-router'
 import { useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { defaultRoomCurrency, isRoomCurrency, roomCurrencies } from '../../domain/room-currency'
@@ -116,6 +117,7 @@ function EntryForm({
   needsName?: boolean
 }) {
   const copy = useCopy()
+  const { search } = useLocation()
   const [error, setError] = useState<EntryError>('')
   const message = typeof error === 'string' ? error : !confirmation && error.current() && error.untilConfirmed
   const [busy, setBusy] = useState(false)
@@ -159,7 +161,7 @@ function EntryForm({
 
   if (onClose) return <Sheet title={title} blurBackdrop closingDisabled={busy} onClose={onClose}>{form}</Sheet>
   return <main className="workspace entry" id="main" tabIndex={-1}>
-    <a className="text-action entry-back" href="#home">{copy('← На головну', '← Back to home')}</a>
+    <Link className="text-action entry-back" to={{ search, hash: '#home' }}>{copy('← На головну', '← Back to home')}</Link>
     <img src={welcome} width="1152" height="648" alt="" />
     <h1 tabIndex={-1}>{title}</h1>
     {roomName !== undefined && <p>{roomName}</p>}

@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
@@ -14,7 +15,6 @@ import { Sheet } from '../../ui'
 import { appendInvitationPage, joinRoom, loadInvitationPage, previewInvitation, restoreMembership } from '../api/join-room'
 import type { InvitationPreview, JoinIdentity, ReturnTarget } from '../api/join-room'
 import { roomPath } from '../navigation'
-import type { Navigate } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
 
 export type JoinDraft = { credential: ReturnTarget; preview: InvitationPreview; guest: string }
@@ -34,12 +34,12 @@ export async function openInvitation(credential: ReturnTarget, signal: AbortSign
   }, signal)
 }
 
-export function JoinRoom({ draft, navigate, background, reportFailure }: {
+export function JoinRoom({ draft, background, reportFailure }: {
   draft: JoinDraft
-  navigate: Navigate
   background: ReactNode
   reportFailure: ReportFailure
 }) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const { credential, guest } = draft
@@ -55,7 +55,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
   // Conflict recovery can refresh the preview while a second write is still blocked.
   const pendingRead = useRef<AbortController | null>(null)
   const pendingWrite = useRef<AbortController | null>(null)
-  const reconciliation = useEntryReconciliation(room => room.id === preview.room.id, navigate)
+  const reconciliation = useEntryReconciliation(room => room.id === preview.room.id)
 
   useEffect(() => () => {
     pendingRead.current?.abort()
@@ -154,7 +154,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
       void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
       void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
       if (identity === 'restore') queryClient.removeQueries({ queryKey: roomKey(guest, result.roomId) })
-      if (current()) navigate(roomPath(result.roomId), true)
+      if (current()) void navigate(roomPath(result.roomId), { replace: true })
     } catch (error) {
       if (current()) await handleJoinFailure(error)
     } finally {
@@ -219,7 +219,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
     </>
     return <>
       {background}
-      <Sheet title={copy('Повернутися до кімнати', 'Return to room')} blurBackdrop onClose={() => navigate('/', true)} closingDisabled={writing}>
+      <Sheet title={copy('Повернутися до кімнати', 'Return to room')} blurBackdrop onClose={() => void navigate('/', { replace: true })} closingDisabled={writing}>
         {(close) => <div className="form-stack">
           <div className="return-room-summary">
             <div className="membership-title">
@@ -239,7 +239,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
   }
   return <>
     {background}
-    <Sheet title={copy('Приєднатися до кімнати', 'Join a room')} blurBackdrop onClose={() => navigate('/', true)} closingDisabled={writing}>
+    <Sheet title={copy('Приєднатися до кімнати', 'Join a room')} blurBackdrop onClose={() => void navigate('/', { replace: true })} closingDisabled={writing}>
       {(cancel) => <JoinPreview preview={preview} available={available} choice={choice}
         choose={(value) => { setChoice(value); setMessage('') }} offered={offered}
         blocked={blocked} loading={reading} submitting={writing}

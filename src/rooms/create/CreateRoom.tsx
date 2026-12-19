@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router'
 import { useEffect, useRef } from 'react'
 import { newRoomLabel } from '../../../domain/room-names'
 import { ApiError, isAmbiguousWrite } from '../../api'
@@ -9,7 +10,6 @@ import { CreateRoomForm } from '../EntryForm'
 import type { CreateRoomInput } from '../EntryForm'
 import { isActiveOwnedRoom, readMemberships } from '../memberships'
 import { roomPath } from '../navigation'
-import type { Navigate } from '../navigation'
 import { OpenRoomLink, useEntryReconciliation } from '../use-entry-reconciliation'
 import { creationAvailabilityKey } from './use-creation-limits'
 
@@ -20,7 +20,6 @@ function invalidateAfterCreation(guest: string) {
 }
 
 type CreateRoomProps = {
-  navigate: Navigate
   currentGuest: string | null | undefined
   activeOwned?: Membership
   refetchAllowance: () => void
@@ -29,11 +28,12 @@ type CreateRoomProps = {
 }
 
 export function CreateRoom({
-  navigate, currentGuest, activeOwned, refetchAllowance, refetchAvailability, creationUnavailable,
+  currentGuest, activeOwned, refetchAllowance, refetchAvailability, creationUnavailable,
 }: CreateRoomProps) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
-  const entry = useEntryReconciliation(isActiveOwnedRoom, navigate)
+  const entry = useEntryReconciliation(isActiveOwnedRoom)
   // Binding a new session must not render before the parent observes its guest ID.
   const submittedGuest = useRef<string | null>(null)
 
@@ -77,7 +77,7 @@ export function CreateRoom({
       const { room } = await guestSession.scoped(actor, guest => createRoom(guest, input))
       // A verified guest switch rejects the receipt. Leaving the route only cancels navigation.
       invalidateAfterCreation(actor)
-      if (current()) navigate(roomPath(room.id), true)
+      if (current()) void navigate(roomPath(room.id), { replace: true })
     } catch (error) {
       if (!current()) return
       const recovery = recoverWrite(error, actor)
@@ -121,11 +121,11 @@ export function CreateRoom({
   return <CreateRoomForm
     parseRoomName={newRoomLabel}
     onCreate={handleCreate}
-    onClose={() => navigate('/', true)}
+    onClose={() => void navigate('/', { replace: true })}
     blocked={blocked}
     confirmation={existing && <p role="status">
       {copy('У тебе вже є відкрита кімната.', 'You already have an open room.')}{' '}
-      <OpenRoomLink room={existing} navigate={navigate} current={entry.found?.current} />
+      <OpenRoomLink room={existing} current={entry.found?.current} />
     </p>}
     followUp={followUp()}
   />

@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { Membership } from '../api'
 import { guestSession } from '../guest-session'
@@ -5,27 +6,24 @@ import { useCopy } from '../language'
 import { useMounted } from '../use-mounted'
 import { readMemberships } from './memberships'
 import { roomPath } from './navigation'
-import type { Navigate } from './navigation'
 
-export function OpenRoomLink({ room, navigate, current, className }: {
+export function OpenRoomLink({ room, current, className }: {
   room: Membership
-  navigate: Navigate
   current?: () => boolean
   className?: string
 }) {
   const copy = useCopy()
   const path = roomPath(room.id)
-  return <a className={className} href={path} onClick={event => {
-    event.preventDefault()
-    if (!current || current()) navigate(path, true)
-  }}>{copy('Відкрити кімнату ·', 'Open room ·')} {room.name}</a>
+  return <Link className={className} to={path} replace onClick={event => {
+    if (current && !current()) event.preventDefault()
+  }}>{copy('Відкрити кімнату ·', 'Open room ·')} {room.name}</Link>
 }
 
 type Recovery =
   | { kind: 'automatic' | 'manual' | 'required'; guest: string; current: () => boolean }
   | { kind: 'found'; room: Membership; current: () => boolean }
 
-export function useEntryReconciliation(match: (room: Membership) => boolean, navigate: Navigate) {
+export function useEntryReconciliation(match: (room: Membership) => boolean) {
   const copy = useCopy()
   const [recovery, setRecovery] = useState<Recovery>()
   const [note, setNote] = useState<{ text: string; current?: () => boolean }>()
@@ -94,7 +92,7 @@ export function useEntryReconciliation(match: (room: Membership) => boolean, nav
   const followUp = <>
     {cooldown && <p className="field-error" role="alert">{cooldown.message}</p>}
     {showNote && <p role="status">{note.text}</p>}
-    {found && <OpenRoomLink room={found.room} navigate={navigate} current={found.current} className="button soft" />}
+    {found && <OpenRoomLink room={found.room} current={found.current} className="button soft" />}
     {retryCheck && <button className="button soft" type="button" disabled={checking}
       aria-busy={checking || undefined} onClick={() => {
         if (retryCheck.current()) void reconcile(retryCheck.guest, 'manual')

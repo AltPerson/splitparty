@@ -1,6 +1,6 @@
 # Running SplitParty tests
 
-Start at the repository root with [Node and npm ci](../README.md#run-locally). Use disposable local data and keep reports outside the checkout. [Test discovery](../CONTRIBUTING.md#test-discovery) covers Vitest and the two TypeScript projects. On Node 22.13–22.17, add `--experimental-strip-types` after `node` for scripts that load TypeScript, including through helpers.
+Start at the repository root with [Node and npm ci](../README.md#run-locally). Use disposable local data and keep reports outside the checkout. [Test discovery](../CONTRIBUTING.md#test-discovery) covers Vitest and the two TypeScript projects. On the Node 22 line use 22.22.0 or later to match React Router and load TypeScript helpers directly.
 
 ## Build and smoke
 
@@ -68,7 +68,7 @@ For room changes, run `node test/visual/run.mjs api-room-management api-room-man
 
 ## Realtime
 
-Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Its `close()` stops sockets, the proxy and Miniflare. Call it in teardown. A startup failure before the runtime is returned can skip disposal.
+Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Its `close()` stops sockets, the proxy and Miniflare. Call it in teardown. Run `node test/realtime/startup.mjs` to inject a D1 failure and verify disposal before the proxy is returned.
 
 | Environment | Entry points under [test/realtime](realtime) |
 | --- | --- |

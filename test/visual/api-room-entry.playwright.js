@@ -141,6 +141,11 @@ async (page) => {
     await heading(guest, 'Спільні витрати з друзями')
     await guest.goForward()
     await heading(guest, 'Приєднатися до кімнати')
+    await role(guest, 'radio', 'Софія Вільний').waitFor()
+    check(await guest.evaluate(code => {
+      const state = JSON.stringify(globalThis.history.state)
+      return !state.includes(code) && !state.includes(code.replace('-', ''))
+    }, code), 'The code stays in memory outside history state')
     await guest.reload()
     await guest.getByRole('alert').filter({ hasText: 'Відкрий запрошення або введи код кімнати' }).waitFor()
     await guest.waitForURL(base + '/')

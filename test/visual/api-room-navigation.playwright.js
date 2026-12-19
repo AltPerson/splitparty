@@ -4,7 +4,12 @@ async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
-  const check = (condition, reason) => { if (!condition) throw new Error(reason) }
+  function check(condition, reason) {
+    if (condition) return
+    const error = new Error(reason)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: typeof name === 'string' })
   const request = async (tab, path, status, method = 'GET', data) => {
     const response = await tab.request.fetch(base + path, { method, headers: await financeHeaders(tab, base, path, method), data })
@@ -21,6 +26,28 @@ async (page, financeHeaders) => {
   try {
     const [owner, member, device, outside] = await Promise.all([context(), context(), context(), context()])
     for (const tab of [owner, member, outside]) await request(tab, '/api/session', 201, 'POST')
+    // Opening a sheet over Home must keep the same input and list observers mounted.
+    let formerReads = 0
+    const countFormer = request => {
+      if (request.url() === base + '/api/rooms/former') formerReads++
+    }
+    outside.on('request', countFormer)
+    const initialList = outside.waitForResponse(response => response.url() === base + '/api/rooms/former')
+    await outside.goto(base)
+    await initialList
+    const codeField = role(outside, 'textbox', 'Є код кімнати?')
+    await codeField.fill('ABCD')
+    await role(outside, 'link', 'Створити кімнату').click()
+    const create = role(outside, 'dialog', 'Створити кімнату')
+    await create.waitFor()
+    await outside.keyboard.press('Escape')
+    await create.waitFor({ state: 'detached' })
+    await outside.waitForURL(base + '/')
+    await focus(outside, role(outside, 'heading', 'Спільні витрати з друзями'))
+    check(await codeField.inputValue() === 'ABCD' && formerReads === 1,
+      'Closing Create preserved the unfinished code and did not remount former rooms')
+    outside.off('request', countFormer)
+
     const name = 'Вихідні в Карпатах'
     const { room, joinCode } = await request(owner, '/api/rooms', 201, 'POST', { name, displayName: 'Влад' })
     const joined = await request(member, '/api/invitations/join', 201, 'POST', { code: joinCode, displayName: 'Мая' })
@@ -45,7 +72,119 @@ async (page, financeHeaders) => {
     await role(owner, 'button', 'Приєднатися до кімнати').waitFor()
     await owner.unroute(base + '/api/rooms', listFailure)
     await retryRooms.click()
-    await role(owner, 'link', 'Увійти до кімнати: ' + name).waitFor()
+    const enterRoom = role(owner, 'link', 'Увійти до кімнати: ' + name)
+    await enterRoom.waitFor()
+    // A remounted session observer would turn a bad URL into a failed session check.
+    let sessionReads = 0
+    let detailReads = 0
+    const rejectSession = route => {
+      sessionReads++
+      return listFailure(route)
+    }
+    const countDetails = request => {
+      if (request.url() === base + path) detailReads++
+    }
+    owner.on('request', countDetails)
+    await owner.route(base + '/api/session', rejectSession)
+    const encoded = '/rooms/%' + room.id.charCodeAt(0).toString(16) + room.id.slice(1)
+    async function seedRejectedEntry(rejected) {
+      await owner.evaluate(path => {
+        globalThis.history.pushState(null, '', path)
+        globalThis.history.pushState(null, '', '/')
+      }, rejected)
+    }
+    async function backToHome() {
+      await owner.goBack()
+      await owner.waitForURL(base + '/')
+      const error = owner.locator('.notification').filter({ hasText: 'Сторінку не знайдено' })
+      await error.waitFor()
+      await role(owner, 'button', 'Закрити сповіщення').click()
+      await error.waitFor({ state: 'detached' })
+      check(sessionReads === 0, 'Rejected entry triggered a session read')
+      check(detailReads === 0, 'Rejected entry triggered a room read')
+    }
+    for (const rejected of ['/join/', '/connect/', encoded, '/JOIN', '/rooms/not-an-id']) {
+      await seedRejectedEntry(rejected)
+      await backToHome()
+      check(await enterRoom.isVisible(), 'Rejected entry hid the guest room')
+    }
+
+    async function checkDeletionTraversal(rejected, { holdWrite }) {
+      const endpoint = base + path + '/delete'
+      const methods = []
+      const release = Promise.withResolvers()
+      await owner.route(endpoint, async route => {
+        const method = route.request().method()
+        methods.push(method)
+        if (method === 'GET') return route.continue()
+        if (holdWrite) await release.promise
+        await listFailure(route)
+      })
+      try {
+        await seedRejectedEntry(rejected)
+        const label = 'Видалити кімнату'
+        await role(owner, 'button', label).click()
+        const dialog = role(owner, 'dialog', label + '?')
+        const confirm = role(dialog, 'button', label)
+        const status = role(dialog, 'button', 'Перевірити стан')
+        const sent = owner.waitForRequest(endpoint)
+        await confirm.click()
+        await sent
+        if (!holdWrite) await status.waitFor()
+        await backToHome()
+        check(await dialog.isVisible(), 'Rejected entry discarded the deletion dialog')
+        if (holdWrite) {
+          await owner.keyboard.press('Escape')
+          check(await confirm.isDisabled(), 'Pending deletion must remain locked after Back')
+          await confirm.evaluate(button => button.click())
+          release.resolve()
+        }
+        await status.waitFor()
+        await status.click()
+        await confirm.waitFor()
+        check(methods.join() === 'POST,GET', 'Only the explicit status check may follow a failed deletion')
+        await role(dialog, 'button', 'Скасувати').click()
+        await dialog.waitFor({ state: 'detached' })
+      } finally {
+        release.resolve()
+        await owner.unroute(endpoint)
+      }
+    }
+    for (const rejected of ['/join/', '/rooms/not-an-id', '/JOIN']) {
+      await checkDeletionTraversal(rejected, { holdWrite: true })
+      await checkDeletionTraversal(rejected, { holdWrite: false })
+    }
+    await owner.unroute(base + '/api/session', rejectSession)
+    owner.off('request', countDetails)
+
+    const { guestId } = await request(owner, '/api/session', 200)
+    const activity = []
+    const observeActivity = request => {
+      if (request.url() === base + '/api/session' && request.headers()['x-session-activity'] === 'explicit') {
+        activity.push(request.headers()['x-expected-guest-id'])
+      }
+    }
+    owner.on('request', observeActivity)
+    const popup = owner.context().waitForEvent('page')
+    await enterRoom.click({ modifiers: ['Control'] })
+    const separate = await popup
+    await separate.waitForURL(url)
+    await separate.close()
+    check(owner.url() === base + '/' && activity.length === 0, 'Modified click must leave the opener passive')
+    await enterRoom.press('Enter')
+    await owner.waitForURL(url)
+    await role(owner, 'button', 'Видалити кімнату').waitFor()
+    owner.off('request', observeActivity)
+    check(activity.length === 1 && guestId && activity[0] === guestId, 'Keyboard navigation records one guest-bound activity read')
+
+    activity.length = 0
+    owner.on('request', observeActivity)
+    const document = owner.waitForRequest(request => request.isNavigationRequest() && request.url() === base + '/')
+    await owner.locator('.brand').click()
+    await document
+    await enterRoom.waitFor()
+    owner.off('request', observeActivity)
+    check(activity.length === 1, 'Brand navigation renews the document session once')
 
     await owner.goto(url)
     const deleteRoom = role(owner, 'button', 'Видалити кімнату')
@@ -208,9 +347,18 @@ async (page, financeHeaders) => {
       check(!calculation.hasFinalized && calculation.pairs.length === 0 && calculation.pendingInvolvement === pending,
         'Unconfirmed expenses never create a balance')
 
+      const reads = []
+      const countLandingReads = request => {
+        const path = new globalThis.URL(request.url()).pathname
+        if (path === '/api/rooms/former' || path === '/api/rooms/allowance') reads.push(path)
+      }
+      tab.on('request', countLandingReads)
+      const initial = ['former', 'allowance'].map(name => tab.waitForResponse(base + '/api/rooms/' + name))
       await tab.goto(roomUrl + '/settlements')
+      await Promise.all(initial)
       const calculations = role(tab, 'dialog', 'Мої розрахунки')
       await role(calculations, 'heading', 'Ще немає підтверджених сум').waitFor()
+      await tab.locator('main#main.room-landing').waitFor({ state: 'attached' })
       const guidance = pending ? 'Є витрати з твоєю участю, які ще не порахували.'
         : 'Розрахунки з’являться після підтвердження витрат організатором.'
       await calculations.getByText(guidance, { exact: true }).waitFor()
@@ -218,6 +366,9 @@ async (page, financeHeaders) => {
       await tab.keyboard.press('Escape')
       await calculations.waitFor({ state: 'hidden' })
       await tab.waitForURL(base + '/')
+      await focus(tab, role(tab, 'heading', 'Спільні витрати з друзями'))
+      tab.off('request', countLandingReads)
+      check(reads.length === 2, 'Closing settlements remounted landing observers')
     }
     const emptyOwner = await context()
     await request(emptyOwner, '/api/session', 201, 'POST')

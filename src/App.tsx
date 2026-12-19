@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useCopy, useLanguage } from './language'
 import { generateRoomCode } from '../domain/room-codes'
 import { newParticipantName, participantName } from '../domain/room-names'
@@ -49,8 +50,8 @@ const roomActions = [
   { id: 'delete', label: ['Видалити кімнату', 'Delete room'], icon: 'trash' },
 ] as const
 
-function currentView() {
-  const [mode, subsection] = window.location.hash.slice(1).split('/')
+function demoRoute(hash: string) {
+  const [mode, subsection] = hash.slice(1).split('/')
   const destination = subsection ?? mode
   return { mode, subsection, opensCalculations: destination === 'debts' || destination === 'settlements' }
 }
@@ -58,7 +59,12 @@ function currentView() {
 export function App({ onNavigationFailure }: { onNavigationFailure: (message: string) => void }) {
   const copy = useCopy()
   const language = useLanguage()
-  const [route, setRoute] = useState(currentView)
+  const { hash, search } = useLocation()
+  const go = useNavigate()
+  const route = useMemo(() => demoRoute(hash), [hash])
+  function openSection(fragment: string, replace = false) {
+    void go({ search, hash: fragment }, { replace })
+  }
   const [sheet, setSheet] = useState<Dialog | { expenseId: string } | null>(() => route.opensCalculations ? 'calculations' : null)
   const [menuOpen, setMenuOpen] = useState(false)
   const nextRoomAction = useRef<Dialog | null>(null)
@@ -121,16 +127,15 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
   const sectionHref = (id: string) => `#${scopedRoute ? route.mode + '/' : ''}${id}`
   const openSheet = setSheet
 
-  useEffect(() => {
-    function onHashChange() {
-      nextRoomAction.current = null
-      setActionNote('')
-      const next = currentView()
-      setRoute(next); setMenuOpen(false); setSheet(next.opensCalculations ? 'calculations' : null)
-    }
-    window.addEventListener('hashchange', onHashChange)
-    return () => window.removeEventListener('hashchange', onHashChange)
-  }, [])
+  // Remove the old modal in the same commit that focuses the destination heading.
+  const [previousHash, setPreviousHash] = useState(hash)
+  if (previousHash !== hash) {
+    setPreviousHash(hash)
+    setActionNote('')
+    setMenuOpen(false)
+    setSheet(route.opensCalculations ? 'calculations' : null)
+  }
+  useLayoutEffect(() => { nextRoomAction.current = null }, [hash])
   useEffect(() => {
     if (route.mode === 'walkthrough' && route.subsection === 'start') setWalkthroughRoom(null)
   }, [route])
@@ -140,7 +145,6 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
   useEffect(() => {
     if (!missingInvite && !failed) return
     onNavigationFailure(navigationMessage)
-    setRoute(currentView())
   }, [missingInvite, failed, navigationMessage, onNavigationFailure])
 
   useLayoutEffect(() => {
@@ -178,7 +182,7 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
     let code = generateRoomCode()
     while (code === fixtureCode) code = generateRoomCode()
     setWalkthroughCode(code)
-    window.location.hash = '#walkthrough/expenses'
+    openSection('#walkthrough/expenses')
   }
 
   function findDemoRoom(code: string) {
@@ -205,7 +209,7 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
     }
     updateRoom((current) => ({ ...current, viewer: member.id,
       roster: 'id' in identity ? current.roster.map((person) => person.id === member.id ? member : person) : [...current.roster, member] }))
-    window.location.hash = sectionHref('expenses')
+    openSection(sectionHref('expenses'))
   }
 
 
@@ -213,7 +217,7 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
     <a className="skip-link" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>{copy("До вмісту", "Skip to content")}</a>
     <header className={`topbar${roomVisible ? ' room-topbar' : ''}`}>
       <div className="topbar-inner">
-        <a href="#home" className="brand"><img src="/brand/splitparty-mark.svg" alt="" width="32" height="32" /> <span>SplitParty</span></a>
+        <Link to={{ hash: '#home', search }} className="brand"><img src="/brand/splitparty-mark.svg" alt="" width="32" height="32" /> <span>SplitParty</span></Link>
         {roomVisible && <button className="icon-button" type="button" aria-label={copy("Меню кімнати", "Room menu")} aria-haspopup="dialog"
           aria-expanded={menuOpen} onClick={(event) => { event.currentTarget.focus(); setMenuOpen(true) }}><Icon name="more" /></button>}
       </div>
@@ -228,10 +232,10 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
         </div>}
       </Sheet>}
     </header>
-    {landing || missingInvite || failed ? <Landing findRoom={findDemoRoom} /> :
+    {landing || missingInvite || failed ? <Landing demo findRoom={findDemoRoom} /> :
       loading ? <><RoomSkeleton />{showLoadingPrompt
         ? <LoadingPrompt title={copy("Відкриваємо кімнату", "Opening room")} status={copy("Завантажуємо кімнату…", "Loading room…")}
-          icon="lock" actionLabel={copy("До кімнати", "Back to room")} cancel={() => { window.location.hash = '#expenses' }} />
+          icon="lock" actionLabel={copy("До кімнати", "Back to room")} cancel={() => { openSection('#expenses') }} />
         : <p className="sr-only" role="status">{copy("Відкриваємо кімнату…", "Opening room…")}</p>}</> :
       start ? <CreateRoomForm parseRoomName={value => newParticipantName(value)?.display}
         onCreate={createRoom} /> : join ?
@@ -239,8 +243,8 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
       <main className={`workspace${roomVisible ? ' workspace-room' : ''}`} id="main" tabIndex={-1}>
         {route.mode === 'preview' ? <section className="surface panel preview-index">
           <h1>{copy("Демо-сценарії", "Demo scenarios")}</h1>
-          <a className="text-action" href="#home">{copy("Демо · вхід до кімнати", "Demo · join a room")}</a>
-          <ul className="list">{previewViews.map(([href, uk, en]) => <li key={href}><a className="text-action" href={href}>{copy(uk, en)}</a></li>)}</ul>
+          <Link className="text-action" to={{ hash: '#home', search }}>{copy("Демо · вхід до кімнати", "Demo · join a room")}</Link>
+          <ul className="list">{previewViews.map(([href, uk, en]) => <li key={href}><Link className="text-action" to={{ hash: href, search }}>{copy(uk, en)}</Link></li>)}</ul>
         </section> : <>
           <div className="room-header">
             <div className="room-heading"><h1 tabIndex={-1}>{roomName}</h1><p><Icon name="people" size={17} /> {roomCount}</p></div>
@@ -280,10 +284,9 @@ export function App({ onNavigationFailure }: { onNavigationFailure: (message: st
       context={expenseForm ? `${roomName} · ${roomCount}` : undefined} onClose={() => {
       setSheet(null)
       setActionNote('')
-      if (routeSheet) window.location.hash = '#expenses'
+      if (routeSheet) openSection('#expenses')
       if (currentSheet === 'calculations' && route.opensCalculations) {
-        window.history.replaceState(null, '', sectionHref('expenses'))
-        setRoute(currentView())
+        openSection(sectionHref('expenses'), true)
       }
       if (currentSheet === 'confirm' && finalizationComplete.current) {
         finalizationComplete.current = false

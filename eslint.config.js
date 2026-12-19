@@ -9,7 +9,7 @@ export default defineConfig(
   tseslint.configs.recommended,
   {
     files: [
-      'src/App.tsx', 'src/main.tsx', 'src/participants.tsx', 'src/real-app.tsx', 'src/route-failure.tsx',
+      'src/App.tsx', 'src/main.tsx', 'src/participants.tsx', 'src/live-routes.tsx', 'src/route-failure.tsx',
       'src/expenses.tsx', 'src/live-expenses.tsx', 'src/rooms/**/*.{ts,tsx}', 'src/room-entry.tsx', 'src/join-preview.tsx', 'src/recovery.tsx',
       'src/RecoveryPrompt.tsx', 'src/recovery-session-status.ts', 'src/use-access-options.ts',
       'src/use-room-sync.tsx', 'src/ui.tsx',

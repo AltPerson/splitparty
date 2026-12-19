@@ -63,6 +63,16 @@ async (page) => {
 
     await actor.goto(base)
     await enterCode()
+    // Leave the code flow without a reload. Back must not reopen the previous preview.
+    await actor.evaluate(() => {
+      globalThis.history.pushState(null, '', '/create')
+      globalThis.dispatchEvent(new globalThis.PopStateEvent('popstate'))
+    })
+    await role(actor, 'dialog', 'Створити кімнату').waitFor()
+    await actor.goBack()
+    await actor.getByRole('alert').filter({ hasText: 'Відкрий запрошення або введи код кімнати' }).waitFor()
+    await actor.waitForURL(base + '/')
+    await enterCode()
     await name.fill('Старий гість')
     await switchGuest(actor, replacement)
     await actor.waitForURL(base + '/')
@@ -71,6 +81,28 @@ async (page) => {
       'The previous code preview disappears when the session changes')
     await enterCode()
     check(await name.inputValue() === '' && writes === 0, 'The new guest starts with an empty draft and no join writes')
+  }
+
+  async function checkDeletionGuestChange(host, replacement, roomId) {
+    const context = await browser.newContext({ reducedMotion: 'reduce', storageState: await host.context().storageState() })
+    contexts.push(context)
+    const tab = await context.newPage()
+    const endpoint = roomList + '/' + roomId + '/delete'
+    const methods = []
+    await tab.route(endpoint, route => {
+      methods.push(route.request().method())
+      return route.fulfill({ status: 503, json: { error: { code: 'room_operation_failed' } } })
+    })
+    await tab.goto(base)
+    await role(tab, 'button', 'Видалити кімнату').click()
+    const dialog = role(tab, 'dialog', 'Видалити кімнату?')
+    await role(dialog, 'button', 'Видалити кімнату').click()
+    await role(dialog, 'button', 'Перевірити стан').waitFor()
+    await switchGuest(tab, replacement)
+    await dialog.waitFor({ state: 'detached' })
+    await role(tab, 'link', 'Створити кімнату').waitFor()
+    check(methods.join() === 'POST' && !await role(tab, 'button', 'Перевірити стан').count(),
+      'Changing guest drops deletion recovery without replaying or checking the old guest’s request')
   }
 
   async function checkLateMemberPreview(actor, replacement, invitationUrl) {
@@ -275,6 +307,7 @@ async (page) => {
       headers: { Origin: base }, data: { name: 'Кімната попередньої сесії', displayName: 'Організатор' },
     })
     const { invitationUrl, joinCode, room } = await created.json()
+    await checkDeletionGuestChange(host, replacement, room.id)
     await checkCodeGuestChange(replacement, joinCode, room.name)
     await checkLateMemberPreview(host, replacement, invitationUrl)
     await original.goto(invitationUrl)

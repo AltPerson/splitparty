@@ -207,6 +207,7 @@ async (page, financeHeaders) => {
       await button(leaving, 'Вийти').click()
       await member.waitForURL(base + '/#calculations-' + id)
       await button(role(member, 'dialog', 'Мої розрахунки'), 'Оновити розрахунки').waitFor()
+      await member.locator('main#main.room-landing').waitFor({ state: 'attached' })
       await member.unroute(personal, offline)
       const retriedFinance = member.waitForResponse(response =>
         response.request().method() === 'GET' && response.url() === personal && response.ok())

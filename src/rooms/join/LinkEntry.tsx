@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { invitationTokenPattern, isId } from '../../api'
@@ -7,12 +8,10 @@ import { canRetryRead, RouteFailure, useRateLimitDeadline } from '../../route-fa
 import type { ReportFailure } from '../../route-failure'
 import { LoadingPrompt, useLoadingPromptDelay } from '../../ui'
 import { roomPath } from '../navigation'
-import type { Navigate } from '../navigation'
 import { JoinRoom, openInvitation } from './JoinRoom'
 import type { JoinDraft } from './JoinRoom'
 
 type LinkEntryProps = {
-  navigate: Navigate
   currentGuest: string | null | undefined
   background: ReactNode
   reportFailure: ReportFailure
@@ -29,7 +28,8 @@ function previewRetry(error: unknown, limitedUntil?: number) {
   return session?.error === error ? 'session' : 'route'
 }
 
-export function LinkEntry({ token, returnRoomId, navigate, currentGuest, background, reportFailure }: LinkEntryProps) {
+export function LinkEntry({ token, returnRoomId, currentGuest, background, reportFailure }: LinkEntryProps) {
+  const navigate = useNavigate()
   const copy = useCopy()
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   const returning = returnRoomId !== undefined
@@ -45,7 +45,7 @@ export function LinkEntry({ token, returnRoomId, navigate, currentGuest, backgro
       return openInvitation(credential, request.signal)
     }).then(({ draft, member }) => {
       if (request.signal.aborted) return
-      if (member) navigate(roomPath(draft.preview.room.id), true)
+      if (member) void navigate(roomPath(draft.preview.room.id), { replace: true })
       else setPreview({ status: 'ready', draft })
     }).catch(error => {
       if (!request.signal.aborted) setPreview({ status: 'failed', error })
@@ -62,7 +62,7 @@ export function LinkEntry({ token, returnRoomId, navigate, currentGuest, backgro
   const showLoadingPrompt = useLoadingPromptDelay(valid && preview.status === 'loading')
 
   if (preview.status === 'ready' && !guestChanged) {
-    return <JoinRoom draft={preview.draft} navigate={navigate} background={background} reportFailure={reportFailure} />
+    return <JoinRoom draft={preview.draft} background={background} reportFailure={reportFailure} />
   }
   if (!valid || guestChanged || preview.status === 'failed') {
     const error = preview.status === 'failed' ? preview.error : identityChanged
@@ -80,7 +80,7 @@ export function LinkEntry({ token, returnRoomId, navigate, currentGuest, backgro
   return <>
     <div inert>{background}</div>
     {showLoadingPrompt
-      ? <LoadingPrompt title={title} status={status} icon={returning ? "enter" : "link"} cancel={() => navigate('/', true)} />
+      ? <LoadingPrompt title={title} status={status} icon={returning ? "enter" : "link"} cancel={() => void navigate('/', { replace: true })} />
       : <p className="sr-only" role="status">{status}</p>}
   </>
 }

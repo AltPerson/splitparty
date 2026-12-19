@@ -4,7 +4,10 @@ Work on the application from `master`. Start with [the local setup](README.md#ru
 
 ## Find a screen
 
-[index.html](index.html) loads [main.tsx](src/main.tsx). `Routes` handles location changes, history and navigation feedback. For a live page follow [RealApp](src/real-app.tsx) into the named component below. Check the examples with `node test/visual/run.mjs <name>`.
+[index.html](index.html) loads [main.tsx](src/main.tsx). One BrowserRouter owns history. [LiveRoutes](src/live-routes.tsx) declares the live screens. LiveLayout validates the room parameter before reads and keeps the session, deletion receipt, creation limits and Join draft mounted across screens. Check the examples with `node test/visual/run.mjs <name>`.
+
+- **Follow a room link.** [Memberships](src/rooms/RoomLists.tsx) uses Link. [recordRoomActivity](src/rooms/navigation.ts) renews the current guest once on ordinary entry. Modified clicks leave the opener passive. The brand loads a fresh document. The room route renders RealRoom. Direct settlements and the legacy calculations fragment both keep Home behind PersonalHistory. [Room navigation checks](test/visual/api-room-navigation.playwright.js) count reads and verify the background.
+- **Follow a failed private entry.** Before mounting, destination skips document renewal for the same private paths that render PrivateEntry. [RecoveryPrompt](src/RecoveryPrompt.tsx) previews the fragment over an inert background. On failure Application checks the current location before replacing the entry and handing feedback to Home. [Navigation checks](test/visual/api-navigation-contract.playwright.js) distinguish raw paths from asset redirects and check private state, notices and history.
 
 | Location or action | Follow the data | Example check |
 | --- | --- | --- |
@@ -88,7 +91,7 @@ The [transport tests](src/api.test.ts) exercise `DELETE /api/profile-access` dir
 
 `npm run lint` checks the Rules of Hooks and effect dependencies in the [configured React modules](eslint.config.js). Extend the file list as you extract or change components. Check what should restart each effect before adding dependencies.
 
-[RouteFailure](src/route-failure.tsx) shares the reporting contract between the router, live screens and [recovery](src/RecoveryPrompt.tsx). Follow `RouteProblem` from the caller through `routeMessage` to [Routes](src/main.tsx). Only route and session retries retain a destination. Checking rooms reads the current session. Reopening a private link is guidance only. See [UK/EN copy](src/route-failure.test.ts) and [browser checks](test/visual/api-language-preview.playwright.js). Room lists and the return dialog share [RoomParticipantIcons](src/room-entry.tsx).
+[RouteFailure](src/route-failure.tsx) shares the reporting contract between the router, live screens and [recovery](src/RecoveryPrompt.tsx). Follow `RouteProblem` from the caller through `routeMessage` to [Application](src/main.tsx). Only route and session retries retain a destination. Checking rooms reads the current session. Reopening a private link is guidance only. See [UK/EN copy](src/route-failure.test.ts) and [browser checks](test/visual/api-language-preview.playwright.js). Room lists and the return dialog share [RoomParticipantIcons](src/room-entry.tsx).
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
@@ -120,7 +123,7 @@ Before merging, verify the current base and independently approved head against 
 
 ## Worker fixtures and browser runs
 
-The [test guide](test/README.md) maps each runner to its build, inputs, fixtures and cleanup. These checks run separately from Vitest. On Node 22.13–22.17 add `--experimental-strip-types` after `node` in every command below. Both the scripts and their helpers can import TypeScript. For example, run `node --experimental-strip-types test/realtime/draft-roster.mjs`.
+The [test guide](test/README.md) maps each runner to its build, inputs, fixtures and cleanup. These checks run separately from Vitest. The Node 22 line starts at 22.22.0 for React Router. Direct TypeScript imports work without an extra flag.
 
 - **Identity and local D1** — Check the [ports and modes](test/README.md#identity-and-local-d1) before starting [the identity Worker](test/identity/worker.ts). Run `node test/identity/run.mjs`, then separate invocations with `--credential-cleanup-only`, `--guest-retention-only` or `--legacy-upgrade-only`.
 - **Settlement race** — `node test/identity/settlement-roster-race.mjs` bundles [the application Worker](worker/index.ts) with a local barrier at the [selection read](worker/settlement-store.ts). A stale roster must hide the selected row. A later write refusal can return the same conflict, so the [test](test/identity/settlement-roster-race.mjs) checks both the row count and the response.
