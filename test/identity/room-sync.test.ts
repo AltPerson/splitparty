@@ -382,6 +382,31 @@ function postAsGuest(path: string, body: object, roomSync: DurableObjectNamespac
   return worker.fetch(request, { DB: fixture.db, ROOM_SYNC: roomSync })
 }
 
+it.each(['new', 'claim'] as const)('notifies once for a %s join and stays silent on replay', async kind => {
+  const { db, room, owner, later, now, invitation, roster } = fixture
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const free = await addUnclaimed(db, room.id, owner, { display: 'Reserved', normalized: 'reserved' }, now, 0)
+  if (!('join_code' in room)) throw new Error('Expected a room with a join code')
+  const body = kind === 'new'
+    ? { token: invitation.value, displayName: 'Later' }
+    : { code: room.join_code, participantId: free!.id, rosterVersion: roster() }
+  const join = () => postAsGuest('/api/invitations/join', body, roomSync, {
+    guestId: later.guestId, secret: 't'.repeat(43),
+  })
+
+  const accepted = await join()
+  expect(accepted.status).toBe(kind === 'new' ? 201 : 200)
+  expect(await accepted.json()).toEqual({
+    roomId: room.id, participantId: kind === 'new' ? expect.any(String) : free!.id,
+  })
+  expect(notify).toHaveBeenCalledTimes(1)
+  const replay = await join()
+  expect(replay.status).toBe(409)
+  expect(await replay.json()).toEqual({ error: { code: kind === 'new' ? 'already_joined' : 'profile_unavailable' } })
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
 it('checks existing membership before exposing a visible name conflict on overlapping join failures', async () => {
   const { roomSync, notify } = notificationFixture()
   const { seedRoom, outsider, hooks, executedSql } = fixture
