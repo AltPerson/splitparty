@@ -34,7 +34,10 @@ async (page) => {
     await source.clock.install({ time: new Date(Date.now() - 60_000) })
     await source.goto(base + '/rooms/' + room.id)
     await role(source, 'heading', 'Сеанс перенесення').waitFor()
+    const isOverview = request => request.method() === 'GET' && request.url().startsWith(base + '/api/rooms/' + room.id + '/expenses?include=active')
+    let overviewReads = 0
     source.on('request', (request) => {
+      if (isOverview(request)) overviewReads++
       const path = new globalThis.URL(request.url()).pathname
       if (path === '/api/session' && request.method() !== 'GET' || path === '/api/profile-access/redeem') forbidden.push(path)
       if (path === statusPath) {
@@ -90,6 +93,7 @@ async (page) => {
     })
     await failure.waitFor()
     await waitForCount(1)
+    const readsBeforeWake = overviewReads
     const wakeBurst = () => source.evaluate(() => {
       for (const event of ['focus', 'online', 'pageshow', 'focus']) globalThis.dispatchEvent(new globalThis.Event(event))
     })
@@ -138,11 +142,17 @@ async (page) => {
     await wakeBurst()
     await source.clock.runFor(7_000)
     check(statusRequests.length === 6, 'Wake events coalesce while a request is held')
+    check(overviewReads === readsBeforeWake, 'Wake must not refresh the room while the transfer QR is visible')
     await closeTransfer(dialog)
     held.get(6)?.resolve(401)
     await source.clock.runFor(10_000)
     check(statusRequests.length === 6 && (await session()).status() === 200 && source.url().endsWith('/' + room.id),
       'Late 401 after dismiss does not clear the session or navigate')
+
+    const resumed = source.waitForResponse(response => isOverview(response.request()) && response.ok())
+    await wakeBurst()
+    await source.clock.runFor(100)
+    await resumed
 
     check(!forbidden.length && statusRequests.every(({ verb, guest, body }) =>
       verb === 'GET' && guest === identity.guestId && body === null), 'Polling uses only expected-guest GET without a body')
