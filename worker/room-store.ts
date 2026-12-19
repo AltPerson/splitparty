@@ -50,10 +50,10 @@ export async function isSessionLive(db: D1Database, session: Session) {
 const membershipColumns = `r.id, r.name, r.currency, r.name_revision, r.created_at, r.closed_at,
   p.id AS participant_id, (r.organizer_guest_id = p.guest_id) AS is_organizer, p.membership_state, p.membership_version, r.roster_version,
   (r.organizer_guest_id = p.guest_id) AS can_delete, r.first_used_at`
-const memberships = 'participants AS p JOIN rooms AS r ON r.id = p.room_id'
+export const memberships = 'participants AS p JOIN rooms AS r ON r.id = p.room_id'
 export const liveRoom = 'r.deleted_at IS NULL AND r.expires_at > unixepoch()'
 const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
-const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
+export const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
   AND EXISTS (${liveSession})`
 const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
   SELECT 1 FROM room_lifecycle_audit a WHERE a.room_id = r.id AND a.subject_id IS NOT NULL
@@ -237,34 +237,6 @@ export function restoreMembership(
     .bind(target.value, ...sessionBindings(session), session.guestId, generation, roster).first<Joined>()
 }
 
-export type MembershipAction = 'leave' | 'kick' | 'grant' | 'revoke'
-export function changeMembership(
-  db: D1Database, room: string, session: Session, action: MembershipAction,
-  actorVersion: number, rosterVersion: number, subjectId: string | null, subjectVersion: number,
-) {
-  const organizer = 'r.organizer_guest_id = p.guest_id'
-  const filter = {
-    leave: `NOT (${organizer}) AND subject.id = p.id AND subject.membership_state = 'active'`,
-    kick: `${organizer} AND subject.id <> p.id AND subject.membership_state = 'active'`,
-    grant: "subject.membership_state = 'kicked' AND subject.return_granted_by IS NULL",
-    revoke: `subject.membership_state = 'kicked' AND subject.return_granted_by IS NOT NULL
-      AND (${organizer} OR subject.return_granted_by = p.id)`,
-  }[action]
-  const next = { leave: "'left'", kick: "'kicked'", grant: "'kicked'", revoke: "'kicked'" }[action]
-  const actor = `SELECT p.id FROM ${memberships}
-    WHERE r.id = subject.room_id AND ${ordinaryMember} AND p.membership_version = ? AND r.roster_version = ?
-      ${action === 'leave' ? '' : 'AND r.closed_at IS NULL'} AND ${filter}`
-  return db.prepare(`UPDATE participants AS subject
-    SET membership_state = ${next}, membership_version = membership_version + 1,
-      lifecycle_actor_id = (${actor}), return_granted_by = ${action === 'grant' ? `(${actor})` : 'NULL'}
-    WHERE subject.room_id = ? AND (? IS NULL OR subject.id = ?) AND subject.guest_id IS NOT NULL
-      AND subject.membership_version = ? AND EXISTS (${actor}) RETURNING id`)
-    .bind(...Array.from({ length: action === 'grant' ? 2 : 1 }, () =>
-      [session.guestId, ...sessionBindings(session), actorVersion, rosterVersion]).flat(),
-      room, subjectId, subjectId, subjectVersion, session.guestId, ...sessionBindings(session), actorVersion, rosterVersion)
-    .first<{ id: string }>()
-}
-
 export async function invitationNameConflict(db: D1Database, credential: InvitationCredential, session: Session, normalized: string) {
   const row = await db.prepare(`SELECT p.display_name, CASE WHEN p.guest_id IS NULL THEN p.id END AS unclaimed_id, r.roster_version,
     ${sealedRound} AS finalized,
@@ -277,14 +249,6 @@ export async function invitationNameConflict(db: D1Database, credential: Invitat
     .first<{ display_name: string; unclaimed_id: string | null; joined: number; visible: number; roster_version: number; finalized: number }>()
   // The room may have finalized since the conflicting insert. Only the current snapshot can offer a profile.
   return row?.finalized ? { finalized: true as const } : row
-}
-
-export function addUnclaimed(db: D1Database, id: string, session: Session, profile: ParticipantName, now: number, generation: number) {
-  return db.prepare(`INSERT INTO participants (id, room_id, display_name, normalized_name, created_at)
-    SELECT ?, r.id, ?, ?, ? FROM ${memberships} WHERE r.id = ? AND r.closed_at IS NULL
-      AND ${ordinaryMember} AND p.membership_version = ?
-    RETURNING id`).bind(crypto.randomUUID(), profile.display, profile.normalized, now, id, session.guestId,
-      ...sessionBindings(session), generation).first<{ id: string }>()
 }
 
 export function alreadyInInvitedRoom(db: D1Database, credential: InvitationCredential, session: Session) {

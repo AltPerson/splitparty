@@ -12,6 +12,7 @@ import * as rooms from './room-store'
 import { handleCreateRoom } from './rooms/create-room.http'
 import { creationAvailability, roomAllowance } from './rooms/create-room.store'
 import { handleRoomDeletion } from './rooms/delete-room.http'
+import { handleAddParticipant, handleMembershipChange, memberWriteError } from './rooms/membership.http'
 import { handleRoomEdit } from './rooms/room-edits.http'
 import { invitationView, roomDetailsView, roomView } from './rooms/room-views'
 import { roomCodeRetryAfter } from './room-code-rate-limit'
@@ -72,15 +73,6 @@ function invitationPage(value: unknown): InvitationPage | null {
     offset >= (group === 'claimed' ? claimedCount : participantCount - claimedCount) ||
     (rosterVersion !== undefined && !revision(rosterVersion))) return null
   return { group, offset, participantCount, claimedCount, rosterVersion }
-}
-
-async function roomWriteError(db: D1Database, id: string, session: rooms.Session, organizerOnly = true) {
-  const member = await rooms.roomAccess(db, id, session).first<rooms.Membership>()
-  if (!member && !await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
-  if (!member) return apiError(404, 'room_not_found')
-  if (organizerOnly && !member.is_organizer) return apiError(403, 'organizer_required')
-  if (member.closed_at !== null) return apiError(409, 'room_closed')
-  return apiError(500, 'room_operation_failed')
 }
 
 function writeError(error: unknown) {
@@ -162,7 +154,7 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
           const invite = await rooms.memberInvitation(db, route.id, session)
           if (invite) return reply(invitationView(url, invite))
           if (!await rooms.isSessionLive(db, session)) return apiError(401, 'session_required')
-          return await roomWriteError(db, route.id, session, false)
+          return await memberWriteError(db, route.id, session, 'invitation')
         }
       }
     }
@@ -177,29 +169,10 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
       return await handleRoomEdit({ action: route.action, db, id: route.id, session, data })
     }
     if (route.action === 'participants') {
-      const profile = newParticipantName(data.displayName)
-      const generation = data.membershipVersion ?? 0
-      if (!profile || !revision(generation) || (!exactKeys(data, 'displayName') &&
-        !exactKeys(data, 'displayName', 'membershipVersion'))) return apiError(400, 'invalid_body')
-      const created = await rooms.addUnclaimed(db, route.id, session, profile, now, generation)
-      return created ? reply({ id: created.id, displayName: profile.display, claimed: false }, 201)
-        : await roomWriteError(db, route.id, session, false)
+      return await handleAddParticipant({ db, id: route.id, session, data, now })
     }
     if (route.action === 'membership') {
-      const { action, actorVersion, rosterVersion, subjectVersion, subjectId } = data
-      if (!revision(actorVersion) || !revision(rosterVersion)) return apiError(400, 'invalid_body')
-      if (action === 'leave') {
-        if (!exactKeys(data, 'action', 'actorVersion', 'rosterVersion')) return apiError(400, 'invalid_body')
-      } else if ((action !== 'kick' && action !== 'grant' && action !== 'revoke') ||
-        !exactKeys(data, 'action', 'actorVersion', 'rosterVersion', 'subjectVersion', 'subjectId') ||
-        !revision(subjectVersion) || typeof subjectId !== 'string' || !idPattern.test(subjectId)) {
-        return apiError(400, 'invalid_body')
-      }
-      const result = await rooms.changeMembership(db, route.id, session, action, actorVersion, rosterVersion,
-        action === 'leave' ? null : subjectId as string, action === 'leave' ? actorVersion : subjectVersion as number)
-      if (result) return reply({ participantId: result.id })
-      if (!await rooms.roomAccess(db, route.id, session).first()) return await unavailable('room_not_found')
-      return apiError(409, 'membership_changed')
+      return await handleMembershipChange({ db, id: route.id, session, data })
     }
     if (route.action === 'profile-invitation') {
       if (!exactKeys(data, 'participantId') || typeof data.participantId !== 'string' || !idPattern.test(data.participantId)) {

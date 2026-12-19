@@ -268,11 +268,11 @@ export async function handleRoomSync(request: Request, url: URL, room: string, e
 
 export type NotificationContext = Pick<ExecutionContext, 'waitUntil'>
 
-// Room and settlement actions still identify their target from the request or invitation receipt.
+// Invitation and settlement actions still identify their target from the request or invitation receipt.
 export async function notifyRoomAfterResponse(request: Request, response: Response, env?: WorkerEnv, ctx?: NotificationContext) {
   if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
   const path = new URL(request.url).pathname
-  let room = path.match(/^\/api\/rooms\/([^/]+)\/(?:settlements|participants|membership)$/)?.[1]
+  let room = path.match(/^\/api\/rooms\/([^/]+)\/settlements$/)?.[1]
   if (path === '/api/invitations/join' || path === '/api/invitations/restore') {
     try {
       const body: unknown = await response.clone().json()
