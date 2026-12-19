@@ -1,4 +1,4 @@
-import { clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
+import { clearOtherAttempts, clearRetiredPaymentMarkers } from './expense-attempt'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, isId } from './api'
@@ -27,14 +27,8 @@ export function RealApp({ pathname, hash, navigate, recovering = false, onSessio
 }) {
   const { apiMessage } = useApiCopy()
   const copy = useCopy()
-  useEffect(()=>{
-    try {
-      for (let index=sessionStorage.length-1;index>=0;index--) {
-        const key=sessionStorage.key(index)
-        if (key && isRetiredPaymentMarker(key)) sessionStorage.removeItem(key)
-      }
-    } catch { /* A previous tab's storage may be unavailable. */ }
-  },[])
+  useEffect(clearRetiredPaymentMarkers, [])
+
   const match = pathname.match(/^\/rooms\/([^/]+)(\/settlements)?$/)
   const id = match?.[1]
   const overlayId = pathname === '/' && hash.startsWith('#calculations-') ? hash.slice('#calculations-'.length) :
