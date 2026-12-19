@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { MouseEventHandler } from 'react'
-import { ApiError } from './api'
+import { ApiError, apiMessage } from './api'
+import type { ApiMessageLanguage } from './api'
 import { useApiCopy, useCopy } from './language'
 
 export function canRetryRead(error: unknown) {
@@ -40,8 +41,23 @@ export function QueryProblem({ error, retry, busy, announce = true, savedNotice 
   </div>
 }
 
-export type RouteRetry = true | 'session' | 'check-rooms' | (() => void)
-export type ReportFailure = (message: string, retry?: RouteRetry, toastOnly?: 'error' | 'info', retryAt?: number) => void
+export type RouteProblem = {
+  reason: string | { error: unknown }
+  presentation?: 'error' | 'info'
+  recovery?: 'route' | 'session' | 'check-rooms' | 'reopen-original-link' | (() => void)
+  retryAt?: number
+}
+
+export function routeMessage({ reason, recovery }: RouteProblem, language: ApiMessageLanguage) {
+  const guidance = recovery && recovery !== 'check-rooms' ? 'reason-only' : 'default'
+  const message = typeof reason === 'string' ? reason : apiMessage(reason.error, language, guidance)
+  if (recovery !== 'reopen-original-link') return message
+  return message + (language === 'en'
+    ? ' Open the original private link again.'
+    : ' Відкрий початкове приватне посилання ще раз.')
+}
+
+export type ReportFailure = (problem: RouteProblem) => void
 export type LandingProblem = {
   message: string
   valid: () => boolean
@@ -51,13 +67,9 @@ export type LandingProblem = {
   checkedRooms?: () => void
 }
 
-export function RouteFailure({ report, message, retry, toastOnly, retryAt }: {
-  report: ReportFailure
-  message: string
-  retry?: RouteRetry
-  toastOnly?: 'error' | 'info'
-  retryAt?: number
-}) {
-  useEffect(() => { report(message, retry, toastOnly, retryAt) }, [report, message, retry, toastOnly, retryAt])
+export function RouteFailure({ report, reason, recovery, presentation, retryAt }: RouteProblem & { report: ReportFailure }) {
+  useEffect(() => {
+    report({ reason, recovery, presentation, retryAt })
+  }, [report, reason, recovery, presentation, retryAt])
   return null
 }

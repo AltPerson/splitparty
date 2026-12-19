@@ -4,7 +4,8 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
 import { guestSession, queryClient } from './guest-session'
 import { RealApp } from './real-app'
-import type { LandingProblem, RouteRetry } from './route-failure'
+import { routeMessage } from './route-failure'
+import type { LandingProblem, RouteProblem } from './route-failure'
 import { RecoveryPrompt } from './RecoveryPrompt'
 import { NotificationProvider, useNotifications } from './notifications'
 import { notificationMessage } from './notification-events'
@@ -92,7 +93,14 @@ function Routes() {
     const finish = begin(guest)
     handoff.current = () => { finish(event, message ? { message } : undefined) }
   }
-  const showLandingProblem = (event: 'routeProblem' | 'sourceEnded', message: string, retry?: RouteRetry, retryAt?: number) => {
+  const reportFailure = (failure: RouteProblem, event: 'routeProblem' | 'sourceEnded' = 'routeProblem') => {
+    const { recovery, retryAt, presentation } = failure
+    const message = routeMessage(failure, language)
+    if (presentation) {
+      notifyAfterNavigation('/', presentation === 'info' ? 'roomUnavailable' : 'routeProblem', undefined, message)
+      return
+    }
+
     const sessionKey = guestSession.options.queryKey
     const startingGuest = queryClient.getQueryData<string | null>(sessionKey)
     const stillSameGuest = guestSession.feedbackScope(startingGuest)
@@ -100,31 +108,31 @@ function Routes() {
     const routeScope = scope()
     // A landing-only check after an uncertain redemption reads the current browser session.
     // Only retries of the original route need to retain and bind its destination.
-    const checkRooms = retry === 'check-rooms'
-    const ownsSession = retry === 'session'
-    const bindsGuest = event === 'sourceEnded' || Boolean(retry && !checkRooms)
+    const checkRooms = recovery === 'check-rooms'
+    const ownsSession = recovery === 'session'
+    const canRetry = ownsSession || recovery === 'route' || typeof recovery === 'function'
+    const bindsGuest = event === 'sourceEnded' || canRetry
     const validContext = () => (!bindsGuest || stillSameGuest()) &&
       (!ownsSession || queryClient.getQueryState(sessionKey)?.status !== 'success')
     const valid = () => routeScope() && validContext()
     const finish = begin(undefined, validContext)
-    const text = retry && !checkRooms ? message.replace(/ (?:Спробуй ще раз|Try again)\.$/, '') : message
-    handoff.current = () => { finish(event, { message: text }) }
+    handoff.current = () => { finish(event, { message }) }
     const landingProblem: LandingProblem = {
-      message: text, ownsSession, valid, retryAt,
-      ...(checkRooms ? { checkedRooms: () => {
+      message, ownsSession, valid, retryAt,
+    }
+    if (checkRooms) {
+      landingProblem.checkedRooms = () => {
         if (valid()) setProblem((current) => current === landingProblem ? undefined : current)
-      } } : retry ? { retry: () => {
+      }
+    } else if (canRetry) {
+      landingProblem.retry = () => {
         if (!valid() || (retryAt !== undefined && Date.now() < retryAt)) return
         if (ownsSession) void queryClient.resetQueries({ queryKey: sessionKey, exact: true })
-        else if (typeof retry === 'function') retry()
+        else if (typeof recovery === 'function') recovery()
         navigate(view.pathname + view.hash, true)
-      } } : {}),
+      }
     }
     setProblem(landingProblem)
-  }
-  const reportFailure = (message: string, retry?: RouteRetry, toastOnly?: 'error' | 'info', retryAt?: number) => {
-    if (toastOnly) notifyAfterNavigation('/', toastOnly === 'info' ? 'roomUnavailable' : 'routeProblem', undefined, message)
-    else showLandingProblem('routeProblem', message, retry, retryAt)
   }
   useLayoutEffect(() => {
     const publish = handoff.current
@@ -210,7 +218,10 @@ function Routes() {
   </>
   const recovering = view.pathname === '/recover' || view.pathname === '/connect'
   const app = <RealApp pathname={recovering ? '/' : view.pathname} hash={recovering ? '' : view.hash} recovering={recovering}
-    onSessionLost={() => showLandingProblem('sourceEnded', notificationMessage('sourceEnded', language), 'check-rooms')} reportFailure={reportFailure}
+    onSessionLost={() => reportFailure({
+      reason: notificationMessage('sourceEnded', language), recovery: 'check-rooms',
+    }, 'sourceEnded')}
+    reportFailure={reportFailure}
     landingProblem={problem?.valid() ? problem : undefined}
     navigate={navigate} />
   return <><QueryClientProvider client={queryClient}>

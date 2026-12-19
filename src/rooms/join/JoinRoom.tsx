@@ -114,7 +114,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
       if (signal.aborted) return
       if (error instanceof ApiError) {
         if (error.code === 'invitation_not_found' || error.code === 'profile_invitation_required') {
-          reportFailure(apiMessage(error))
+          reportFailure({ reason: { error } })
           return
         }
         if (error.status === 404 || error.status === 401 || error.code === 'identity_changed') clearRoster()
@@ -215,7 +215,7 @@ export function JoinRoom({ draft, navigate, background, reportFailure }: {
   if (returning) {
     if (!returning.allowed) return <>
       <div inert>{background}</div>
-      <RouteFailure report={reportFailure} message={apiMessage(new ApiError(404, 'room_not_found'))} toastOnly="info" />
+      <RouteFailure report={reportFailure} reason={{ error: new ApiError(404, 'room_not_found') }} presentation="info" />
     </>
     return <>
       {background}

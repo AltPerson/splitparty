@@ -6,7 +6,7 @@ import { ApiError, sameRoomViewer } from '../api'
 import type { Membership, RoomDetails, RoomOverview } from '../api'
 import { clearAttempt } from '../expense-attempt'
 import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../guest-session'
-import { useApiCopy, useCopy } from '../language'
+import { useCopy } from '../language'
 import { LiveExpenses } from '../live-expenses'
 import { participantCount } from '../participant-count'
 import { RecoveryDialog } from '../recovery'
@@ -35,7 +35,6 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
   onSessionLost: () => void; reportFailure: ReportFailure; navigate: Navigate
 }) {
   const copy = useCopy()
-  const { apiMessage } = useApiCopy()
   const mounted = useMounted()
   const [leavingGuest, setLeavingGuest] = useState<string>()
   // A live membership update can remove the room shell before the leave response arrives.
@@ -81,8 +80,8 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
     const error = guest ? query.error : sessionError ?? new ApiError(401, 'session_required')
     const canRetry = limitedUntil !== undefined || canRetryRead(error)
     const retry = guest ? () => { void queryClient.resetQueries({ queryKey: roomKey(guest, id), exact: true }) } : 'session'
-    return <RouteFailure report={reportFailure} message={apiMessage(error)} retry={canRetry ? retry : undefined} retryAt={limitedUntil}
-      toastOnly={error instanceof ApiError && error.code === 'room_not_found' ? 'error' : undefined} />
+    return <RouteFailure report={reportFailure} reason={{ error }} recovery={canRetry ? retry : undefined} retryAt={limitedUntil}
+      presentation={error instanceof ApiError && error.code === 'room_not_found' ? 'error' : undefined} />
   }
   return <RoomShell key={overview.scope} guest={guest} data={query.data} overview={overview}
     sync={sync} navigate={navigate} refreshOnWake={refreshOnWake}

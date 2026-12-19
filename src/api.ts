@@ -531,13 +531,14 @@ export function roomCreationBudgetMessage(resetAt?: number, language: ApiMessage
     formatRoomTime(resetAt) + '.'
 }
 
-export function apiMessage(error: unknown, language: ApiMessageLanguage = 'uk'): string {
+export function apiMessage(error: unknown, language: ApiMessageLanguage = 'uk', guidance: 'default' | 'reason-only' = 'default'): string {
   if (error instanceof ApiError && error.code === 'room_creation_budget') return roomCreationBudgetMessage(error.retryAt, language)
   if (language === 'en' && error instanceof ApiError && error.code === 'room_day_used') return 'Your room creation limit has been reached.' +
     (error.retryAt ? ' You can create another room at ' + formatRoomTime(error.retryAt, 'en-GB') + '.' : '')
   if (error instanceof ApiError && error.code === 'room_day_used') return 'Твій ліміт створення кімнат вичерпано.' +
     (error.retryAt ? ' Наступну можна буде створити ' + formatRoomTime(error.retryAt) + '.' : '')
-  if (!(error instanceof ApiError)) return language === 'en' ? 'Something went wrong. Try again.' : 'Сталася помилка. Спробуй ще раз.'
+  const retry = guidance === 'reason-only' ? '' : language === 'en' ? ' Try again.' : ' Спробуй ще раз.'
+  if (!(error instanceof ApiError)) return (language === 'en' ? 'Something went wrong.' : 'Сталася помилка.') + retry
   const messages: Record<string, readonly [string, string]> = {
     calculation_read_failed: ['Не вдалося завантажити розрахунки.', 'Could not load your balances.'],
     invalid_body: ['Перевір введені дані й спробуй ще раз.', 'Check what you entered and try again.'],
@@ -590,6 +591,6 @@ export function apiMessage(error: unknown, language: ApiMessageLanguage = 'uk'):
     const seconds = Math.max(1, Math.ceil(((error.retryAt ?? Date.now() + 60_000) - Date.now()) / 1000))
     return language === 'en' ? `Too many attempts. Try again in ${seconds} sec.` : `Забагато спроб. Спробуй через ${seconds} с.`
   }
-  const fallback = ['Сервіс поки недоступний. Спробуй ще раз.', 'The service is temporarily unavailable. Try again.']
-  return (Object.hasOwn(messages, error.code) ? messages[error.code] : fallback)[language === 'en' ? 1 : 0]
+  if (Object.hasOwn(messages, error.code)) return messages[error.code][language === 'en' ? 1 : 0]
+  return (language === 'en' ? 'The service is temporarily unavailable.' : 'Сервіс поки недоступний.') + retry
 }

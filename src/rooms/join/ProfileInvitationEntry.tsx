@@ -89,7 +89,7 @@ export function ProfileInvitationEntry({ token, navigate, currentGuest, backgrou
     const retry = validToken && !guestChanged && canRetryRead(error)
     return <>
       {background}
-      <RouteFailure report={reportFailure} message={apiMessage(failure)} retry={retry || undefined} />
+      <RouteFailure report={reportFailure} reason={{ error: failure }} recovery={retry ? 'route' : undefined} />
     </>
   }
 

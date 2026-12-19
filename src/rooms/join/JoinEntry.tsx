@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { profileInvitationPrefix } from '../../../domain/invitation-preview'
 import { identityChanged } from '../../guest-session'
-import { useApiCopy, useCopy } from '../../language'
+import { useCopy } from '../../language'
 import { rateLimitDeadline, RouteFailure } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { roomPath } from '../navigation'
@@ -60,17 +60,16 @@ export function JoinEntry({ hash, codeEntry, currentGuest, ...shared }: {
   reportFailure: ReportFailure
 }) {
   const copy = useCopy()
-  const { apiMessage } = useApiCopy()
   if (hash.startsWith('#' + profileInvitationPrefix)) {
     return <ProfileInvitationEntry key={hash} token={hash.slice(1 + profileInvitationPrefix.length)}
       currentGuest={currentGuest} {...shared} />
   }
   if (hash) return <LinkEntry key={hash} token={hash.slice(1)} currentGuest={currentGuest} {...shared} />
   if (codeEntry === 'identity-changed') {
-    return <RouteFailure report={shared.reportFailure} message={apiMessage(identityChanged)} />
+    return <RouteFailure report={shared.reportFailure} reason={{ error: identityChanged }} />
   }
   if (!codeEntry) {
-    return <RouteFailure report={shared.reportFailure} message={copy('Відкрий запрошення або введи код кімнати на головній.',
+    return <RouteFailure report={shared.reportFailure} reason={copy('Відкрий запрошення або введи код кімнати на головній.',
       'Open an invitation or enter the room code on the homepage.')} />
   }
   return <JoinRoom key={codeEntry.preview.room.id} draft={codeEntry} {...shared} />
