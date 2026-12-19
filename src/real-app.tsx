@@ -1,10 +1,10 @@
 import { useRoomOverview } from './rooms/overview/use-room-overview'
 import { roomChildQueries } from './rooms/overview/load-room-overview'
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, formatRoomTime, isId, sameRoomViewer } from './api'
+import { ApiError, isId, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
@@ -16,6 +16,8 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { RoomInvitation } from './rooms/RoomInvitation'
 import { CreateRoom } from './rooms/create/CreateRoom'
+import { RoomExpiryBadge } from './rooms/RoomClock'
+import { RoomCreationLimits } from './rooms/create/RoomCreationLimits'
 import { useCreationLimits } from './rooms/create/use-creation-limits'
 import { LinkEntry } from './rooms/join/LinkEntry'
 import { ProfileInvitationEntry } from './rooms/join/ProfileInvitationEntry'
@@ -41,128 +43,7 @@ import { RoomSyncNotice, useRoomSync } from './use-room-sync'
 import { useMounted } from './use-mounted'
 import { FormerRooms, Memberships } from './rooms/RoomLists'
 
-function RoomClockTooltip({ label, content, caption, className = 'room-allowance-clock', urgent }: {
-  label: string; content: ReactNode; caption?: string; className?: string; urgent?: boolean
-}) {
-  const id = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const tooltip = useRef<HTMLSpanElement>(null)
-  function show() {
-    if (trigger.current) tooltip.current?.showPopover({ source: trigger.current })
-  }
-  return <span className="room-clock-wrap" onPointerEnter={(event) => {
-    if (event.pointerType === 'mouse') show()
-  }} onPointerLeave={(event) => {
-    if (event.pointerType === 'mouse' && !trigger.current?.matches(':focus-visible')) tooltip.current?.hidePopover()
-  }}>
-    <button ref={trigger} className={className} data-urgent={urgent || undefined} type="button" aria-label={label} aria-describedby={id} popoverTarget={id}
-      onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) show() }}
-      onBlur={(event) => { if (!event.currentTarget.parentElement?.matches(':hover')) tooltip.current?.hidePopover() }}
-      onClick={(event) => {
-        if (event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'mouse' &&
-          tooltip.current?.matches(':popover-open')) event.preventDefault()
-      }}>
-      <Icon name="clock" size={16} />{caption && <span className="room-clock-caption">{caption}</span>}
-    </button>
-    <span ref={tooltip} className="room-clock-tooltip" id={id} popover="auto" role="tooltip">{content}</span>
-  </span>
-}
-
-function RoomLimitResetTime({ resetAt }: { resetAt: number }) {
-  const copy = useCopy()
-  const date = new Date(resetAt * 1000)
-  return <>{copy('Ліміт оновиться', 'Limit resets')} <time dateTime={date.toISOString()}>{formatRoomTime(date, copy('uk-UA', 'en-GB'))}</time></>
-}
-
-function RoomCreationLimits({ guest, allowance, availability }: {
-  guest: string | null | undefined
-} & Pick<ReturnType<typeof useCreationLimits>, 'allowance' | 'availability'>) {
-  const copy = useCopy()
-  const [showRules, setShowRules] = useState(false)
-  const personal = allowance.data
-  const remaining = guest === null ? 1 : personal?.remaining
-  const shared = availability.data
-  const rules = [
-    { title: copy('Твій ліміт', 'Your limit'), icon: 'person', tone: 'tone-lavender', remaining, limit: personal?.limit ?? 1,
-      reset: guest && personal?.remaining === 0 ? personal.resetAt : undefined, clock: copy('Коли оновиться твій ліміт', 'When your limit resets'),
-      detail: copy('Одна кімната на 24 години від створення. Видалення не скорочує цей строк.',
-        'You can create one room every 24 hours. Deleting it does not shorten the wait.') },
-    { title: copy('Нових кімнат сьогодні', 'New rooms today'), icon: 'people', tone: 'tone-sage', remaining: shared?.remaining, limit: shared?.limit,
-      reset: shared?.remaining === 0 ? shared.resetAt : undefined, clock: copy('Коли оновиться ліміт для всіх', 'When the shared limit resets'),
-      detail: copy('Спільний ліміт створення кімнат для всіх організаторів. Щодня о 00:00 UTC весь ліміт відновлюється для всіх одночасно. Час оновлення показано в часовому поясі твого пристрою.',
-        'All organizers share this room creation limit. It resets every day at midnight UTC. The reset time is shown in your local time zone.') },
-  ] as const
-  const countsId = useId()
-  return <div className="room-allowance">
-    <div className="room-destination creation-limit-row">
-      <span className="item-icon tone-peach"><Icon name="calendar" /></span>
-      <div className="expense-limit-summary">
-        <button className="creation-limit-trigger" type="button" aria-haspopup="dialog" aria-describedby={countsId}
-          onClick={() => setShowRules(true)}>{copy('Ліміти створення:', 'Creation limits:')}</button>
-        <span className="creation-limit-counts" id={countsId}>
-          {rules.map(rule => rule.remaining !== undefined && rule.limit !== undefined && <span className={`expense-limit-chip ${rule.tone}`} key={rule.icon} title={rule.reset ? undefined : rule.title}>
-            {rule.reset ? <RoomClockTooltip label={rule.clock} content={<>{rule.title} · <RoomLimitResetTime resetAt={rule.reset} /></>} /> : <>
-              <Icon name={rule.icon} size={15} />
-              <span><span className="sr-only">{rule.title}: </span><b>{rule.remaining}</b><small>/{rule.limit}</small></span>
-            </>}
-          </span>)}
-        </span>
-      </div>
-    </div>
-    {showRules && <Sheet title={copy('Ліміти створення', 'Creation limits')} variant="compact" blurBackdrop onClose={() => setShowRules(false)}>
-      {() => <div className="form-stack">
-        <dl className="expense-limit-rules">{rules.map(rule => <div key={rule.icon}>
-          <dt><span className={`expense-limit-chip ${rule.tone}`}><Icon name={rule.icon} size={15} /></span>
-            <span>{rule.title}</span>
-            {rule.remaining !== undefined && rule.limit !== undefined &&
-              <span className={`expense-rule-count ${rule.tone}`}>{copy(`Вільно ${rule.remaining} із ${rule.limit}`, `${rule.remaining} of ${rule.limit} available`)}</span>}</dt>
-          <dd>{rule.detail}</dd>
-          {rule.reset && <dd className="creation-limit-reset"><Icon name="clock" size={15} />
-            <span><RoomLimitResetTime resetAt={rule.reset} /></span>
-          </dd>}
-        </div>)}</dl>
-        {allowance.isError && <button className="button quiet" type="button" onClick={() => void allowance.refetch()}>
-          {copy('Перевірити мій ліміт ще раз', 'Check my limit again')}
-        </button>}
-      </div>}
-    </Sheet>}
-  </div>
-}
-
 type RoomDialog = 'invite' | 'people'
-function RoomExpiryBadge({ expiresAt }: { expiresAt: number }) {
-  const copy = useCopy()
-  const [now, setNow] = useState(Date.now)
-  const remaining = Math.max(0, Math.ceil((expiresAt - now) / 60_000))
-  const urgent = remaining <= 60
-
-  useEffect(() => {
-    let timer: number
-    function tick() {
-      window.clearTimeout(timer)
-      const current = Date.now()
-      setNow(current)
-      const milliseconds = expiresAt - current
-      if (milliseconds > 0) timer = window.setTimeout(tick, milliseconds % 60_000 || 60_000)
-    }
-    tick()
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [expiresAt])
-
-  const hours = Math.floor(remaining / 60)
-  const minutes = remaining % 60
-  const label = remaining === 0 ? copy('Час вичерпано', 'Expired') :
-    [hours && copy(`${hours} год`, `${hours} hr`), minutes && copy(`${minutes} хв`, `${minutes} min`)].filter(Boolean).join(' ')
-  const expiration = new Date(expiresAt)
-  return <RoomClockTooltip label={copy('Час дії кімнати', 'Room expiry')} className="room-expiry-badge" urgent={urgent} caption={label}
-    content={<>{copy('Кімната доступна до', 'Room available until')} <time dateTime={expiration.toISOString()}>{formatRoomTime(expiration, copy('uk-UA', 'en-GB'))}</time>
-      <span className="room-expiry-remaining">{remaining > 0 ? copy(`Залишилось ${label}`, `${label} left`) : label}</span>
-    </>} />
-}
 
 function RoomShell({ guest, data, refresh, showHistory, refreshHistory, personal, roomReadVersion, readError, historyError, fetching, transfer, setTransfer, onSessionLost, qrVisible, onQrVisible, navigate, sync, leaveControl }: {
   guest: string; data: RoomOverview; refresh: RefreshOverview; readError: unknown; historyError: unknown; fetching: boolean; personal: RoomCalculations
