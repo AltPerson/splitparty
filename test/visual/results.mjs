@@ -97,9 +97,14 @@ export function safeResult(value) {
 export function failureLocation(error, file) {
   const stack = error?.stack
   if (typeof stack !== 'string') return
+  let helper
   for (const frame of stack.split('\n')) {
     if (!frame.trimStart().startsWith('at ')) continue
     const position = frame.slice(frame.lastIndexOf('/') + 1).match(/([\w.-]+):(\d+):(\d+)\)?$/)
-    if (position && [file, 'scenario.mjs', 'run.mjs', 'room-fixture.mjs', 'finance.mjs'].includes(position[1])) return position[0].replace(/\)$/, '')
+    if (!position) continue
+    const location = position[0].replace(/\)$/, '')
+    if (position[1] === file) return location
+    if (['scenario.mjs', 'run.mjs', 'room-fixture.mjs', 'finance.mjs'].includes(position[1])) helper ??= location
   }
+  return helper
 }

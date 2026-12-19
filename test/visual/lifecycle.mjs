@@ -101,8 +101,10 @@ export async function supervise(file, dir, signal, limits = {}) {
     if (message.failure) fail(message.failure)
     if (message.phase) begin(message.phase)
     if (message.phase === 'readiness') {
+      const launch = performance.now()
       resources.browser = launchBrowser()
       resources.browser.then(server => {
+        report.browserLaunchMs = Math.round(performance.now() - launch)
         if (resources.child.connected) resources.child.send(server.wsEndpoint())
       }).catch(() => finished.reject('Browser launch failed'))
     }
