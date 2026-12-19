@@ -228,6 +228,15 @@ async function testSessionActivity(other) {
   const before = sessionRow(await state(), cookie)
   const expected = { 'X-Expected-Guest-Id': guestId }
   const intent = { 'X-Session-Activity': 'explicit', 'Sec-Fetch-Site': 'same-origin' }
+  // A missing room isolates session activity from any successful product write.
+  const room = '/api/rooms/' + globalThis.crypto.randomUUID()
+  const active = { ...expected, ...intent }
+  await expectError('/api/invitations/preview', 400, 'invalid_body', { method: 'POST', cookie, data: {} })
+  await expectError(room + '/settlements/preview', 404, 'room_not_found', { method: 'POST', cookie, data: {} })
+  await expectError(room + '/settlements', 404, 'room_not_found', { cookie, headers: active })
+  for (const suffix of ['/expenses', '/calculations']) {
+    await expectError(room + suffix, 404, 'room_not_found', { cookie, headers: expected })
+  }
   await expectResponse(sessionPath, 200, { cookie })
   await expectResponse('/api/rooms', 200, { cookie, headers: expected })
   await expectResponse('/api/rooms', 200, { cookie, headers: intent })
@@ -257,6 +266,15 @@ async function testSessionActivity(other) {
   assert.equal(touched.absolute_expires_at, before.absolute_expires_at)
   assert.equal((await expectResponse(sessionPath, 200, { cookie })).headers.get('Set-Cookie'), null)
   assert.deepEqual(sessionRow(await state(), cookie), touched)
+
+  for (const [suffix, method] of [['/expenses', 'GET'], ['/calculations', 'GET'], ['/settlements', 'POST']]) {
+    await fixture('short-idle', { hash: key })
+    const shortened = sessionRow(await state(), cookie)
+    await expectError(room + suffix, 404, 'room_not_found', { method, cookie, headers: active })
+    const renewed = sessionRow(await state(), cookie)
+    assert.ok(renewed.idle_expires_at > shortened.idle_expires_at, method + ' ' + suffix)
+    assert.equal(renewed.absolute_expires_at, shortened.absolute_expires_at)
+  }
 
   await fixture('expire-idle', { hash: key })
   const expired = sessionRow(await state(), cookie)

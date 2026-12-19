@@ -1,4 +1,4 @@
-import { hashSecret } from '../../worker/guest-http'
+import { authenticatedSession, hashSecret } from '../../worker/guest-http'
 import worker from '../../worker/index'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -142,6 +142,29 @@ async function makeFixture(through = Infinity) {
 let fixture: Awaited<ReturnType<typeof makeFixture>>
 beforeEach(async () => { fixture = await makeFixture() })
 afterEach(() => { fixture?.sqlite.close() })
+
+it('uses the successor hash for admission but keeps passive reads on the predecessor', async () => {
+  const { db, owner, sqlite, executedSql } = fixture
+  sqlite.prepare('UPDATE guest_sessions SET absolute_expires_at = idle_expires_at WHERE token_hash = ?').run(owner.hash)
+  const url = new URL('https://example.test/api/rooms')
+  const headers = { Cookie: '__Host-splitparty=' + 's'.repeat(43), 'X-Expected-Guest-Id': owner.guestId }
+  const env = { DB: db }
+  const read = new Request(url, { headers })
+  expect(await authenticatedSession(read, url, env)).toEqual(owner)
+  expect(executedSql).toHaveLength(1)
+
+  const admission = new Request(url, { method: 'POST', headers })
+  const publish = vi.fn()
+  const successor = await authenticatedSession(admission, url, env, true, publish)
+  expect(publish).toHaveBeenCalledTimes(1)
+  const cookie = publish.mock.calls[0][0].split(';')[0]
+  const secret = cookie.slice('__Host-splitparty='.length)
+  expect(successor).toEqual({ guestId: owner.guestId, hash: await hashSecret(secret) })
+  expect(successor?.hash).not.toBe(owner.hash)
+  expect(executedSql).toHaveLength(5)
+  expect(await authenticatedSession(read, url, env)).toEqual(owner)
+  expect(executedSql).toHaveLength(6)
+})
 
 function requestRoom(session: Session, dailyLimit: number) {
   return handleCreateRoom({
