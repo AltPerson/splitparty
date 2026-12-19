@@ -68,7 +68,7 @@ For room changes, run `node test/visual/run.mjs api-room-management api-room-man
 
 ## Realtime
 
-Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Its `close()` stops sockets, the proxy and Miniflare. Call it in teardown. A startup failure before the runtime is returned can skip disposal.
+Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Its `close()` stops sockets, the proxy and Miniflare. Call it in teardown. Run `node test/realtime/startup.mjs` to inject a D1 failure and verify disposal before the proxy is returned.
 
 | Environment | Entry points under [test/realtime](realtime) |
 | --- | --- |
