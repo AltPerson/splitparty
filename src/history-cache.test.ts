@@ -1,6 +1,9 @@
+import { readRoomHistory } from './rooms/api/room-overview'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
-import type { HistorySnapshot } from './api'
+import { asOverview } from './api'
+import type { HistorySnapshot, OverviewReceipt } from './api'
+import { personalFinanceKey, queryClient, roomKey } from './guest-session'
+import { loadRoomOverview } from './rooms/overview/load-room-overview'
 
 const uid = (n: number) => '863249b3-180c-42b8-9fab-' + String(n).padStart(12, '0')
 const guest = uid(1)
@@ -28,8 +31,8 @@ describe('paired room history', () => {
       const full = sample(sizes)
       const fetch = vi.fn().mockResolvedValueOnce(reply(full)).mockResolvedValueOnce(reply({...full, rounds:null, finalized:null}))
       vi.stubGlobal('fetch',fetch)
-      const first = await api.roomHistory(guest, room)
-      const warm = await api.roomHistory(guest, room, first)
+      const first = await readRoomHistory({ guest, roomId: room })
+      const warm = await readRoomHistory({ guest, roomId: room, previous: first })
       expect(fetch.mock.calls[0][0]).toBe('/api/rooms/'+room+'/expenses?include=active&pairedHistory=1')
       expect(fetch.mock.calls[1][0]).toContain('&knownFinalized='+full.finalizedCount+'&pairedHistory=1')
       expect(warm.rounds).toBe(first.rounds)
@@ -45,7 +48,7 @@ describe('paired room history', () => {
       {...good, rounds:good.rounds.slice(1)}, {...good, rounds:[good.rounds[1],good.rounds[0]]},
       {...good, finalized:good.finalized.slice(1)}, {...good, guest:uid(11)},
       {...good, details:{...good.details,room:{...good.details.room,id:uid(9)}}}]) {
-      await api.roomHistory(guest,room,cached as HistorySnapshot | undefined)
+      await readRoomHistory({ guest, roomId: room, previous: cached as HistorySnapshot | undefined })
     }
     expect(fetch.mock.calls.every(([url])=>!url.includes('knownFinalized'))).toBe(true)
   })
@@ -58,7 +61,7 @@ describe('paired room history', () => {
         participants:[{id,displayName:'Оля',claimed:true}]}}
       const fetch = vi.fn().mockResolvedValueOnce(reply({...changed, rounds:null, finalized:null})).mockResolvedValueOnce(reply(changed))
       vi.stubGlobal('fetch',fetch)
-      const result = await api.roomHistory(guest, room, cached)
+      const result = await readRoomHistory({ guest, roomId: room, previous: cached })
       expect(fetch.mock.calls).toHaveLength(2)
       expect(fetch.mock.calls[1][0]).not.toContain('knownFinalized')
       expect(result.rounds).not.toBe(cached.rounds)
@@ -71,12 +74,73 @@ describe('paired room history', () => {
     const changed = sample([1,2])
     const fetch = vi.fn().mockResolvedValueOnce(reply(changed))
     vi.stubGlobal('fetch',fetch)
-    expect((await api.roomHistory(guest,room,{...initial,guest})).finalizedCount).toBe(3)
+    expect((await readRoomHistory({ guest, roomId: room, previous: {...initial,guest} })).finalizedCount).toBe(3)
     for (const body of [{...changed,rounds:null}, {...changed,finalized:null}, {...initial,rounds:null,finalized:null},
       {...changed,rounds:[changed.rounds[1],changed.rounds[1]]},
       {...changed,rounds:changed.rounds.map(round=>({...round,expenseCount:1}))}]) {
       fetch.mockResolvedValueOnce(reply(body))
-      await expect(api.roomHistory(guest,room)).rejects.toMatchObject({code:'invalid_response'})
+      await expect(readRoomHistory({ guest, roomId: room })).rejects.toMatchObject({code:'invalid_response'})
     }
+  })
+})
+
+describe('room overview reconciliation', () => {
+  const key = roomKey(guest, room)
+  const snapshot = sample([1])
+  const previous = { ...asOverview(snapshot), history: { ...snapshot, guest } }
+  const read = (receipt?: OverviewReceipt) => loadRoomOverview({
+    guest, roomId: room, signal: new AbortController().signal, previous, receipt,
+    view: 'active', activity: false, onHistoryFailure: vi.fn(),
+  })
+
+  afterEach(() => queryClient.clear())
+
+  it('accepts an eligible receipt without a read when the cache stays current', async () => {
+    queryClient.setQueryData(key, previous)
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const receipt = { ...previous, syncRevision: 2 }
+
+    expect(await read({ previous, snapshot: receipt, readCount: 1 })).toBe(receipt)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('rechecks the cache after a queued update races an eligible receipt', async () => {
+    queryClient.setQueryData(key, previous)
+    const fetch = vi.fn().mockResolvedValueOnce(reply(sample([1, 1])))
+    vi.stubGlobal('fetch', fetch)
+
+    const result = read({ previous, snapshot: previous, readCount: 1 })
+    queueMicrotask(() => queryClient.setQueryData(key, { ...previous, finalizedCount: 2 }))
+
+    expect((await result).finalizedCount).toBe(2)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reconciles an older count once and rejects a second rollback', async () => {
+    queryClient.setQueryData(key, previous)
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(reply(sample([]))))
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(read()).rejects.toMatchObject({ status: 409, code: 'membership_changed' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(queryClient.getQueryData(key)).toBe(previous)
+  })
+
+  it('drops the previous generation’s history and child queries without touching another guest', async () => {
+    queryClient.setQueryData(key, previous)
+    const personal = personalFinanceKey(guest, room)
+    const other = personalFinanceKey(uid(4), room)
+    queryClient.setQueryData(personal, 'old')
+    queryClient.setQueryData(other, 'other')
+    const details = { ...snapshot.details, room: { ...snapshot.details.room, membershipVersion: 1 } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply({ ...snapshot, details })))
+
+    const result = await read()
+    expect(result.room.membershipVersion).toBe(1)
+    expect(result.history).toBeUndefined()
+    expect(queryClient.getQueryData(personal)).toBeUndefined()
+    expect(queryClient.getQueryData(other)).toBe('other')
+    expect(queryClient.getQueryData(key)).toBe(previous)
   })
 })

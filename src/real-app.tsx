@@ -1,14 +1,16 @@
+import { useRoomOverview } from './rooms/overview/use-room-overview'
+import { roomChildQueries } from './rooms/overview/load-room-overview'
 import { clearAttempt, clearOtherAttempts, isRetiredPaymentMarker } from './expense-attempt'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError, asOverview, formatRoomTime, isId, roomReadRetryAt, sameRoomViewer } from './api'
+import { ApiError, formatRoomTime, isId, sameRoomViewer } from './api'
 import { useApiCopy, useCopy } from './language'
 import { defaultRoomCurrency } from '../domain/room-currency'
 import { RoomCurrencyContext } from './room-currency'
-import type { Calculation, Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
+import type { Membership, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview } from './api'
 import { participantCount } from './demo'
-import { formerRoomsKey, guestSession, identityChanged, personalFinanceKey, queryClient, roomKey, roomsKey, retryGuestRead } from './guest-session'
+import { formerRoomsKey, guestSession, identityChanged, queryClient, roomKey, roomsKey } from './guest-session'
 import { LiveExpenses } from './live-expenses'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
@@ -282,18 +284,6 @@ function RealHeader({ room = false, actions }: { room?: boolean; actions?: React
   </header>
 }
 
-function olderRoomSnapshot(incoming: RoomOverview, current?: RoomOverview) {
-  if (!current) return false
-  if (incoming.syncRevision !== undefined && current.syncRevision !== undefined && incoming.syncRevision < current.syncRevision) return true
-  if ((incoming.room.membershipVersion ?? 0) < (current.room.membershipVersion ?? 0) ||
-      (incoming.room.nameRevision ?? 0) < (current.room.nameRevision ?? 0) ||
-      (incoming.room.rosterVersion ?? 0) < (current.room.rosterVersion ?? 0) ||
-      incoming.finalizedCount < current.finalizedCount ||
-      (current.room.closedAt !== null && incoming.room.closedAt === null)) return true
-  const revisions = new Map(current.pending.map(expense => [expense.id, expense.revision]))
-  return incoming.pending.some(expense => (revisions.get(expense.id) ?? 0) > expense.revision)
-}
-
 function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, reportFailure, navigate }: {
   id: string; guest: string | null; sessionPending: boolean; sessionError: unknown
   onSessionLost: () => void; reportFailure: ReportFailure; navigate: Navigate
@@ -321,91 +311,8 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
   const transfer = guest !== null && transferGuest === guest
   const [qrVisible, setQrVisible] = useState(false)
   const refreshOnWake = !(transfer && qrVisible)
-  const canRefreshOnWake = () => refreshOnWake && guest !== null && roomReadRetryAt(guest, id) === undefined
-  // Local cache patches do not count as a successful server read for rename recovery.
-  const successfulRoomReads = useRef(0)
-  const historyFailure = useRef<unknown>(undefined)
-  const visibleHistory = useRef<string | undefined>(undefined)
-  const visiblePersonal = useRef<{ scope: string }>(undefined)
-  const personalActivity = useRef<() => boolean>(undefined)
-  const historyRequests = useRef(0)
-  const nextReceipt = useRef<Parameters<RefreshOverview>[0]>(undefined)
-  const singleAttemptRead = useRef(false)
-  const historyScope = (actor: string, value: RoomOverview) =>
-    JSON.stringify([actor, value.room.id, value.room.participantId, value.room.membershipVersion, value.room.isOrganizer])
-  const query = useQuery({
-    queryKey: roomKey(guest ?? '', id),
-    enabled: guest !== null && !sessionPending,
-    retry: (attempt, error) => !singleAttemptRead.current && retryGuestRead(attempt, error),
-    refetchOnWindowFocus: canRefreshOnWake,
-    refetchOnReconnect: canRefreshOnWake,
-    queryFn: async ({ signal }) => {
-      const currentGuest = guestSession.feedbackScope(guest)
-      const data = await guestSession.scoped(guest ?? '', async (actor) => {
-        const prefix = roomKey(actor, id)
-        const previous = queryClient.getQueryData<RoomOverview>(prefix)
-        const viewerScope = previous && historyScope(actor, previous)
-        const needsPersonal = viewerScope !== undefined && visiblePersonal.current?.scope === viewerScope
-        const needsHistory = historyRequests.current > 0 || (viewerScope !== undefined && visibleHistory.current === viewerScope)
-        let activity = Boolean(needsPersonal && personalActivity.current?.())
-        personalActivity.current = undefined
-        const read = async (): Promise<RoomOverview> => {
-          const explicit = activity
-          activity = false
-          if (needsPersonal || !needsHistory) {
-            const cached = needsPersonal ? queryClient.getQueryData<Calculation>(personalFinanceKey(actor, id)) : undefined
-            return api.roomOverview(actor, id, signal, previous, needsPersonal, explicit, cached)
-          }
-          const prior = queryClient.getQueryData<RoomOverview>(prefix)
-          const cached = prior?.history
-          const history = await api.roomHistory(actor, id, cached && sameRoomViewer(cached.details.room, prior.room) ? cached : undefined, signal).catch(error => {
-              if (!signal.aborted) historyFailure.current = error
-              throw error
-            })
-          return { ...asOverview(history), history }
-        }
-        const supplied = nextReceipt.current
-        const canUseReceipt = !needsHistory && !needsPersonal && supplied && previous === supplied.previous &&
-          queryClient.getQueryState(prefix)?.dataUpdateCount === supplied.readCount &&
-          sameRoomViewer(supplied.snapshot.room, previous.room)
-        let data: RoomOverview = await (canUseReceipt ? Promise.resolve(supplied.snapshot) : read()).catch(async failure => {
-          // Keep an accessible room usable if only its financial read is unavailable.
-          if (previous || signal.aborted || !(failure instanceof ApiError) ||
-              !(canRetryRead(failure) || failure.code === 'financial_client_update_required' || failure.code === 'invalid_financial_protocol')) throw failure
-          const details = await api.room(actor, id, signal, true)
-          if (details.finalizedCount === undefined) throw failure
-          return { ...details, pending: [], finalizedCount: details.finalizedCount, expenseLoadError: failure }
-        })
-        let known = queryClient.getQueryData<RoomOverview>(prefix)
-        if (previous !== known || olderRoomSnapshot(data, known)) {
-          // A delayed snapshot must not roll back an observed revision. Reconcile once.
-          const observed = known
-          data = await read()
-          known = queryClient.getQueryData<RoomOverview>(prefix)
-          if (known !== observed || olderRoomSnapshot(data, known)) throw new ApiError(409, 'membership_changed')
-        }
-        signal.throwIfAborted()
-        if (known && !sameRoomViewer(known.room, data.room)) {
-          const filter = { queryKey: prefix, predicate: (entry: { queryKey: readonly unknown[] }) => entry.queryKey.length > prefix.length }
-          await queryClient.cancelQueries(filter)
-          if (!signal.aborted) queryClient.removeQueries(filter)
-        }
-        if (!data.history && known?.history && sameRoomViewer(data.room, known.history.details.room)) {
-          // Retain the validated immutable pair for re-opening. Its own count stays attached to it.
-          return { ...data, history: known.history }
-        }
-        return data
-      }, signal)
-      signal.throwIfAborted()
-      if (guest && data.personal && currentGuest()) {
-        // The live panel renders the combined snapshot. Other authorized reads
-        // can reuse its sealed pairs as a hint, even after the panel closes.
-        queryClient.setQueryData(personalFinanceKey(guest, id), data.personal)
-      }
-      successfulRoomReads.current++
-      return data
-    },
-  })
+  const overview = useRoomOverview({ guest, roomId: id, sessionPending, refreshOnWake })
+  const { query } = overview
   const loading = sessionPending || (guest !== null && (query.isPending || (!query.isFetchedAfterMount && query.isFetching)))
   const limitedUntil = useRateLimitDeadline(guest ? query.error : sessionError)
   const showLoadingPrompt = useLoadingPromptDelay(loading)
@@ -428,7 +335,7 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
     if (!guest || !fatal) return
     if (lostAccess) clearAttempt(guest, id)
     const prefix = roomKey(guest, id)
-    const filter = { queryKey: prefix, predicate: (entry: { queryKey: readonly unknown[] }) => entry.queryKey.length > prefix.length }
+    const filter = roomChildQueries(prefix)
     void queryClient.cancelQueries(filter)
     queryClient.removeQueries(filter)
     queryClient.setQueryData<RoomDetails | null>(prefix, null)
@@ -453,59 +360,16 @@ function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, repo
     return <RouteFailure report={reportFailure} message={apiMessage(error)} retry={retry} retryAt={limitedUntil}
       toastOnly={error instanceof ApiError && error.code === 'room_not_found' ? 'error' : undefined} />
   }
-  return <RoomShell key={historyScope(guest, query.data)} guest={guest} data={query.data} readError={query.error === historyFailure.current ? undefined : query.error} historyError={query.error} fetching={query.isFetching} transfer={transfer}
-    sync={sync}
+  return <RoomShell key={overview.scope} guest={guest} data={query.data}
+    readError={overview.readError} historyError={query.error} fetching={query.isFetching}
+    sync={sync} refresh={overview.refresh} roomReadVersion={overview.roomReadVersion}
     leaveControl={<MembershipControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
     navigate={navigate}
-    personal={{
-      data: query.data.personal,
-      busy: query.isFetching,
-      error: query.error,
-      show: open => {
-        const panel = { scope: historyScope(guest, query.data) }
-        visiblePersonal.current = open ? panel : undefined
-        if (!open) return
-        const sameGuest = guestSession.feedbackScope(guest)
-        const href = window.location.href
-        const currentPanel = () => mounted.current && window.location.href === href && visiblePersonal.current === panel && sameGuest()
-        const onlineAtOpen = navigator.onLine
-        const activity = () => onlineAtOpen && navigator.onLine && currentPanel()
-        personalActivity.current = activity
-        const result = query.refetch({ cancelRefetch: false })
-        // A joined or paused query may never invoke the query function here.
-        if (personalActivity.current === activity) personalActivity.current = undefined
-        void result.then(outcome => {
-          if (currentPanel() && outcome.isSuccess &&
-              historyScope(guest, outcome.data) === panel.scope && !outcome.data.personal) {
-            // A read begun before the panel opened may need one passive follow-up.
-            void query.refetch({ cancelRefetch: false })
-          }
-        })
-      },
-    }}
-    showHistory={open => {
-      visibleHistory.current = open ? historyScope(guest, query.data) : undefined
-      if (open) void query.refetch()
-    }}
-    refreshHistory={async () => {
-      historyRequests.current++
-      const result = await query.refetch({ throwOnError: true }).finally(() => { historyRequests.current-- })
-      const history = result.data?.history
-      if (!history || !sameRoomViewer(history.details.room, query.data.room)) throw new ApiError(409, 'membership_changed')
-      return history
-    }}
-    roomReadVersion={() => successfulRoomReads.current}
-    setTransfer={(open) => setTransferGuest(open ? guest : undefined)}
-    onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible} refresh={async (provided, options) => {
-    nextReceipt.current = provided
-    if (options) singleAttemptRead.current = true
-    const result = await query.refetch({ throwOnError: true }).finally(() => {
-      if (options) singleAttemptRead.current = false
-      if (nextReceipt.current === provided) nextReceipt.current = undefined
-    })
-    if (!result.data) throw new ApiError(200, 'invalid_response')
-    return result.data
-  }} />
+    personal={{ data: query.data.personal, busy: query.isFetching, error: query.error, show: overview.showPersonal }}
+    showHistory={overview.showHistory} refreshHistory={overview.refreshHistory}
+    transfer={transfer} setTransfer={open => setTransferGuest(open ? guest : undefined)}
+    onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible}
+  />
 }
 
 export function RealApp({ pathname, hash, navigate, recovering = false, onSessionLost, reportFailure, landingProblem }: {

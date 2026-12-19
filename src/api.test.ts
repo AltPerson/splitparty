@@ -1,3 +1,4 @@
+import { readRoomDetails, readRoomOverview } from './rooms/api/room-overview'
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
@@ -121,7 +122,8 @@ describe('same-origin API', () => {
     const fetch = vi.fn().mockResolvedValueOnce(financialResponse({details:{room,participants:fresh}, expenses:[],
       syncRevision:4, expenseUsage:{edits:0,additions:0}, finalizedCount:0}))
     vi.stubGlobal('fetch',fetch)
-    const result = await api.roomOverview(first,first,undefined,{room,participants,pending:[],syncRevision:3,finalizedCount:0})
+    const previous = { room, participants, pending: [], syncRevision: 3, finalizedCount: 0 }
+    const result = await readRoomOverview({ guest: first, roomId: first, previous })
     expect(fetch).toHaveBeenCalledWith(`/api/rooms/${first}/expenses?include=active&since=3&free=01`,expect.anything())
     expect(result.participants).toEqual(fresh)
     expect(participants[0].id).toBe(second)
@@ -135,7 +137,7 @@ describe('same-origin API', () => {
     const overview = (finalizedCount: number, additions: number, edits: number) => {
       fetch.mockResolvedValueOnce(financialResponse({ details:{ room, participants }, expenses:[], finalizedCount,
         expenseUsage:{ additions, edits } }))
-      return api.roomOverview(first, first)
+      return readRoomOverview({ guest: first, roomId: first })
     }
     for (const count of [50, 51, 100, 150]) {
       await expect(overview(count, count, 0)).resolves.toMatchObject({ finalizedCount:count })
@@ -160,7 +162,7 @@ describe('same-origin API', () => {
     }))
     vi.stubGlobal('fetch', fetch)
     const previous = {room,participants,pending:[],syncRevision:3,finalizedCount:0}
-    const current = await api.roomOverview(first, first, undefined, previous)
+    const current = await readRoomOverview({ guest: first, roomId: first, previous })
     expect(fetch).toHaveBeenCalledWith(`/api/rooms/${first}/expenses?include=active&since=3`, expect.anything())
     expect(current.participants).toEqual(participants)
     expect(current.syncRevision).toBe(4)
@@ -177,22 +179,31 @@ describe('same-origin API', () => {
     const personal = { ...metadata, pairs:[], hasFinalized:false }
     const fetch = vi.fn().mockResolvedValueOnce(financialResponse({ ...base, personal }))
     vi.stubGlobal('fetch', fetch)
-    const previous = await api.roomOverview(first, first, undefined, undefined, true)
+    const previous = await readRoomOverview({ guest: first, roomId: first, includePersonal: true })
     expect(previous.personal).toEqual(personal)
     expect(fetch.mock.calls[0][0]).toBe(`/api/rooms/${first}/expenses?include=active&personal=1`)
 
     const change = { baseRevision:3, syncRevision:3, viewer:second, membershipVersion:0, change:null }
     fetch.mockResolvedValueOnce(financialResponse({ ...change, personal:{ ...metadata, pairs:null, hasFinalized:null } }))
-    expect((await api.roomOverview(first, first, undefined, previous, true)).personal).toEqual(personal)
+    expect((await readRoomOverview({ guest: first, roomId: first, previous, includePersonal: true })).personal).toEqual(personal)
     expect(fetch.mock.calls[1][0]).toContain(`&knownCalculation=${second}.5.2&since=3`)
+
+    // A delta for another membership must fall back without recording activity twice.
+    fetch.mockResolvedValueOnce(financialResponse({ ...change, membershipVersion:1, personal }))
+      .mockResolvedValueOnce(financialResponse({ ...base, syncRevision:4, personal }))
+    const refreshed = await readRoomOverview({ guest: first, roomId: first, previous, includePersonal: true, activity: true })
+    expect(refreshed.syncRevision).toBe(4)
+    expect(fetch.mock.calls[2][1].headers['X-Session-Activity']).toBe('explicit')
+    expect(fetch.mock.calls[3][0]).toBe(`/api/rooms/${first}/expenses?include=active&personal=1&knownCalculation=${second}.5.2`)
+    expect(fetch.mock.calls[3][1].headers).not.toHaveProperty('X-Session-Activity')
 
     for (const invalid of [{ ...personal, participantId:first }, { ...personal, rosterVersion:1 },
       { ...personal, revision:4 }, undefined]) {
       fetch.mockResolvedValueOnce(financialResponse({ ...change, personal:invalid }))
-      await expect(api.roomOverview(first, first, undefined, previous, true)).rejects.toMatchObject({ code:'invalid_response' })
+      await expect(readRoomOverview({ guest: first, roomId: first, previous, includePersonal: true })).rejects.toMatchObject({ code:'invalid_response' })
     }
     fetch.mockResolvedValueOnce(financialResponse({ ...base, personal }))
-    expect((await api.roomOverview(first, first, undefined, previous)).personal).toBeUndefined()
+    expect((await readRoomOverview({ guest: first, roomId: first, previous })).personal).toBeUndefined()
     expect(fetch.mock.calls.at(-1)?.[0]).not.toMatch(/personal|knownCalculation/)
   })
 
@@ -262,7 +273,7 @@ describe('same-origin API', () => {
     const credential = { code: '0000-0000' }
     const fields = { description: 'Train', amount: 101, payerId: first, consumerIds: [second] }
     const operations = [
-      () => listRooms(first), () => api.room(first, second), () => readRoomInvitation(first, second),
+      () => listRooms(first), () => readRoomDetails({ guest: first, roomId: second }), () => readRoomInvitation(first, second),
       () => createRoom(first, { name: 'Trip', displayName: 'Organizer' }), () => previewInvitation(first, credential),
       () => joinRoom(first, credential, { participantId: second }),
       () => addParticipant(first, { roomId: second, displayName: 'Guest' }),

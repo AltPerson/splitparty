@@ -1,3 +1,4 @@
+import { readRoomDetails } from './api/room-overview'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
 import type { Calculation, Membership, RoomDetails } from '../api'
@@ -128,7 +129,7 @@ export function MembershipControl({ guest, room, finished, subject, beginLeave }
       const { rooms } = await guestSession.scoped(guest, actor => listRooms(actor, signal), signal)
       if (!rooms.some(({ id }) => id === selected.room.id)) return finishLeave(selected.room)
     } else {
-      const live = await guestSession.scoped(guest, actor => api.room(actor, selected.room.id))
+      const live = await guestSession.scoped(guest, actor => readRoomDetails({ guest: actor, roomId: selected.room.id }))
       if (rosterConfirmsChange(selected, live)) {
         finish(selected.action)
         return

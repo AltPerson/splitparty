@@ -1,3 +1,4 @@
+import { readRoomHistory, readRoomOverview } from './rooms/api/room-overview'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { focusManager, onlineManager, QueryClient, QueryObserver } from '@tanstack/react-query'
 import { api, ApiError, request, roomReadRetryAt } from './api'
@@ -36,14 +37,14 @@ describe('scoped room read limits', () => {
     const { guest, room } = scope()
     const fetch = vi.fn<typeof globalThis.fetch>(async () => success()).mockResolvedValueOnce(limited('10'))
     vi.stubGlobal('fetch', fetch)
-    const failure = await api.roomOverview(guest, room).catch((error: unknown) => error)
+    const failure = await readRoomOverview({ guest, roomId: room }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
     expect(roomReadRetryAt(guest, room)).toBe(Date.now() + 10_000)
     const signal = new AbortController().signal
     for (const read of [
-      () => api.roomOverview(guest, room),
+      () => readRoomOverview({ guest, roomId: room }),
       () => api.calculation(guest, room),
-      () => api.roomHistory(guest, room, undefined, signal),
+      () => readRoomHistory({ guest, roomId: room, signal }),
       () => api.expense(guest, room, room, signal),
       () => request(path(room, '?include=finalizedCount'), accepts, { guest }),
     ]) await expect(read()).rejects.toBe(failure)
