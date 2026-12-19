@@ -303,6 +303,7 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
   const [preview, setPreview] = useState<AccessPreview>()
   const [busy, setBusy] = useState(false)
   const active = useRef(false)
+  const dismissing = useRef(false)
   const mounted = useRef(false)
   const valid = invitationTokenPattern.test(token)
   const showLoadingPrompt = useLoadingPromptDelay(valid && !preview)
@@ -355,12 +356,15 @@ export function RecoveryPrompt({ fragment, path, onSuccess, onFailure }: {
   }, [busy])
 
   function cancel() {
-    if (!active.current) location.replace('/')
+    if (active.current) return
+    // The focused confirmation stays interactive until the home document loads.
+    dismissing.current = true
+    location.replace('/')
   }
   const backdrop = useBackdropDismiss(cancel)
 
   async function recover() {
-    if (!preview || active.current) return
+    if (!preview || dismissing.current || active.current) return
     active.current = true
     setBusy(true)
     const current = () => mounted.current && location.pathname === path && location.hash === fragment
