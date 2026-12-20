@@ -124,8 +124,11 @@ export const readExpenses = (guest: string, roomId: string, signal?: AbortSignal
   request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
     record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal })
 
-export const readExpense = (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
-  request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal })
+export function readExpense({ guest, roomId, expenseId, signal }: {
+  guest: string; roomId: string; expenseId: string; signal?: AbortSignal
+}) {
+  return request(expensePath(roomId, expenseId), expenseRecoveryResponse(roomId, expenseId), { guest, signal })
+}
 
 export const editExpense = ({ guest, roomId, id, fields, expectedRevision, intent, impactDigest, includeOverview = false }:
   ExpenseChangeOptions & { fields: ExpenseFields }) =>

@@ -111,7 +111,7 @@ describe('create expense', () => {
 
     await expect(createExpense(purchase)).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
     await expect(createExpense(purchase)).resolves.toEqual({ expense: current })
-    await expect(readExpense(guest, roomId, current.id)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpense({ guest, roomId, expenseId: current.id })).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('requests and decodes the active overview alongside the receipt', async () => {

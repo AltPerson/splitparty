@@ -47,7 +47,7 @@ describe('scoped room read limits', () => {
       () => readRoomOverview({ guest, roomId: room }),
       () => readCalculation({ guest, room }),
       () => readRoomHistory({ guest, roomId: room, signal }),
-      () => readExpense(guest, room, room, signal),
+      () => readExpense({ guest, roomId: room, expenseId: room, signal }),
       () => request(path(room, '?include=finalizedCount'), accepts, { guest }),
     ]) await expect(read()).rejects.toBe(failure)
     await vi.advanceTimersByTimeAsync(9999)

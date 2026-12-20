@@ -158,7 +158,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
           retry: false,
           queryFn: ({ signal }) => {
             const active = AbortSignal.any([signal, disconnect])
-            return guestSession.scoped(guest, actor => readSettlementRound(actor, room.id, id, active), active)
+            return guestSession.scoped(guest, actor => readSettlementRound({
+              guest: actor, roomId: room.id, roundId: id, signal: active,
+            }), active)
           },
           staleTime: Infinity,
         }))

@@ -82,6 +82,9 @@ export function finalizeSettlement({ guest, roomId, selection, participantId, in
   { guest, intent, method: 'POST', body: { selection, confirmed: true, confirmDeparted } })
 }
 
-export const readSettlementRound = (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
-  request(`${settlementsPath(roomId)}/${encodeURIComponent(id)}`, (value): value is SettlementDetail =>
-    settlementDetail(value, roomId, id), { guest, signal })
+export function readSettlementRound({ guest, roomId, roundId, signal }: {
+  guest: string; roomId: string; roundId: string; signal?: AbortSignal
+}) {
+  return request(`${settlementsPath(roomId)}/${encodeURIComponent(roundId)}`, (value): value is SettlementDetail =>
+    settlementDetail(value, roomId, roundId), { guest, signal })
+}

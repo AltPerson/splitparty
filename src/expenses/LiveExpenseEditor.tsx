@@ -126,7 +126,9 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
         queryFn: ({ signal }) => {
           // Room invalidation and loss of connectivity both invalidate this review.
           const current = AbortSignal.any([signal, disconnect])
-          return guestSession.scoped(guest, actor => readExpense(actor, room.id, initial.id, current), current)
+          return guestSession.scoped(guest, actor => readExpense({
+            guest: actor, roomId: room.id, expenseId: initial.id, signal: current,
+          }), current)
         },
       }))
       if (!mounted.current) return

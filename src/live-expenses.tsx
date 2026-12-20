@@ -89,7 +89,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     enabled: Boolean(missing),
     queryFn: ({signal}) => guestSession.scoped(guest, async actor => {
       const id = pendingEditor!.id
-      const result = await readExpense(actor, room.id, id, signal).catch(async failure => {
+      const result = await readExpense({ guest: actor, roomId: room.id, expenseId: id, signal }).catch(async failure => {
         if (!signal.aborted && failure instanceof ApiError &&
             ([401,403,404].includes(failure.status) || failure.code === 'identity_changed')) await refreshRoom()
         throw failure
