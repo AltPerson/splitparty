@@ -9,6 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import { killBrowserTree } from './ownership.mjs'
 import { observeBrowser } from './browser-runner.mjs'
 import { require, runRealtime } from './runtime.mjs'
 
@@ -167,12 +168,12 @@ async function setup(resources, signal) {
   signal.throwIfAborted()
   const child = spawn(executable, ['--user-data-dir=' + dir, '--remote-debugging-port=0', '--lang=uk-UA',
     '--disable-backgrounding-occluded-windows', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate,msEdgeTranslate,msEdgeFirstRunExperience',
-    'about:blank'], { stdio: 'ignore' })
+    'about:blank'], { stdio: 'ignore', detached: process.platform !== 'win32' })
   const closed = new Promise(resolve => child.once('close', resolve))
   const failed = new Promise((_, reject) => child.once('error', reject))
   resources.browser = async () => {
     if (browser) void browser.newBrowserCDPSession().then(session => session.send('Browser.close')).catch(() => {})
-    if (await Promise.race([closed.then(() => false), pause(2500, true, { ref: false })])) child.kill('SIGKILL')
+    if (await Promise.race([closed.then(() => false), pause(2500, true, { ref: false })])) killBrowserTree(child)
     await closed
     await rm(dir, { recursive: true, force: true, maxRetries: 4 })
   }

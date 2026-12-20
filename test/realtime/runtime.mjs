@@ -1,8 +1,7 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
 import { createMiniflare } from '../miniflare.mjs'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { channel } from 'node:diagnostics_channel'
+import { trackLaunches } from './ownership.mjs'
 import { isRoomSyncEvent, roomSyncPong } from '../../domain/room-sync.ts'
 import process from 'node:process'
 import console from 'node:console'
@@ -44,21 +43,6 @@ export async function closeResources(resources, primary, timeout = 5000) {
   if (errors.length) throw new AggregateError(errors, 'Realtime cleanup failed', { cause: errors[0] })
 }
 
-// Miniflare and Playwright can stall before returning an object to close.
-// Only retain direct workerd/Chromium children spawned in this runner's async context.
-// The shared esbuild service and processes belonging to other callers are excluded.
-const owner = new AsyncLocalStorage()
-function recordChild({ process: child }, children) {
-  child.once('spawn', () => {
-    if (!child.spawnargs.includes('--remote-debugging-pipe') &&
-      !(/[\\/]workerd(\.exe)?$/.test(child.spawnfile) && child.spawnargs.includes('serve'))) return
-    children.set(child, new Promise(resolve => child.once('close', () => {
-      children.delete(child)
-      resolve()
-    })))
-  })
-}
-
 // Standalone probes publish one verdict, only after all cleanup has settled.
 export async function runReport(check, setup) {
   let report, failure
@@ -80,12 +64,7 @@ export async function runRealtime(check, { assets, setup, fixtures = [undefined]
   const stop = new globalThis.AbortController()
   const { signal } = stop
   const resources = {}
-  const children = new Map()
-  const spawned = channel('child_process')
-  const observe = message => {
-    if (owner.getStore() === children) recordChild(message, children)
-  }
-  spawned.subscribe(observe)
+  const owned = trackLaunches()
   let current = 'setup'
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'].map(name => {
     const interrupt = () => stop.abort(new Error('Interrupted by ' + name + ' during ' + current))
@@ -102,7 +81,7 @@ export async function runRealtime(check, { assets, setup, fixtures = [undefined]
     const abort = () => interrupted.reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     try {
-      return await Promise.race([owner.run(children, run), interrupted.promise])
+      return await Promise.race([run(), interrupted.promise])
     } catch (cause) {
       throw new Error(`Realtime ${name} failed: ${cause.message}`, { cause })
     } finally {
@@ -113,12 +92,12 @@ export async function runRealtime(check, { assets, setup, fixtures = [undefined]
 
   let failure, result
   try {
-    if (setup) await phase('setup', () => setup(resources, signal))
+    if (setup) await phase('setup', () => owned.run(() => setup(resources, signal)))
     for (const fixture of fixtures) {
       const local = {}
       let error
       try {
-        const worker = await phase('setup', () => startWorker(local, signal))
+        const worker = await phase('setup', () => startWorker(local, signal, owned))
         const runtime = await phase('readiness', () => startProxy(worker, local, stop, assets))
         result = await phase('execution', () => check(runtime, fixture, local))
       } catch (cause) {
@@ -135,22 +114,16 @@ export async function runRealtime(check, { assets, setup, fixtures = [undefined]
     await closeResources(resources, failure ?? signal.reason, limits.teardown).catch(error => { failure = error })
     // Teardown deadlines bound graceful shutdown. A timeout is still a failure
     // after forced termination, and callers must not return while children live.
-    if (children.size) {
-      await closeResources({ processes: () => Promise.all([...children].map(([child, closed]) => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-        return closed
-      })) }, failure)
-    }
-    if (failure) throw failure
+    await closeResources({ remaining: owned.stopRemaining }, failure)
     signal.throwIfAborted()
     return result
   } finally {
-    spawned.unsubscribe(observe)
+    owned.unsubscribe()
     for (const unsubscribe of signals) unsubscribe()
   }
 }
 
-async function startWorker(local, signal) {
+async function startWorker(local, signal, owned) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { build } = require('esbuild')
   const bundle = async root => (await build({ entryPoints: [join(root, 'test/realtime/worker.ts')], bundle: true,
@@ -161,7 +134,7 @@ async function startWorker(local, signal) {
     bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] })
   const config = options(await bundle(source))
   signal.throwIfAborted()
-  const mf = createMiniflare(Miniflare, config)
+  const mf = owned.run(() => createMiniflare(Miniflare, config))
   local.Miniflare = () => mf.dispose()
   const { unstable_splitSqlQuery } = require('wrangler')
   const db = await mf.getD1Database('DB', 'realtime')
@@ -170,7 +143,7 @@ async function startWorker(local, signal) {
     signal.throwIfAborted()
     await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
   }
-  return { mf, db, migrations, switchWorker: async root => mf.setOptions(options(await bundle(root))) }
+  return { mf, db, migrations, switchWorker: root => owned.run(async () => mf.setOptions(options(await bundle(root)))) }
 }
 
 async function startProxy({ mf, db, migrations, switchWorker }, local, stop, assets = join(source, 'dist/client')) {

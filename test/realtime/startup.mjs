@@ -195,6 +195,11 @@ for (const name of ['SIGINT', 'SIGHUP']) {
 }
 
 test('stalled Miniflare shutdown cannot retain workerd', async t => {
+  const listeners = new Set()
+  const listening = channel('tracing:net.server.listen:asyncStart')
+  const observe = ({ server }) => listeners.add(server)
+  listening.subscribe(observe)
+  t.after(() => listening.unsubscribe(observe))
   let dispose, worker, origin
   const release = Promise.withResolvers()
   try {
@@ -208,10 +213,13 @@ test('stalled Miniflare shutdown cannot retain workerd', async t => {
       })
     }, { limits: { teardown: 500 } }), /teardown failed for Miniflare: Deadline exceeded/)
     assert.equal(dispose.mock.callCount(), 1)
+    assert.ok(listeners.size >= 2)
+    assert.ok([...listeners].every(server => !server.listening))
     await assertClosed(worker)
     await assertClosed(origin)
   } finally {
     release.resolve()
-    await dispose?.mock.calls[0]?.result
+    // Our injected stall resumes after the fallback already closed the loopback listener.
+    await dispose?.mock.calls[0]?.result.catch(error => assert.equal(error.code, 'ERR_SERVER_NOT_RUNNING'))
   }
 })
