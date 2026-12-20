@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { Server } from 'node:http'
+import { once } from 'node:events'
+import { channel } from 'node:diagnostics_channel'
 import process from 'node:process'
 import { test } from 'node:test'
 import { runBrowser, observeBrowser } from './browser-runner.mjs'
-import { require, startRuntime } from './runtime.mjs'
+import { require, runRealtime } from './runtime.mjs'
 
 test('failed D1 startup disposes the runtime and preserves the error', async t => {
   const { Miniflare } = require('miniflare')
@@ -15,7 +18,7 @@ test('failed D1 startup disposes the runtime and preserves the error', async t =
   })
   const dispose = t.mock.method(Miniflare.prototype, 'dispose')
   try {
-    await assert.rejects(startRuntime(), error => error === failure)
+    await assert.rejects(runRealtime(assert.fail), error => /setup/.test(error.message) && error.cause === failure)
     assert.equal(dispose.mock.callCount(), 1)
     await dispose.mock.calls[0].result
   } finally {
@@ -23,17 +26,57 @@ test('failed D1 startup disposes the runtime and preserves the error', async t =
   }
 })
 
-test('interrupt disposes a partial runtime even while D1 startup is stalled', { timeout: 15000 }, async t => {
-  const { Miniflare } = require('miniflare')
-  const stop = new globalThis.AbortController()
-  t.mock.method(Miniflare.prototype, 'getD1Database', async function () {
-    await this.ready
-    stop.abort()
-    await new Promise(() => {})
+function send(signal) {
+  // Windows terminates the process outright for an OS SIGTERM.
+  if (process.platform === 'win32') process.emit(signal)
+  else process.kill(process.pid, signal)
+}
+
+for (const interruption of [false, true]) {
+  test('stalled D1 setup releases workerd on ' + (interruption ? 'SIGTERM' : 'deadline'), async t => {
+    const { Miniflare } = require('miniflare')
+    let origin
+    t.mock.method(Miniflare.prototype, 'getD1Database', async function () {
+      origin = (await this.ready).origin
+      if (interruption) send('SIGTERM')
+      await new Promise(() => {})
+    })
+    const dispose = t.mock.method(Miniflare.prototype, 'dispose')
+    await assert.rejects(runRealtime(assert.fail, { limits: { setup: 6000 } }),
+      interruption ? /setup failed: Interrupted by SIGTERM/ : /setup failed: Deadline exceeded/)
+    assert.equal(dispose.mock.callCount(), 1)
+    await assertClosed(origin)
   })
+}
+
+async function assertClosed(origin) {
+  assert.ok(origin)
+  await assert.rejects(globalThis.fetch(origin), error => error.cause?.code === 'ECONNREFUSED')
+}
+
+test('stalled proxy readiness releases the bound port and Worker', async t => {
+  const { Miniflare } = require('miniflare')
   const dispose = t.mock.method(Miniflare.prototype, 'dispose')
-  await assert.rejects(startRuntime(undefined, stop.signal), error => error === stop.signal.reason)
+  const listen = Server.prototype.listen
+  let origin
+  t.mock.method(Server.prototype, 'listen', function (...args) {
+    if (args[0]?.port === 0 && args[0].host === '127.0.0.1' && args[0].signal) {
+      args[1] = () => { origin = 'http://127.0.0.1:' + this.address().port }
+    }
+    return listen.apply(this, args)
+  })
+  await assert.rejects(runRealtime(assert.fail, { limits: { readiness: 500 } }), /readiness failed: Deadline exceeded/)
   assert.equal(dispose.mock.callCount(), 1)
+  await assertClosed(origin)
+})
+
+test('execution deadline stops a stalled scenario without a signal', async () => {
+  let origin
+  await assert.rejects(runRealtime(async runtime => {
+    origin = runtime.origin
+    await new Promise(() => {})
+  }, { limits: { execution: 50 } }), /execution failed: Deadline exceeded/)
+  await assertClosed(origin)
 })
 
 test('second context, existing pages and popups fail on JS errors without disclosing them', async () => {
@@ -54,7 +97,7 @@ test('second context, existing pages and popups fail on JS errors without disclo
       await thrown
     }
     assert.throws(checkExisting, { message: 'Unexpected browser errors: 3' })
-  }), { message: 'Unexpected browser errors: 3' })
+  }), { message: 'Realtime execution failed: Unexpected browser errors: 3' })
 })
 
 test('primary and browser close failures preserve both causes and release the runtime', async t => {
@@ -69,8 +112,9 @@ test('primary and browser close failures preserve both causes and release the ru
     t.mock.method(browser, 'newContext', async () => { throw primary })
     await browser.newContext()
   }), error => {
-    assert.equal(error.cause, primary)
-    assert.deepEqual(error.errors, [primary, secondary])
+    assert.equal(error.cause.cause, primary)
+    assert.equal(error.errors[1].cause, secondary)
+    assert.match(error.errors[1].message, /teardown failed for browser/)
     return true
   })
   assert.equal(dispose.mock.callCount(), 1)
@@ -88,16 +132,86 @@ test('interrupt releases a held response and listener even when the scenario nev
       runtime.holdNextBody({ method: 'POST', path: '/api/session', status: 201 }, hold.promise)
       response = await globalThis.fetch(origin + '/api/session', { method: 'POST', headers: { Origin: origin } })
       assert.equal(response.status, 201)
-      // Windows kills the process outright for an OS SIGTERM.
-      if (process.platform === 'win32') process.emit('SIGTERM')
-      else process.kill(process.pid, 'SIGTERM')
+      send('SIGTERM')
       await hold.promise
-    }), /Realtime scenario interrupted/)
+    }), /execution failed: Interrupted by SIGTERM/)
     assert.equal(launched.isConnected(), false)
     assert.equal(dispose.mock.callCount(), 1)
     await assert.rejects(response.text())
     await assert.rejects(globalThis.fetch(origin), error => error.cause?.code === 'ECONNREFUSED')
   } finally {
     hold.resolve()
+  }
+})
+
+test('stalled browser close forces owned Chromium to exit and preserves the primary error', async t => {
+  let child
+  const spawned = channel('child_process')
+  const observe = ({ process }) => process.once('spawn', () => {
+    if (process.spawnargs.includes('--remote-debugging-pipe')) child = process
+  })
+  spawned.subscribe(observe)
+  t.after(() => spawned.unsubscribe(observe))
+  const primary = new Error('injected primary')
+  let client, origin, dispose, disconnected
+  await assert.rejects(runBrowser(async (browser, runtime) => {
+    client = browser
+    disconnected = once(browser, 'disconnected')
+    origin = runtime.origin
+    dispose = t.mock.method(runtime.mf, 'dispose')
+    t.mock.method(browser, 'close', () => new Promise(() => {}))
+    throw primary
+  }, { limits: { teardown: 1000 } }), error => {
+    assert.equal(error.cause.cause, primary)
+    assert.match(error.errors[1].message, /teardown failed for browser: Deadline exceeded/)
+    return true
+  })
+  assert.ok(child.exitCode !== null || child.signalCode !== null)
+  await disconnected
+  assert.equal(client.isConnected(), false)
+  assert.equal(dispose.mock.callCount(), 1)
+  await assertClosed(origin)
+})
+
+test('invalid room frames fail through normal teardown', async () => {
+  for (const payload of ['{private', '{"type":"unexpected"}']) {
+    await assert.rejects(runRealtime(async runtime => {
+      runtime.parseFrame(payload)
+      await new Promise(() => {})
+    }), /execution failed: Invalid room sync frame/)
+  }
+})
+
+for (const name of ['SIGINT', 'SIGHUP']) {
+  test(name + ' stops a standalone execution and releases the proxy', async () => {
+    let origin
+    await assert.rejects(runRealtime(async runtime => {
+      origin = runtime.origin
+      send(name)
+      await new Promise(() => {})
+    }), new RegExp('execution failed: Interrupted by ' + name))
+    await assertClosed(origin)
+  })
+}
+
+test('stalled Miniflare shutdown cannot retain workerd', async t => {
+  let dispose, worker, origin
+  const release = Promise.withResolvers()
+  try {
+    await assert.rejects(runRealtime(async runtime => {
+      origin = runtime.origin
+      worker = runtime.workerOrigin
+      const close = runtime.mf.dispose.bind(runtime.mf)
+      dispose = t.mock.method(runtime.mf, 'dispose', async () => {
+        await release.promise
+        await close()
+      })
+    }, { limits: { teardown: 500 } }), /teardown failed for Miniflare: Deadline exceeded/)
+    assert.equal(dispose.mock.callCount(), 1)
+    await assertClosed(worker)
+    await assertClosed(origin)
+  } finally {
+    release.resolve()
+    await dispose?.mock.calls[0]?.result
   }
 })

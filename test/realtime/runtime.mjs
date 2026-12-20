@@ -1,8 +1,13 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
+import { createMiniflare } from '../miniflare.mjs'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { channel } from 'node:diagnostics_channel'
+import { isRoomSyncEvent, roomSyncPong } from '../../domain/room-sync.ts'
 import process from 'node:process'
+import console from 'node:console'
 import { createRequire } from 'node:module'
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import { resolve, join, extname, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { setTimeout, clearTimeout } from 'node:timers'
@@ -20,13 +25,15 @@ export function financeHeaders(method, path) {
 }
 
 // A failed or stalled close must not prevent release of another resource.
-export async function closeResources(resources, primary) {
+export async function closeResources(resources, primary, timeout = 5000) {
   const results = await Promise.allSettled(Object.entries(resources).map(async ([name, close]) => {
     let timer
     try {
       await Promise.race([close(), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${name} close timed out`)), 5000)
+        timer = setTimeout(() => reject(new Error('Deadline exceeded')), timeout)
       })])
+    } catch (cause) {
+      throw new Error(`Realtime teardown failed for ${name}: ${cause.message}`, { cause })
     } finally {
       clearTimeout(timer)
     }
@@ -37,7 +44,113 @@ export async function closeResources(resources, primary) {
   if (errors.length) throw new AggregateError(errors, 'Realtime cleanup failed', { cause: errors[0] })
 }
 
-export async function startRuntime(assets = join(source, 'dist/client'), signal) {
+// Miniflare and Playwright can stall before returning an object to close.
+// Only retain direct workerd/Chromium children spawned in this runner's async context.
+// The shared esbuild service and processes belonging to other callers are excluded.
+const owner = new AsyncLocalStorage()
+function recordChild({ process: child }, children) {
+  child.once('spawn', () => {
+    if (!child.spawnargs.includes('--remote-debugging-pipe') &&
+      !(/[\\/]workerd(\.exe)?$/.test(child.spawnfile) && child.spawnargs.includes('serve'))) return
+    children.set(child, new Promise(resolve => child.once('close', () => {
+      children.delete(child)
+      resolve()
+    })))
+  })
+}
+
+// Standalone probes publish one verdict, only after all cleanup has settled.
+export async function runReport(check, setup) {
+  let report, failure
+  try {
+    report = await runRealtime(check, { setup })
+  } catch (error) {
+    failure = error
+    report = { result: 'FAIL', error: error.message }
+  }
+  const json = JSON.stringify(report, null, 2)
+  if (process.argv[2]) writeFileSync(process.argv[2], json + '\n')
+  console.log(json)
+  if (failure) throw failure
+}
+
+// Install signal handlers before allocating anything. A fixture owns its Worker,
+// while the browser (if any) spans the whole invocation.
+export async function runRealtime(check, { assets, setup, fixtures = [undefined], limits = {} } = {}) {
+  const stop = new globalThis.AbortController()
+  const { signal } = stop
+  const resources = {}
+  const children = new Map()
+  const spawned = channel('child_process')
+  const observe = message => {
+    if (owner.getStore() === children) recordChild(message, children)
+  }
+  spawned.subscribe(observe)
+  let current = 'setup'
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'].map(name => {
+    const interrupt = () => stop.abort(new Error('Interrupted by ' + name + ' during ' + current))
+    process.on(name, interrupt)
+    return () => process.off(name, interrupt)
+  })
+
+  async function phase(name, run) {
+    current = name
+    signal.throwIfAborted()
+    const time = limits[name] ?? (name === 'execution' ? 180_000 : 30_000)
+    const timer = setTimeout(() => stop.abort(new Error('Deadline exceeded')), time)
+    const interrupted = Promise.withResolvers()
+    const abort = () => interrupted.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      return await Promise.race([owner.run(children, run), interrupted.promise])
+    } catch (cause) {
+      throw new Error(`Realtime ${name} failed: ${cause.message}`, { cause })
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  let failure, result
+  try {
+    if (setup) await phase('setup', () => setup(resources, signal))
+    for (const fixture of fixtures) {
+      const local = {}
+      let error
+      try {
+        const worker = await phase('setup', () => startWorker(local, signal))
+        const runtime = await phase('readiness', () => startProxy(worker, local, stop, assets))
+        result = await phase('execution', () => check(runtime, fixture, local))
+      } catch (cause) {
+        error = cause
+      }
+      current = 'teardown'
+      await closeResources(local, error, limits.teardown)
+    }
+  } catch (error) {
+    failure = error
+  }
+  try {
+    current = 'teardown'
+    await closeResources(resources, failure ?? signal.reason, limits.teardown).catch(error => { failure = error })
+    // Teardown deadlines bound graceful shutdown. A timeout is still a failure
+    // after forced termination, and callers must not return while children live.
+    if (children.size) {
+      await closeResources({ processes: () => Promise.all([...children].map(([child, closed]) => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        return closed
+      })) }, failure)
+    }
+    if (failure) throw failure
+    signal.throwIfAborted()
+    return result
+  } finally {
+    spawned.unsubscribe(observe)
+    for (const unsubscribe of signals) unsubscribe()
+  }
+}
+
+async function startWorker(local, signal) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { build } = require('esbuild')
   const bundle = async root => (await build({ entryPoints: [join(root, 'test/realtime/worker.ts')], bundle: true,
@@ -47,43 +160,24 @@ export async function startRuntime(assets = join(source, 'dist/client'), signal)
     durableObjects: { ROOM_SYNC: { className: 'TestRoomSync', useSQLite: true } },
     bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] })
   const config = options(await bundle(source))
-  signal?.throwIfAborted()
-  // Miniflare's own signal hooks synchronously exit the process. When the runner
-  // owns interruption, keep the exit hook and detach only listeners installed
-  // by this synchronous constructor, never other callers' handlers.
-  const signals = signal ? ['SIGINT', 'SIGTERM', 'SIGHUP'] : []
-  const previous = signals.map(name => process.listeners(name))
-  const mf = new Miniflare(config)
-  for (const [index, name] of signals.entries()) {
-    for (const listener of process.listeners(name)) {
-      if (!previous[index].includes(listener)) process.off(name, listener)
-    }
-  }
-  try {
-    return await startProxy(mf, assets, signal, async root => mf.setOptions(options(await bundle(root))))
-  } catch (error) {
-    await closeResources({ Miniflare: () => mf.dispose() }, error)
-  }
-}
-
-async function startProxy(mf, assets, signal, switchWorker) {
+  signal.throwIfAborted()
+  const mf = createMiniflare(Miniflare, config)
+  local.Miniflare = () => mf.dispose()
   const { unstable_splitSqlQuery } = require('wrangler')
-  const { WebSocket, WebSocketServer } = require('ws')
-  // A pending D1 call may never settle. Do not wait for another migration to notice interruption.
-  async function startup(task) {
-    if (!signal) return task
-    const interrupted = Promise.withResolvers()
-    const abort = () => interrupted.reject(signal.reason)
-    signal.addEventListener('abort', abort, { once: true })
-    try { return await Promise.race([task, interrupted.promise]) }
-    finally { signal.removeEventListener('abort', abort) }
-  }
-  const db = await startup(mf.getD1Database('DB', 'realtime'))
+  const db = await mf.getD1Database('DB', 'realtime')
   const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
   for (const file of migrations) {
-    signal?.throwIfAborted()
-    await startup(db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql))))
+    signal.throwIfAborted()
+    await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
   }
+  return { mf, db, migrations, switchWorker: async root => mf.setOptions(options(await bundle(root))) }
+}
+
+async function startProxy({ mf, db, migrations, switchWorker }, local, stop, assets = join(source, 'dist/client')) {
+  const { signal } = stop
+  const { WebSocket, WebSocketServer } = require('ws')
+  const workerOrigin = (await mf.ready).origin
+  signal.throwIfAborted()
   const requests = []
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
     '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
@@ -130,7 +224,15 @@ async function startProxy(mf, assets, signal, switchWorker) {
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  const workerOrigin = (await startup(mf.ready)).origin
+  local.proxy = () => new Promise((resolve, reject) => {
+    server.close(error => error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve())
+    for (const socket of sockets) socket.destroy()
+  })
+  local.WebSocket = () => new Promise((resolve, reject) => {
+    wsServer.close(error => error ? reject(error) : resolve())
+    for (const upstream of upstreams) upstream.terminate()
+    for (const client of wsServer.clients) client.terminate()
+  })
   server.on('upgrade', (request, socket, head) => {
     const target = new URL(request.url, workerOrigin)
     target.protocol = target.protocol.replace('http', 'ws')
@@ -181,13 +283,22 @@ async function startProxy(mf, assets, signal, switchWorker) {
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
+    server.listen({ port: 0, host: '127.0.0.1', signal }, () => {
       server.off('error', reject)
       resolve()
     })
   })
   origin = 'http://127.0.0.1:' + server.address().port
-  return { mf, db, origin, workerOrigin, requests, migrations: migrations.length,
+  return { mf, db, origin, workerOrigin, requests, signal, migrations: migrations.length,
+    // A throw inside a WebSocket callback bypasses the runner's cleanup.
+    parseFrame(payload) {
+      if (payload === roomSyncPong) return roomSyncPong
+      const invalid = new Error('Invalid room sync frame')
+      let event
+      try { event = JSON.parse(payload) } catch { return stop.abort(invalid) }
+      if (!isRoomSyncEvent(event)) return stop.abort(invalid)
+      return event
+    },
     holdNextBody({ method, path, status }, until) {
       bodyHold = { method, path, status, until }
     },
@@ -197,16 +308,5 @@ async function startProxy(mf, assets, signal, switchWorker) {
       assets = join(root, 'dist/client')
     },
     control: async (room, action) => (await mf.dispatchFetch(`${origin}/__sync/${room}/${action}`)).json(),
-    close: () => closeResources({
-      proxy: () => new Promise((resolve, reject) => {
-        server.close(error => error ? reject(error) : resolve())
-        for (const socket of sockets) socket.destroy()
-      }),
-      WebSocket: () => new Promise((resolve, reject) => {
-        wsServer.close(error => error ? reject(error) : resolve())
-        for (const upstream of upstreams) upstream.terminate()
-        for (const client of wsServer.clients) client.terminate()
-      }),
-      Miniflare: () => mf.dispose(),
-    }) }
+  }
 }

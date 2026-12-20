@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { observeBrowser } from './browser-runner.mjs'
-import { require, startRuntime, closeResources } from './runtime.mjs'
+import { require, runRealtime } from './runtime.mjs'
 
 const { chromium, request } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright-core')
 const executable = process.env.SPLITPARTY_BROWSER_EXECUTABLE ?? (process.env['ProgramFiles(x86)']
@@ -115,11 +115,9 @@ async function exercise(browser, runtime, peer) {
   const sockets = async () => (await runtime.control(room.id, 'stats')).sockets
   let ready = 0, heartbeats = 0
   page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-    if (payload === 'pong') {
-      heartbeats++
-      return
-    }
-    if (JSON.parse(payload).type === 'ready') ready++
+    const event = runtime.parseFrame(payload)
+    if (event === 'pong') heartbeats++
+    if (event?.type === 'ready') ready++
   }))
   const start = requests.length
   await page.goto(origin + '/rooms/' + room.id)
@@ -161,39 +159,31 @@ async function exercise(browser, runtime, peer) {
   console.log('PASS trusted hidden → visible, subscriptions 1 → 0 → 1, missed rename, draft intact, no duplicate writes')
 }
 
-const dir = await mkdtemp(join(tmpdir(), 'splitparty-focus-'))
-const child = spawn(executable, ['--user-data-dir=' + dir, '--remote-debugging-port=0', '--lang=uk-UA',
-  '--disable-backgrounding-occluded-windows', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate,msEdgeTranslate,msEdgeFirstRunExperience',
-  'about:blank'], { stdio: 'ignore' })
-const closed = new Promise(resolve => child.once('close', resolve))
-const stop = new globalThis.AbortController()
-const interrupt = () => stop.abort(new Error('Native acceptance interrupted'))
-child.once('error', error => stop.abort(error))
-const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
-for (const name of signals) process.on(name, interrupt)
-let browser, runtime, peer, checkErrors, failure
-try {
-  browser = await connect(dir, child)
+let browser, peer, checkErrors
+async function setup(resources, signal) {
+  const creating = mkdtemp(join(tmpdir(), 'splitparty-focus-'))
+  resources.profile = () => creating.then(dir => rm(dir, { recursive: true, force: true, maxRetries: 4 }), () => {})
+  const dir = await creating
+  signal.throwIfAborted()
+  const child = spawn(executable, ['--user-data-dir=' + dir, '--remote-debugging-port=0', '--lang=uk-UA',
+    '--disable-backgrounding-occluded-windows', '--no-first-run', '--no-default-browser-check', '--disable-features=Translate,msEdgeTranslate,msEdgeFirstRunExperience',
+    'about:blank'], { stdio: 'ignore' })
+  const closed = new Promise(resolve => child.once('close', resolve))
+  const failed = new Promise((_, reject) => child.once('error', reject))
+  resources.browser = async () => {
+    if (browser) void browser.newBrowserCDPSession().then(session => session.send('Browser.close')).catch(() => {})
+    if (await Promise.race([closed.then(() => false), pause(2500, true, { ref: false })])) child.kill('SIGKILL')
+    await closed
+    await rm(dir, { recursive: true, force: true, maxRetries: 4 })
+  }
+  delete resources.profile
+  browser = await Promise.race([connect(dir, child), failed])
+  signal.throwIfAborted()
   checkErrors = observeBrowser(browser)
-  runtime = await startRuntime(undefined, stop.signal)
-  peer = await request.newContext()
-  stop.signal.throwIfAborted()
-  await Promise.race([exercise(browser, runtime, peer), once(stop.signal, 'abort').then(() => stop.signal.throwIfAborted())])
-} catch (error) {
-  failure = error
-} finally {
-  await closeResources({
-    runtime: () => runtime?.close(),
-    peer: () => peer?.dispose(),
-    browser: async () => {
-      if (browser) void browser.newBrowserCDPSession().then(session => session.send('Browser.close')).catch(() => {})
-      if (await Promise.race([closed.then(() => false), pause(2500, true, { ref: false })])) child.kill('SIGKILL')
-      await closed
-      await rm(dir, { recursive: true, force: true, maxRetries: 4 })
-    },
-  }, failure).finally(() => {
-    for (const name of signals) process.off(name, interrupt)
-  })
+  const opening = request.newContext()
+  resources.peer = () => opening.then(client => client.dispose(), () => {})
+  peer = await opening
 }
-stop.signal.throwIfAborted()
+
+await runRealtime(runtime => exercise(browser, runtime, peer), { setup })
 checkErrors()
