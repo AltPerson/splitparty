@@ -1154,3 +1154,48 @@ it.each(['roster', 'revoke', 'expire'])('checks access again before recovering a
   expect(await result.json()).toEqual({ error: { code: cutoff === 'roster' ? 'membership_changed' : 'room_not_found' } })
   expect(f.revision()).toBe(before + Number(cutoff === 'roster'))
 })
+
+it('signals only a sealed settlement, even when the execution context has already closed', async () => {
+  const { db, room, owner, roster, addExpense } = fixture
+  const expense = await addExpense()
+  const selection = [{ expenseId: expense.id, expectedRevision: expense.revision }]
+  const { roomSync, idFromName, notify } = notificationFixture()
+  const waitUntil = vi.fn(() => { throw new Error('Context disposed') })
+  const url = 'https://example.test/api/rooms/' + room.id + '/settlements'
+  const send = (suffix: string, body?: object) => worker.fetch(new Request(url + suffix, {
+    headers: {
+      Origin: 'https://example.test', Cookie: '__Host-splitparty=' + 's'.repeat(43),
+      'X-Expected-Guest-Id': owner.guestId, 'X-Membership-Version': '0', 'X-Roster-Version': String(roster()),
+      'X-SplitParty-Finance': 'expense-allocation-v4', 'Content-Type': 'application/json',
+    },
+    method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+  }), { DB: db, ROOM_SYNC: roomSync }, { waitUntil })
+  expect((await send('/preview', { selection })).status).toBe(200)
+  expect((await send('')).status).toBe(200)
+  expect((await send('', { selection })).status).toBe(400)
+  expect(idFromName).not.toHaveBeenCalled()
+  const sealed = await send('', { selection, confirmed: true })
+  expect(sealed.status).toBe(201)
+  const { round } = await sealed.json<{ round: { id: string } }>()
+  const detail = await send('/' + round.id)
+  expect(detail.status).toBe(200)
+  await expect(detail.json()).resolves.toMatchObject({ selection, balances: expect.any(Array), audit: { action: 'round_finalized' } })
+  expect((await send('', { selection, confirmed: true })).status).toBe(409)
+  expect(idFromName).toHaveBeenCalledExactlyOnceWith(room.id)
+  expect(notify).toHaveBeenCalledOnce()
+  expect(waitUntil).toHaveBeenCalledExactlyOnceWith(expect.any(Promise))
+})
+
+it.each([
+  ['expense_limit_reached', 409, 'expense_limit_reached'],
+  ['invalid_expense_references', 400, 'invalid_participants'],
+  ['unrecognized_failure', 500, 'expense_operation_failed'],
+] as const)('keeps the HTTP outcome and suppresses notifications after a failed insert (%s)', async (reason, status, code) => {
+  fixture.sqlite.exec(`CREATE TRIGGER abort_expense BEFORE INSERT ON expenses BEGIN SELECT RAISE(ABORT,'${reason}'); END`)
+  const { post, notify } = expenseRequests()
+  const response = await post()
+  expect(response.status).toBe(status)
+  await expect(response.json()).resolves.toEqual({ error: { code } })
+  expect(notify).not.toHaveBeenCalled()
+  expect(fixture.sqlite.prepare('SELECT count(*) AS n FROM expenses').get()?.n).toBe(0)
+})

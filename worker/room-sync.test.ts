@@ -88,6 +88,26 @@ describe('room signal repair', () => {
     expect(authenticatedSession).not.toHaveBeenCalled()
   })
 
+  it('arms repair before reading D1 and clears a transient failure on the next alarm', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const f = fixture()
+    f.setAlarm(null)
+    let armed: number | null = null
+    vi.mocked(getRoomSync).mockImplementationOnce(async () => {
+      armed = f.nextAlarm()
+      throw new Error('read interrupted')
+    })
+    await f.hub.alarm()
+    expect(armed).toBe(Date.now() + 60_000)
+    expect(f.nextAlarm()).toBe(Date.now() + 5_000)
+    expect(f.checkpoint()?.failures).toBe(1)
+    expect(f.active[0].messages).toEqual([])
+    f.setAlarm(null)
+    await f.hub.alarm()
+    expect(f.checkpoint()).toMatchObject({ revision: 2, failures: 0 })
+    expect(f.active[0].messages).toEqual([JSON.stringify({ type: 'changed', revision: 2 })])
+  })
+
   it('restores the checkpoint and attachments after a new object instance', async () => {
     const f = fixture()
     await f.hub.alarm()
