@@ -29,7 +29,7 @@ describe('same-origin API', () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(refused([entry]))
       .mockResolvedValueOnce(refused([{ ...entry, afterPairs: [{ amount: -1 }] }])))
-    const remove = () => api.deleteExpense(first, second, first, 1)
+    const remove = () => api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 1 })
     await expect(remove()).rejects.toMatchObject({
       code: error.code, impact: { entries: [entry], rosterVersion: 2, digest: error.impactDigest },
     })
@@ -272,8 +272,8 @@ describe('same-origin API', () => {
         guest: first, roomId: second,
         attempt: { input: fields, participantId: first, operationId: second, membershipVersion: 0, rosterVersion: 1 },
       }),
-      () => api.editExpense(first, second, first, fields, 2),
-      () => api.deleteExpense(first, second, first, 2),
+      () => api.editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 }),
+      () => api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 2 }),
       () => api.pendingSettlement(first, second), () => api.settlementRounds(first, second),
       () => api.settlementRound(first, second, first),
       () => api.previewSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }]),
@@ -321,14 +321,14 @@ describe('same-origin API', () => {
       .mockResolvedValueOnce(financialResponse({ expense: tombstone }))
       .mockResolvedValueOnce(financialResponse({ expense: tombstone }))
     vi.stubGlobal('fetch', fetch)
-    await expect(api.editExpense(first, second, first, fields, 2)).resolves.toEqual({ expense })
+    await expect(api.editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 })).resolves.toEqual({ expense })
     expect(fetch).toHaveBeenLastCalledWith(`/api/rooms/${second}/expenses/${first}`, expect.objectContaining({
       method: 'PATCH', body: JSON.stringify({ ...fields, expectedRevision: 2 }),
     }))
     await expect(api.expenses(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
     await expect(api.expense(first, second, first)).rejects.toMatchObject({ code: 'invalid_response' })
     await expect(api.expense(first, second, first)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.deleteExpense(first, second, first, 3)).resolves.toEqual({ expense: tombstone })
+    await expect(api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 3 })).resolves.toEqual({ expense: tombstone })
     await expect(api.expense(first, second, first)).resolves.toEqual({ expense: tombstone })
   })
 

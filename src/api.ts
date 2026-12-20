@@ -452,19 +452,30 @@ export function parseCalculation(value: unknown, room: string, viewer?: string, 
   }
 }
 
+type ExpenseChangeOptions = {
+  guest: string
+  roomId: string
+  id: string
+  expectedRevision: number
+  intent?: RoomIntent
+  impactDigest?: string
+  includeOverview?: boolean
+}
+
 export const api = {
   expenses: (guest: string, roomId: string, signal?: AbortSignal) =>
     request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
       record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal }),
   expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
     request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
-  editExpense: (guest: string, roomId: string, id: string, fields: ExpenseFields, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
+  editExpense: ({ guest, roomId, id, fields, expectedRevision, intent, impactDigest, includeOverview = false }:
+    ExpenseChangeOptions & { fields: ExpenseFields }) =>
     expenseMutation({
       guest, roomId, id, method: 'PATCH', intent, includeOverview,
       body: { ...fields, expectedRevision, impactDigest },
       acceptsReceipt: expenseResponse(roomId, { id }),
     }),
-  deleteExpense: (guest: string, roomId: string, id: string, expectedRevision: number, intent?: RoomIntent, impactDigest?: string, includeOverview = false) =>
+  deleteExpense: ({ guest, roomId, id, expectedRevision, intent, impactDigest, includeOverview = false }: ExpenseChangeOptions) =>
     expenseMutation({
       guest, roomId, id, method: 'DELETE', intent, includeOverview,
       body: { expectedRevision, impactDigest },

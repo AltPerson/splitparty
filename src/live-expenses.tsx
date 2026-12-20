@@ -33,10 +33,8 @@ type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
 type CloseAfter = (notify: () => void) => void
 type ExpenseChange = { kind: 'edit'; draft: DraftValues } | { kind: 'delete' }
-type ExpenseWrite =
-  | { kind: 'create'; draft: DraftValues }
-  | { kind: 'retry'; attempt: ExpenseAttempt }
-  | (ExpenseChange & { confirmation?: NonNullable<ApiError['impact']> })
+type ReviewedChange = ExpenseChange & { confirmation?: NonNullable<ApiError['impact']> }
+type ExpenseWrite = Purchase | ReviewedChange
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
 
 function presentExpense(expense: RoomExpense) {
@@ -340,115 +338,18 @@ function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; rost
   </div>
 }
 
-function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom, refreshExpenses,
-  pendingCreate, memoryOnly, saveAttempt, finishSave }: {
-  guest: string; data: RoomOverview; roster: DemoPerson[]; initial?: RoomExpense; latest?: RoomExpense
-  openForDelete: boolean
-  createLimit?: string; overviewError: unknown
-  removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
-  closeEditor: () => void; refreshRoom: RefreshRoom; refreshExpenses: () => Promise<RoomExpense[]>
-  pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: (attempt?: ExpenseAttempt | 'unknown') => void
-  finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
+type Purchase = { kind: 'create'; draft: DraftValues } | { kind: 'retry'; attempt: ExpenseAttempt }
+type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown') => void
+
+function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, refreshEditor, setError }: {
+  guest: string; openedRoom: RoomDetails['room']; room: RoomDetails['room']; saveAttempt: SaveAttempt
+  refreshEditor: () => Promise<RoomOverview>; setError: (message: string) => void
 }) {
-  const money = useRoomMoney()
-  const language = useLanguage()
   const copy = useCopy()
-  const confirmedProfileReadFailed = copy('Людину додано, але список не оновився. Натисни «Додати» ще раз, щоб перевірити список.',
-    'Person added, but the list did not refresh. Select Add again to check the list.')
   const { apiMessage } = useApiCopy()
-  const { begin } = useNotifications()
-  const { room } = data
-  const mounted = useMounted()
-  const lock = useRef(false)
-  const openedRoom = useRef(room).current
-  const intentAtReview = useRef(room)
-  const [pendingAction, setPendingAction] = useState<ExpenseWrite['kind'] | 'roster' | 'review'>()
-  const busy = Boolean(pendingAction)
-  const saving = pendingAction === 'create' || pendingAction === 'retry' || pendingAction === 'edit'
-  const closingAfterWrite = useRef(false)
-  const [confirmDelete, setConfirmDelete] = useState<'card' | 'editor' | undefined>(openForDelete ? 'card' : undefined)
-  const [impact, setImpact] = useState<{
-    data: NonNullable<ApiError['impact']>; change: ExpenseChange; finish: CloseAfter
-  }>()
-  const [reviewedExpense, setReviewedExpense] = useState(initial)
-  const [unconfirmed, setUnconfirmed] = useState<'save' | 'delete'>()
-  const [editLimitRefused, setEditLimitRefused] = useState(false)
-  const [error, setError] = useState('')
-  const [stopped, setStopped] = useState('')
-  const [profileReview, setProfileReview] = useState<{ name: string; confirmedId?: string }>()
-  const attempt = typeof pendingCreate === 'object' ? pendingCreate : undefined
   const [upgradeRequired, setUpgradeRequired] = useState(false)
-  const [review, setReview] = useState<Review | undefined>()
-  const reviewExpense = review?.expense && 'consumerIds' in review.expense ? review.expense : undefined
-  const reviewRosterIncomplete = Boolean(reviewExpense && !hasExpenseParticipants(roster, reviewExpense.payerId, reviewExpense.consumerIds))
-  const lifecycleCode = lifecycle(latest) ?? lifecycle(review?.expense) ?? (removedFromList ? 'expense_deleted' : undefined)
-  const sameViewer = sameRoomViewer(openedRoom, room)
-  const unavailable = stopped || (!sameViewer ? apiMessage(new ApiError(409, 'membership_changed')) : room.closedAt !== null ? apiMessage(new ApiError(409, 'room_closed')) :
-    lifecycleCode ? apiMessage(new ApiError(409, lifecycleCode)) : '')
-  const createBlocked = !initial && Boolean(createLimit || overviewError)
 
-  const lookupFeedback = pendingMissing && !unavailable && (lookupFailed
-    ? <div className="form-stack"><p className="field-error" role="alert">{copy("Не вдалося перевірити стан витрати.", "Could not check expense status.")}</p>
-      <button className="button soft" type="button" onClick={retryLookup}>{copy("Перевірити стан витрати", "Check expense status")}</button></div>
-    : <p role="status">{copy("Перевіряємо стан витрати…", "Checking expense status…")}</p>)
-
-  async function run(action: NonNullable<typeof pendingAction>, task: () => Promise<void>) {
-    if (lock.current) return
-    lock.current = true
-    setPendingAction(action)
-    try { await task() }
-    finally {
-      if (!closingAfterWrite.current) {
-        lock.current = false
-        setPendingAction(undefined)
-      }
-    }
-  }
-
-  function refreshEditor(provided?: Parameters<RefreshRoom>[0]) {
-    return readWhileOnline(() => refreshRoom(provided))
-  }
-
-  function retryRoster() {
-    void run('roster', async () => {
-      setError('')
-      try {
-        const current = (await refreshEditor()).room
-        if (!mounted.current) return
-        if (!sameRoomViewer(openedRoom, current)) throw new ApiError(409, 'membership_changed')
-        intentAtReview.current = current
-      }
-      catch (failure) { setError(copy("Не вдалося оновити список людей. ", "Could not refresh the participant list. ") + apiMessage(failure)) }
-    })
-  }
-
-  async function checkReview(notice: string) {
-    setReview({ notice })
-    setError('')
-    try {
-      if (!initial) return
-      const { expense } = await readWhileOnline(disconnect => queryClient.fetchQuery({
-        queryKey: [...expenseKey(guest, room.id, initial.id), 'review', room.membershipVersion],
-        retry: false,
-        queryFn: ({ signal }) => {
-          // Room invalidation and loss of connectivity both invalidate this review.
-          const current = AbortSignal.any([signal, disconnect])
-          return guestSession.scoped(guest, actor => api.expense(actor, room.id, initial.id, current), current)
-        },
-      }))
-      if (!mounted.current) return
-      setReview({ notice, expense })
-      const [updated] = await Promise.allSettled([refreshEditor()])
-      if (mounted.current && updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
-    } catch (failure) {
-      if (!mounted.current) return
-      const message = apiMessage(failure)
-      if (failure instanceof ApiError && ['room_not_found', 'expense_not_found'].includes(failure.code)) setStopped(message)
-      else setError(copy("Не вдалося перевірити актуальні витрати. ", "Could not check the current expenses. ") + message)
-    }
-  }
-
-  function prepareWrite(write: ExpenseWrite) {
+  function prepare(write: Purchase) {
     if (write.kind !== 'create') return write
 
     const { participantId, membershipVersion } = openedRoom
@@ -457,130 +358,49 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       setError(apiMessage(new ApiError(409, 'membership_changed')))
       return
     }
-    const purchase = { participantId, membershipVersion, rosterVersion, operationId: crypto.randomUUID(), input: write.draft }
-    saveAttempt(purchase)
-    return { kind: write.kind, attempt: purchase }
+    const attempt = { participantId, membershipVersion, rosterVersion, operationId: crypto.randomUUID(), input: write.draft }
+    saveAttempt(attempt)
+    return { kind: write.kind, attempt }
   }
 
-  function writeExpense(request: ExpenseWrite, closeAfter: CloseAfter) {
-    if (pendingMissing || (request.kind === 'delete' && !reviewedExpense)) return
-    if (request.kind !== 'delete' && editsExhausted) return
-    if (request.kind !== 'retry' && (unavailable || review || createBlocked || pendingCreate)) return
-
-    void run(request.kind, async () => {
-      const finish = begin(guest)
-      setError('')
-      setUnconfirmed(undefined)
-      const write = prepareWrite(request)
-      if (!write) return
-      const isPurchase = write.kind === 'create' || write.kind === 'retry'
-      const deleting = write.kind === 'delete'
-
-      const before = queryClient.getQueryState<RoomOverview>(roomKey(guest, room.id))
-      let snapshot: RoomOverview | null | undefined
-      try {
-        const receipt = await guestSession.scoped(guest, async (actor) => {
-          if (isPurchase) {
-            return createExpense({ guest: actor, roomId: room.id, attempt: write.attempt, includeOverview: true })
-          }
-          if (!reviewedExpense) throw new Error('Expense draft is missing')
-          const { confirmation } = write
-          // The form owns its selections. Only the acknowledged roster version changes.
-          const intent = deleting && !confirmation ? intentAtReview.current
-            : { ...openedRoom, rosterVersion: confirmation?.rosterVersion ?? room.rosterVersion }
-          const { id, revision } = reviewedExpense
-          if (deleting) return api.deleteExpense(actor, room.id, id, revision, intent, confirmation?.digest, true)
-          return api.editExpense(actor, room.id, id, write.draft, revision, intent, confirmation?.digest, true)
-        })
-        snapshot = receipt.overview
-      } catch (failure) {
-        // An earlier editor must never clear a newer purchase after navigation.
-        if (!mounted.current) return
-        return handleWriteFailure({ request, failure, finish, closeAfter })
-      }
-
-      if (!mounted.current) return
-      closingAfterWrite.current = true
-      if (isPurchase) {
-        const keepWarning = write.kind === 'retry' && needsLegacyReview(guest, room.id)
-        saveAttempt(keepWarning ? 'unknown' : undefined)
-      }
-      let failedRead = snapshot === null
-      if (!failedRead) {
-        const provided = snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined
-        try { await refreshEditor(provided) }
-        catch { failedRead = true }
-      }
-      if (!mounted.current) return
-      closeAfter(() => finishSave(finish, deleting ? 'expenseDeleted' : 'expenseSaved',
-        deleting ? 'expenseDeleteReadFailed' : 'expenseSaveReadFailed', failedRead))
-    })
+  function confirmed(kind: Purchase['kind']) {
+    const keepWarning = kind === 'retry' && needsLegacyReview(guest, room.id)
+    saveAttempt(keepWarning ? 'unknown' : undefined)
   }
 
-  async function handleWriteFailure({ request, failure, finish, closeAfter }: {
-    request: ExpenseWrite; failure: unknown; finish: Finish; closeAfter: CloseAfter
-  }) {
-    const apiError = failure instanceof ApiError ? failure : undefined
-    const code = apiError?.code
-    const deleting = request.kind === 'delete'
-    const changingExisting = request.kind === 'edit' || deleting
-    if (!changingExisting) {
-      const outcome = attemptAfterFailure(failure, request.kind)
-      if (outcome === 'keep' || outcome === 'upgrade') {
-        setUpgradeRequired(outcome === 'upgrade')
-        setError(outcome === 'upgrade'
-          ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
-          : apiMessage(failure))
-        return
-      }
-      saveAttempt(outcome === 'warn' ? 'unknown' : undefined)
-      if (outcome === 'warn' && !isAmbiguousWrite(failure)) {
-        setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
-          'Room membership changed. The purchase may already be saved. Check the expense list.'))
-        await Promise.allSettled([refreshEditor()])
-        return
-      }
-    } else if (apiError?.impact) {
-      setImpact({ data: apiError.impact, change: request, finish: impact?.finish ?? closeAfter })
-      return
+  async function handleFailure(kind: Purchase['kind'], failure: unknown) {
+    const outcome = attemptAfterFailure(failure, kind)
+    if (outcome === 'keep' || outcome === 'upgrade') {
+      setUpgradeRequired(outcome === 'upgrade')
+      setError(outcome === 'upgrade'
+        ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
+        : apiMessage(failure))
+      return true
     }
-    if (changingExisting && apiError?.status === 409 && code === 'expense_deleted') {
-      closingAfterWrite.current = true
-      closeAfter(() => finish(deleting ? 'expenseAlreadyDeleted' : 'expenseEditDeleted'))
-      void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
-      return
+    saveAttempt(outcome === 'warn' ? 'unknown' : undefined)
+    if (outcome === 'warn' && !isAmbiguousWrite(failure)) {
+      setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
+        'Room membership changed. The purchase may already be saved. Check the expense list.'))
+      await Promise.allSettled([refreshEditor()])
+      return true
     }
-    setImpact(undefined)
-    if (changingExisting && apiError?.status === 0 && code === 'network_failure') {
-      // Keep reviewedExpense even if sync observes the first write before retry.
-      setUnconfirmed(deleting ? 'delete' : 'save')
-      return
-    }
-    if (isAmbiguousWrite(failure)) {
-      await checkReview(copy('Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.',
-        'Could not confirm the result. Review the current details before trying again.'))
-    } else if (changingExisting && code === 'stale_expense_revision') {
-      await checkReview(copy('Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.',
-        'This expense has been updated. Review the current details before trying again.'))
-    } else if (changingExisting && code === 'membership_changed') {
-      await checkReview(apiMessage(failure))
-    } else {
-      const message = apiMessage(failure)
-      if (code && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(code)) {
-        setStopped(message)
-        await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
-      } else if (code && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(code)) {
-        if (code === 'beta_edit_limit') setEditLimitRefused(true)
-        else if (changingExisting) setError(message)
-        // The refreshed overview also tells us when a slot becomes available again.
-        await Promise.allSettled([refreshEditor()])
-      } else {
-        setError(message)
-        if (code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
-      }
-    }
-    setConfirmDelete(undefined)
+    return false
   }
+
+  return { prepare, confirmed, handleFailure, upgradeRequired }
+}
+
+function useExpenseParticipants({ guest, data, refreshRoom, openedRoom, intentAtReview, pendingMissing, unavailable, mounted }: {
+  guest: string; data: RoomOverview; refreshRoom: RefreshRoom; openedRoom: RoomDetails['room']
+  intentAtReview: { current: RoomDetails['room'] }; pendingMissing: boolean; unavailable: string; mounted: { current: boolean }
+}) {
+  const { room } = data
+  const language = useLanguage()
+  const copy = useCopy()
+  const { apiMessage } = useApiCopy()
+  const confirmedProfileReadFailed = copy('Людину додано, але список не оновився. Натисни «Додати» ще раз, щоб перевірити список.',
+    'Person added, but the list did not refresh. Select Add again to check the list.')
+  const [profileReview, setProfileReview] = useState<{ name: string; confirmedId?: string }>()
 
   async function addPerson(name: string) {
     if (data.finalizedCount > 0) throw new Error(apiMessage(new ApiError(409, 'profile_creation_finalized')))
@@ -648,6 +468,223 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     return confirmedProfile(details, person.id)
   }
 
+  return { reviewingAddition: Boolean(profileReview), addPerson }
+}
+
+function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom, refreshExpenses,
+  pendingCreate, memoryOnly, saveAttempt, finishSave }: {
+  guest: string; data: RoomOverview; roster: DemoPerson[]; initial?: RoomExpense; latest?: RoomExpense
+  openForDelete: boolean
+  createLimit?: string; overviewError: unknown
+  removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
+  closeEditor: () => void; refreshRoom: RefreshRoom; refreshExpenses: () => Promise<RoomExpense[]>
+  pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: SaveAttempt
+  finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
+}) {
+  const money = useRoomMoney()
+  const language = useLanguage()
+  const copy = useCopy()
+  const { apiMessage } = useApiCopy()
+  const { begin } = useNotifications()
+  const { room } = data
+  const mounted = useMounted()
+  const lock = useRef(false)
+  const openedRoom = useRef(room).current
+  const intentAtReview = useRef(room)
+  const [pendingAction, setPendingAction] = useState<ExpenseWrite['kind'] | 'roster' | 'review'>()
+  const busy = Boolean(pendingAction)
+  const saving = pendingAction === 'create' || pendingAction === 'retry' || pendingAction === 'edit'
+  const closingAfterWrite = useRef(false)
+  const [confirmDelete, setConfirmDelete] = useState<'card' | 'editor' | undefined>(openForDelete ? 'card' : undefined)
+  const [impact, setImpact] = useState<{
+    data: NonNullable<ApiError['impact']>; change: ExpenseChange; finish: CloseAfter
+  }>()
+  const [reviewedExpense, setReviewedExpense] = useState(initial)
+  const [unconfirmed, setUnconfirmed] = useState<'save' | 'delete'>()
+  const [editLimitRefused, setEditLimitRefused] = useState(false)
+  const [error, setError] = useState('')
+  const [stopped, setStopped] = useState('')
+  const attempt = typeof pendingCreate === 'object' ? pendingCreate : undefined
+  const [review, setReview] = useState<Review | undefined>()
+  const reviewExpense = review?.expense && 'consumerIds' in review.expense ? review.expense : undefined
+  const reviewRosterIncomplete = Boolean(reviewExpense && !hasExpenseParticipants(roster, reviewExpense.payerId, reviewExpense.consumerIds))
+  const lifecycleCode = lifecycle(latest) ?? lifecycle(review?.expense) ?? (removedFromList ? 'expense_deleted' : undefined)
+  const sameViewer = sameRoomViewer(openedRoom, room)
+  const unavailable = stopped || (!sameViewer ? apiMessage(new ApiError(409, 'membership_changed')) : room.closedAt !== null ? apiMessage(new ApiError(409, 'room_closed')) :
+    lifecycleCode ? apiMessage(new ApiError(409, lifecycleCode)) : '')
+  const createBlocked = !initial && Boolean(createLimit || overviewError)
+
+  const { reviewingAddition, addPerson } = useExpenseParticipants({
+    guest, data, refreshRoom, openedRoom, intentAtReview, pendingMissing, unavailable, mounted,
+  })
+  const purchase = usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, refreshEditor, setError })
+
+  const lookupFeedback = pendingMissing && !unavailable && (lookupFailed
+    ? <div className="form-stack"><p className="field-error" role="alert">{copy("Не вдалося перевірити стан витрати.", "Could not check expense status.")}</p>
+      <button className="button soft" type="button" onClick={retryLookup}>{copy("Перевірити стан витрати", "Check expense status")}</button></div>
+    : <p role="status">{copy("Перевіряємо стан витрати…", "Checking expense status…")}</p>)
+
+  async function run(action: NonNullable<typeof pendingAction>, task: () => Promise<void>) {
+    if (lock.current) return
+    lock.current = true
+    setPendingAction(action)
+    try { await task() }
+    finally {
+      if (!closingAfterWrite.current) {
+        lock.current = false
+        setPendingAction(undefined)
+      }
+    }
+  }
+
+  function refreshEditor(provided?: Parameters<RefreshRoom>[0]) {
+    return readWhileOnline(() => refreshRoom(provided))
+  }
+
+  function retryRoster() {
+    void run('roster', async () => {
+      setError('')
+      try {
+        const current = (await refreshEditor()).room
+        if (!mounted.current) return
+        if (!sameRoomViewer(openedRoom, current)) throw new ApiError(409, 'membership_changed')
+        intentAtReview.current = current
+      }
+      catch (failure) { setError(copy("Не вдалося оновити список людей. ", "Could not refresh the participant list. ") + apiMessage(failure)) }
+    })
+  }
+
+  async function checkReview(notice: string) {
+    setReview({ notice })
+    setError('')
+    try {
+      if (!initial) return
+      const { expense } = await readWhileOnline(disconnect => queryClient.fetchQuery({
+        queryKey: [...expenseKey(guest, room.id, initial.id), 'review', room.membershipVersion],
+        retry: false,
+        queryFn: ({ signal }) => {
+          // Room invalidation and loss of connectivity both invalidate this review.
+          const current = AbortSignal.any([signal, disconnect])
+          return guestSession.scoped(guest, actor => api.expense(actor, room.id, initial.id, current), current)
+        },
+      }))
+      if (!mounted.current) return
+      setReview({ notice, expense })
+      const [updated] = await Promise.allSettled([refreshEditor()])
+      if (mounted.current && updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
+    } catch (failure) {
+      if (!mounted.current) return
+      const message = apiMessage(failure)
+      if (failure instanceof ApiError && ['room_not_found', 'expense_not_found'].includes(failure.code)) setStopped(message)
+      else setError(copy("Не вдалося перевірити актуальні витрати. ", "Could not check the current expenses. ") + message)
+    }
+  }
+
+  async function changeReviewedExpense(actor: string, change: ReviewedChange) {
+    if (!reviewedExpense) throw new Error('Expense draft is missing')
+    const { confirmation } = change
+    // The form owns its selections. Only the acknowledged roster version changes.
+    const intent = change.kind === 'delete' && !confirmation ? intentAtReview.current
+      : { ...openedRoom, rosterVersion: confirmation?.rosterVersion ?? room.rosterVersion }
+    const options = {
+      guest: actor, roomId: room.id, id: reviewedExpense.id, expectedRevision: reviewedExpense.revision,
+      intent, impactDigest: confirmation?.digest, includeOverview: true,
+    }
+    return change.kind === 'delete' ? api.deleteExpense(options) : api.editExpense({ ...options, fields: change.draft })
+  }
+
+  function writeExpense(request: ExpenseWrite, closeAfter: CloseAfter) {
+    if (pendingMissing || (request.kind === 'delete' && !reviewedExpense)) return
+    if (request.kind !== 'delete' && editsExhausted) return
+    if (request.kind !== 'retry' && (unavailable || review || createBlocked || pendingCreate)) return
+
+    void run(request.kind, async () => {
+      const finish = begin(guest)
+      setError('')
+      setUnconfirmed(undefined)
+      const write = request.kind === 'create' || request.kind === 'retry' ? purchase.prepare(request) : request
+      if (!write) return
+      const deleting = write.kind === 'delete'
+      const before = queryClient.getQueryState<RoomOverview>(roomKey(guest, room.id))
+      let snapshot: RoomOverview | null | undefined
+      try {
+        const receipt = await guestSession.scoped(guest, actor =>
+          write.kind === 'create' || write.kind === 'retry'
+            ? createExpense({ guest: actor, roomId: room.id, attempt: write.attempt, includeOverview: true })
+            : changeReviewedExpense(actor, write))
+        snapshot = receipt.overview
+      } catch (failure) {
+        // An earlier editor must never clear a newer purchase after navigation.
+        if (!mounted.current) return
+        return handleWriteFailure({ request, failure, finish, closeAfter })
+      }
+
+      if (!mounted.current) return
+      closingAfterWrite.current = true
+      if (write.kind === 'create' || write.kind === 'retry') purchase.confirmed(write.kind)
+      let failedRead = snapshot === null
+      if (!failedRead) {
+        const provided = snapshot && before?.data ? { snapshot, previous: before.data, readCount: before.dataUpdateCount } : undefined
+        try { await refreshEditor(provided) }
+        catch { failedRead = true }
+      }
+      if (!mounted.current) return
+      closeAfter(() => finishSave(finish, deleting ? 'expenseDeleted' : 'expenseSaved',
+        deleting ? 'expenseDeleteReadFailed' : 'expenseSaveReadFailed', failedRead))
+    })
+  }
+
+  async function handleWriteFailure({ request, failure, finish, closeAfter }: {
+    request: ExpenseWrite; failure: unknown; finish: Finish; closeAfter: CloseAfter
+  }) {
+    const apiError = failure instanceof ApiError ? failure : undefined
+    const code = apiError?.code
+    const deleting = request.kind === 'delete'
+    const changingExisting = request.kind === 'edit' || deleting
+    if (!changingExisting) {
+      if (await purchase.handleFailure(request.kind, failure)) return
+    } else if (apiError?.impact) {
+      setImpact({ data: apiError.impact, change: request, finish: impact?.finish ?? closeAfter })
+      return
+    }
+    if (changingExisting && apiError?.status === 409 && code === 'expense_deleted') {
+      closingAfterWrite.current = true
+      closeAfter(() => finish(deleting ? 'expenseAlreadyDeleted' : 'expenseEditDeleted'))
+      void refreshRoom().catch(() => { /* The room shows its own read error and retry. */ })
+      return
+    }
+    setImpact(undefined)
+    if (changingExisting && apiError?.status === 0 && code === 'network_failure') {
+      // Keep reviewedExpense even if sync observes the first write before retry.
+      setUnconfirmed(deleting ? 'delete' : 'save')
+      return
+    }
+    if (isAmbiguousWrite(failure)) {
+      await checkReview(copy('Не вдалося підтвердити результат. Переглянь актуальні дані перед повторною спробою.',
+        'Could not confirm the result. Review the current details before trying again.'))
+    } else if (changingExisting && code === 'stale_expense_revision') {
+      await checkReview(copy('Витрату вже оновлено. Переглянь актуальні дані перед повторною спробою.',
+        'This expense has been updated. Review the current details before trying again.'))
+    } else if (changingExisting && code === 'membership_changed') {
+      await checkReview(apiMessage(failure))
+    } else {
+      const message = apiMessage(failure)
+      if (code && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(code)) {
+        setStopped(message)
+        await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+      } else if (code && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(code)) {
+        if (code === 'beta_edit_limit') setEditLimitRefused(true)
+        else if (changingExisting) setError(message)
+        // The refreshed overview also tells us when a slot becomes available again.
+        await Promise.allSettled([refreshEditor()])
+      } else {
+        setError(message)
+        if (code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+      }
+    }
+    setConfirmDelete(undefined)
+  }
+
   const editsExhausted = editLimitRefused || Boolean(initial && data.expenseUsage && data.expenseUsage.edits >= expenseEditLimit)
 
   function deleteConfirmation(cancel: () => void, closeAfter: CloseAfter) {
@@ -684,7 +721,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         {error && <p className="field-error" role="alert">{error}</p>}
         <p>{copy('Починай нову покупку лише для іншої витрати. Попередня могла зберегтися.',
           'Only start a new purchase for a separate expense. The previous one may already be saved.')}</p>
-        <button className="button soft" type="button" disabled={busy || upgradeRequired || Boolean(overviewError)} onClick={() => {
+        <button className="button soft" type="button" disabled={busy || purchase.upgradeRequired || Boolean(overviewError)} onClick={() => {
           if (lock.current) return
           saveAttempt()
           setError('')
@@ -697,7 +734,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || (!initial && data.finalizedCount > 0) || Boolean(unavailable)}
         saving={saving} refreshingRoster={pendingAction === 'roster'}
         saveBlocked={Boolean(review) || editsExhausted || createBlocked} onRefreshRoster={unavailable || reviewRosterIncomplete ? undefined : retryRoster}
-        reviewingAddition={Boolean(profileReview)} onAddPerson={data.finalizedCount ? undefined : addPerson}
+        reviewingAddition={reviewingAddition} onAddPerson={data.finalizedCount ? undefined : addPerson}
         onSave={draft => writeExpense({ kind: initial ? 'edit' : 'create', draft }, closeAfter)} />
       <div className="form-stack live-expense-feedback">
         {initial && !unavailable && !editsExhausted && data.expenseUsage && expenseEditLimit - data.expenseUsage.edits <= 5 &&
