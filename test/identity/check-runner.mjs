@@ -206,44 +206,52 @@ for (const name of ['SIGTERM', 'SIGINT']) {
   })
 }
 
-test('SIGTERM during a stopped direct workerd restart releases only the owned child', {
-  skip: process.platform === 'win32' && 'SIGSTOP requires POSIX',
-}, async () => {
-  const { default: workerd } = createRequire(import.meta.url)('workerd')
-  const storage = await mkdtemp(join(tmpdir(), 'splitparty-restart-'))
-  // This unrelated workerd waits on stdin while the runner replaces its own.
-  const control = spawn(workerd, ['serve', '--binary', '-'])
-  const closed = new Promise(resolve => control.once('close', resolve))
-  const preload = `
-    import { channel } from 'node:diagnostics_channel'
-    let count = 0
-    channel('child_process').subscribe(({ process: child }) => {
-      child.once('spawn', () => {
-        if (!child.spawnfile.endsWith('/workerd') || !child.spawnargs.includes('serve')) return
-        if (++count !== 2) return
-        child.kill('SIGSTOP')
-        console.log('stopped restart', child.pid)
-        process.kill(process.pid, 'SIGTERM')
+for (const [stage, name] of [['startup', 'SIGTERM'], ['startup', 'SIGINT'], ['restart', 'SIGTERM']]) {
+  test(name + ' during stopped direct workerd ' + stage + ' releases only the owned child', {
+    skip: process.platform === 'win32' && 'SIGSTOP requires POSIX',
+  }, async () => {
+    const { default: workerd } = createRequire(import.meta.url)('workerd')
+    const storage = await mkdtemp(join(tmpdir(), 'splitparty-restart-'))
+    // This unrelated workerd waits on stdin while the runner replaces its own.
+    const control = spawn(workerd, ['serve', '--binary', '-'])
+    const closed = new Promise(resolve => control.once('close', resolve))
+    const preload = `
+      import { channel } from 'node:diagnostics_channel'
+      let count = 0
+      channel('child_process').subscribe(({ process: child }) => {
+        child.once('spawn', () => {
+          if (!child.spawnfile.endsWith('/workerd') || !child.spawnargs.includes('serve')) return
+          if (++count !== ${stage === 'startup' ? 1 : 2}) return
+          child.kill('SIGSTOP')
+          console.log('stopped workerd', child.pid)
+          process.kill(process.pid, '${name}')
+        })
       })
-    })
-  `
-  try {
-    const log = await interruptRunner(storage, preload, '--direct')
-    assert.match(log, /PASS setup migrations list[\s\S]*stopped restart/)
-    assert.match(log, /Interrupted by SIGTERM/)
-    assert.match(log, /Interrupted during readiness/)
-    assert.match(log, /Forced shutdown of stalled direct workerd/)
-    assert.doesNotMatch(log, /PASS readiness|deadline exceeded/)
-    const pid = Number(log.match(/stopped restart (\d+)/)[1])
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
-    assert.equal(process.kill(control.pid, 0), true)
-    assert.deepEqual(await readdir(storage), [])
-  } finally {
-    control.kill('SIGKILL')
-    await closed
-    await rm(storage, { recursive: true, force: true, maxRetries: 5 })
-  }
-})
+    `
+    try {
+      const log = await interruptRunner(storage, preload, '--direct')
+      assert.match(log, new RegExp('Interrupted by ' + name))
+      if (stage === 'startup') {
+        assert.match(log, /Interrupted during setup migrations apply/)
+        // The config pipe may already have drained when SIGSTOP arrives.
+        assert.match(log, /EPIPE|Forced shutdown of stalled direct workerd/)
+      } else {
+        assert.match(log, /PASS setup migrations list[\s\S]*stopped workerd/)
+        assert.match(log, /Interrupted during readiness/)
+        assert.match(log, /Forced shutdown of stalled direct workerd/)
+      }
+      assert.doesNotMatch(log, /PASS readiness|deadline exceeded/)
+      const pid = Number(log.match(/stopped workerd (\d+)/)[1])
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+      assert.equal(process.kill(control.pid, 0), true)
+      assert.deepEqual(await readdir(storage), [])
+    } finally {
+      control.kill('SIGKILL')
+      await closed
+      await rm(storage, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+}
 
 for (const fault of ['SIGTERM', 'deadline']) {
   test('legacy setup stops on ' + fault + ' before the second command or readiness', async () => {

@@ -113,7 +113,7 @@ export async function createDirectRuntime(storage, signal) {
         request.end(init.body)
       })
     },
-    dispose() {
+    dispose(removeStorage) {
       return withCleanup(async () => {
         // setOptions may be waiting on a stopped replacement workerd. Free it
         // before the outer teardown deadline, then await the same disposal.
@@ -124,9 +124,12 @@ export async function createDirectRuntime(storage, signal) {
           await disposed
         }
         return forced
-      }, () => {
+      }, async () => {
         owned.unsubscribe()
-        return owned.stopRemaining()
+        // A broken startup pipe can reject dispose. Only release storage after
+        // the last owned child and listener have actually stopped.
+        await owned.stopRemaining()
+        await removeStorage?.()
       })
     },
   }

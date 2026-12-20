@@ -667,8 +667,9 @@ async function teardown() {
   // Stop pending work, but never race a signal against resource release.
   interrupted.abort()
   await stop()
-  const forced = await directRuntime?.dispose()
-  await rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+  const removeStorage = () => rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+  if (!directRuntime) return removeStorage()
+  const forced = await directRuntime.dispose(removeStorage)
   if (forced) throw Error('Forced shutdown of stalled direct workerd')
 }
 
