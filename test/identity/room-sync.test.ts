@@ -787,6 +787,21 @@ it.each([
   } finally { batch.mockRestore() }
 })
 
+it('rejects a truncated snapshot instead of accepting it as a shorter batch', async () => {
+  const f = fixture
+  const runBatch = f.db.batch.bind(f.db)
+  const batch = vi.spyOn(f.db, 'batch').mockImplementationOnce(async statements => {
+    const groups = await runBatch(statements)
+    expect(groups).toHaveLength(6)
+    return groups.slice(0, -1)
+  })
+  try {
+    await expect(activeExpenseSnapshot(f.db, f.room.id, f.memberSession, {
+      pairedHistory: true, personalHint: null,
+    })).rejects.toThrow('Incomplete active expense snapshot')
+  } finally { batch.mockRestore() }
+})
+
 it('distinguishes unchanged history from a requested empty history', async () => {
   const f = fixture
   const read = (known: number, paired: boolean) => activeExpenseSnapshot(f.db, f.room.id, f.memberSession, { knownFinalized: known, pairedHistory: paired })
