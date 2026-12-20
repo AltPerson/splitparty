@@ -148,6 +148,8 @@ async (page) => {
       }
       const codeAction = invite.locator('.copy-action').filter({ has: button(tab, 'Скопіювати код') })
       const linkAction = invite.locator('.copy-action').filter({ has: button(tab, 'Скопіювати посилання') })
+      // Keyboard focus can scroll the narrow sheet before the copy action runs.
+      await copyCode.focus()
       const original = await copyCode.boundingBox()
       await copyCode.press('Enter')
       await codeAction.getByRole('status').filter({ hasText: 'Код скопійовано.' }).waitFor({ state: 'attached' })
