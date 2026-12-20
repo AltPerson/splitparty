@@ -191,7 +191,7 @@ async (page) => {
         await invite.locator('.share-qr svg').waitFor()
         await copyLink.press('Enter')
         await tab.evaluate(() => {
-          globalThis.history.pushState(null, '', '/#empty')
+          globalThis.history.pushState(null, '', '/')
           globalThis.dispatchEvent(new globalThis.PopStateEvent('popstate'))
         })
         await invite.waitFor({ state: 'detached' })

@@ -1,5 +1,5 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner
-async (page) => {
+async (page, financeHeaders, roomFixture) => {
   const origin = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const english = await browser.newContext({ locale: 'en-GB', viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true })
@@ -77,16 +77,30 @@ async (page) => {
     await tab.getByRole('button', { name: 'Додати витрату', exact: true }).waitFor()
     await tab.getByRole('heading', { name: 'Друзі QA', exact: true }).waitFor()
 
-    const demo = await english.newPage()
-    await demo.goto(origin + '/#expenses')
-    await chooseLanguage(demo, 'uk', 'en')
-    await demo.getByRole('heading', { name: 'Weekend in the Carpathians', exact: true }).waitFor()
-    await demo.getByRole('heading', { name: 'Groceries from the market', exact: true }).waitFor()
-    await demo.getByText('4 people · including the payer', { exact: true }).waitFor()
-    await demo.getByRole('button', { name: 'Add an expense', exact: true }).click()
-    const add = demo.getByRole('dialog', { name: 'Add an expense', exact: true })
+    const { api, check } = roomFixture(page, financeHeaders)
+    const path = '/api' + new globalThis.URL(tab.url()).pathname
+    const { room } = await (await api(tab, path)).json()
+    const consumerIds = [room.participantId]
+    for (const displayName of ['Max', 'Ada', 'Emma', 'Tom']) {
+      const profile = await api(tab, path + '/participants', 'POST', { displayName })
+      check(profile.ok(), 'Profile setup')
+      consumerIds.push((await profile.json()).id)
+    }
+    for (const [index, description] of ['Groceries from the market', 'Tea', 'Fruit', 'Taxi', 'Lunch'].entries()) {
+      const expense = await api(tab, path + '/expenses', 'POST', {
+        description, amount: 85000, payerId: index ? room.participantId : consumerIds[1], consumerIds: index ? consumerIds : consumerIds.slice(0, 4),
+      })
+      check(expense.ok(), 'Expense setup')
+    }
+    await tab.reload()
+    await chooseLanguage(tab, 'uk', 'en')
+    await tab.getByRole('heading', { name: 'Друзі QA', exact: true }).waitFor()
+    await tab.getByRole('heading', { name: 'Groceries from the market', exact: true }).waitFor()
+    await tab.getByText('4 people · including the payer', { exact: true }).waitFor()
+    await tab.getByRole('button', { name: 'Add an expense', exact: true }).click()
+    const add = tab.getByRole('dialog', { name: 'Add an expense', exact: true })
     await add.getByRole('button', { name: 'Choose people', exact: true }).click()
-    const picker = demo.getByRole('dialog', { name: 'Who shares this expense?', exact: true })
+    const picker = tab.getByRole('dialog', { name: 'Who shares this expense?', exact: true })
     await picker.getByRole('button', { name: 'Clear all', exact: true }).click()
     if (await picker.getByRole('checkbox', { checked: true }).count()) throw new Error('Clear all did not clear the people picker')
     await picker.getByRole('button', { name: 'Select all', exact: true }).click()
@@ -94,22 +108,20 @@ async (page) => {
     await picker.getByRole('button', { name: 'Done', exact: true }).click()
     await picker.waitFor({ state: 'hidden' })
     await add.getByRole('button', { name: 'Close dialog', exact: true }).click()
-    await demo.getByRole('button', { name: 'Edit expense: Groceries from the market', exact: true }).click()
-    const edit = demo.getByRole('dialog', { name: 'Edit expense', exact: true })
+    await tab.getByRole('button', { name: 'Edit expense: Groceries from the market', exact: true }).click()
+    const edit = tab.getByRole('dialog', { name: 'Edit expense', exact: true })
     await edit.getByRole('textbox', { name: 'Expense name', exact: true }).fill('Мій власний опис')
     await edit.getByRole('button', { name: 'Save changes', exact: true }).click()
-    await demo.getByRole('heading', { name: 'Мій власний опис', exact: true }).waitFor()
-    await demo.getByText('Demo changes are saved until you reload the page.', { exact: true }).last().waitFor()
-    await demo.getByRole('button', { name: 'Select all', exact: true }).click()
-    await demo.getByRole('button', { name: 'Settle expenses' }).click()
-    await demo.getByRole('dialog', { name: 'Settle expenses?' }).getByRole('button', { name: 'Confirm settlement' }).click()
-    await demo.getByRole('button', { name: 'Settled expenses · 5' }).waitFor()
-    await demo.getByRole('button', { name: 'My balances', exact: true }).click()
-    await demo.getByRole('dialog', { name: 'My balances' }).getByText('Owed to me', { exact: true }).waitFor()
-    await demo.getByRole('button', { name: 'Close dialog', exact: true }).click()
-    await chooseLanguage(demo, 'en', 'uk')
-    await demo.getByRole('heading', { name: 'Вихідні в Карпатах', exact: true }).waitFor()
-    await demo.getByRole('button', { name: 'Вже пораховані · 5' }).waitFor()
+    await tab.getByRole('heading', { name: 'Мій власний опис', exact: true }).waitFor()
+    await tab.getByRole('button', { name: 'Settle all' }).click()
+    await tab.getByRole('dialog', { name: 'Settle all expenses?' }).getByRole('button', { name: 'Confirm settlement' }).click()
+    await tab.getByRole('button', { name: 'Settled expenses · 5' }).waitFor()
+    await tab.getByRole('button', { name: 'My balances', exact: true }).click()
+    await tab.getByRole('dialog', { name: 'My balances' }).getByText('Owed to me', { exact: true }).waitFor()
+    await tab.getByRole('button', { name: 'Close dialog', exact: true }).click()
+    await chooseLanguage(tab, 'en', 'uk')
+    await tab.getByRole('heading', { name: 'Друзі QA', exact: true }).waitFor()
+    await tab.getByRole('button', { name: 'Вже пораховані · 5' }).waitFor()
 
     const unsupported = await fallback.newPage()
     await unsupported.goto(origin)

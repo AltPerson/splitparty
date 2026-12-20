@@ -35,6 +35,51 @@ export function roomFixture(page, financeHeaders) {
     return (await result.json()).guestId
   }
 
+  async function expenseRoom(tab, { group = false, history = false, single = false } = {}) {
+    await createSession(tab)
+    const created = await api(tab, '/api/rooms', 'POST', { name: 'Подорож', displayName: 'Богдан' })
+    check(created.ok(), 'Create expense fixture')
+    const { room } = await created.json()
+    const path = '/api/rooms/' + room.id
+    const names = ['Мая', 'Оля', 'Данило', 'Софія']
+    if (group) names.push('Марко', 'Іра', 'Леся', 'Тарас', 'Назар')
+    const people = [room.participantId]
+    for (const displayName of names) {
+      const profile = await api(tab, path + '/participants', 'POST', { displayName })
+      check(profile.ok(), 'Add expense participant')
+      people.push((await profile.json()).id)
+    }
+    const [me, maya, olga, dan] = people
+    const four = people.slice(0, 4)
+    const selection = []
+    async function buy(description, amount, payerId, consumerIds) {
+      const result = await api(tab, path + '/expenses', 'POST', { description, amount, payerId, consumerIds })
+      check(result.ok(), 'Save expense')
+      const { expense } = await result.json()
+      selection.push({ expenseId: expense.id, expectedRevision: expense.revision })
+    }
+    if (history) {
+      await buy('Будинок на вихідні', 300000, olga, four)
+      await buy('Кава в дорогу', 18000, me, [maya, dan])
+      const { room: latest } = await (await api(tab, path)).json()
+      const result = await tab.request.post(base + path + '/settlements', {
+        headers: { ...await financeHeaders(tab, base, path + '/settlements', 'POST'),
+          'X-Membership-Version': String(latest.membershipVersion), 'X-Roster-Version': String(latest.rosterVersion) },
+        data: { confirmed: true, selection },
+      })
+      check(result.ok(), 'Finalize expense fixture')
+    } else if (group) {
+      await buy('Продукти для компанії', 250000, maya, people)
+    } else {
+      await buy('Продукти з ринку', 85000, maya, four)
+      if (!single) {
+        await buy('Обід у колибі', 72000, me, four)
+        await buy('Квитки на потяг', 42000, dan, [me, dan])
+      }
+    }
+    return base + '/rooms/' + room.id
+  }
+
   const openRoomDialog = async (tab, label) => {
     const opener = label === 'Люди' ? tab.getByRole('button', { name: /^Люди,/ }) : role(tab, 'button', label)
     await opener.press('Enter')
@@ -73,7 +118,7 @@ export function roomFixture(page, financeHeaders) {
   }
 
   return {
-    base, check, role, api, newTab, createSession, waitForRequestStage, openRoomDialog, hold, checkLockedSheet,
+    base, check, role, api, newTab, createSession, expenseRoom, waitForRequestStage, openRoomDialog, hold, checkLockedSheet,
     contextCount: () => contexts.length,
     close: () => Promise.all(contexts.map(context => context.close())),
   }

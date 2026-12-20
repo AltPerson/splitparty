@@ -280,11 +280,6 @@ async (page) => {
       await recovery(tab).waitFor({ state: 'detached' })
       await oldRetry.evaluate((node) => node.click())
       check(tab.url() === base + '/' && oldRoomReads === readsAtHandoff, 'Verified guest change discards the old retry and keeps landing')
-      await tab.goto(base + '/#loading')
-      await tab.getByRole('dialog', { name: 'Відкриваємо кімнату' }).waitFor()
-      await checkDelayed(tab, 'Demo loading')
-      await tab.goto(base + '/#error')
-      await alert(tab, 'Не вдалося відкрити кімнату', base + '/#home')
     } finally {
       releases.forEach((release) => release())
       await Promise.all([context.close(), anon.close()])
