@@ -72,6 +72,8 @@ For late membership receipts after Back, run `node test/visual/run.mjs api-entry
 
 ## Realtime
 
+After a normal build, run `node test/realtime/check-frames.mjs` to inject malformed and unknown frames through the real WebSocket connection in browser, activity and draft-roster. Each case must reject during execution and release Chromium, the proxy and Miniflare.
+
 Run `node test/realtime/<name>.mjs`. [runtime.mjs](realtime/runtime.mjs) bundles [the test Worker](realtime/worker.ts), applies migrations to local D1 and serves HTTP and WebSockets on an ephemeral loopback port. Use `runRealtime` for a scenario, `runReport` for a standalone JSON probe or [runBrowser](realtime/browser-runner.mjs) for Chromium. Register owned resources as soon as they are allocated. Each fixture gets fresh D1, a proxy and sockets. Only Chromium spans fixtures. The runner observes JavaScript errors in all its browser contexts and publishes standalone verdicts after cleanup.
 
 Browser setup and each Worker setup have separate 30s deadlines. Proxy readiness has 30s and each scenario has 180s. SIGINT, SIGTERM and SIGHUP stop the current phase. Each close has 5s. [Launch ownership](realtime/ownership.mjs) tracks the Chromium tree, workerd and Miniflare's own loopback listener during setup. It allows a separate 5s for forced termination. Cleanup failures fail the run even after successful escalation. Run `node test/realtime/startup.mjs` with Chromium installed to exercise the failure paths. On Windows the interruption tests emit events because terminating a process does not deliver a catchable POSIX signal.

@@ -54,7 +54,7 @@ await runBrowser(async (browser, runtime) => {
       }).observe(globalThis.document, { childList: true, subtree: true, characterData: true })
     })
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') client.ready++
+      if (runtime.parseFrame(payload)?.type === 'ready') client.ready++
     }))
     await page.goto(runtime.origin + '/rooms/' + created.room.id)
     await page.getByRole('heading', { name: 'Live activity fixture' }).waitFor()

@@ -59,7 +59,7 @@ const report = await runBrowser(async (browser, runtime) => {
   const ready = [0, 0], writes = []
   for (const [i, page] of [a, b].entries()) {
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready[i]++
+      if (runtime.parseFrame(payload)?.type === 'ready') ready[i]++
     }))
   }
   b.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname !== path + '/settlements/preview') writes.push({ url: request.url(), method: request.method() }) })

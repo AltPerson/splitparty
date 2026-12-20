@@ -38,7 +38,7 @@ await runBrowser(async (browser, runtime) => {
   const page = await member.newPage()
   let ready = false
   page.on('websocket',socket => socket.on('framereceived',({payload}) => {
-    if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready = true
+    if (runtime.parseFrame(payload)?.type === 'ready') ready = true
   }))
   await page.goto(runtime.origin+path.replace('/api',''))
   await waitFor(() => ready && runtime.requests.filter(row => row.method === 'GET' && row.path.startsWith(path+'/expenses?include=active')).length >= 2,'initial synchronization')
