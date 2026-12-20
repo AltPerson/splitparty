@@ -530,6 +530,8 @@ async (page) => {
         check(await privateLink.locator('[data-copied], .copy-action-error').count() === 0, 'Expired private credential ignores pending copy')
         await close(tab, privateLink)
         warningContext = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 844 } })
+        // Exercise manual retry without a live refresh temporarily disabling its button.
+        await warningContext.routeWebSocket('**/live', () => {})
         tab = await warningContext.newPage()
         toast = tab.locator('.notification')
         await tab.goto(base + '/create')
