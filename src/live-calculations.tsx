@@ -1,7 +1,8 @@
+import { readCalculation } from './expenses/api/calculations'
 import { useState } from 'react'
 import { useApiCopy, useCopy } from './language'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError, roomReadRetryAt } from './api'
+import { ApiError, roomReadRetryAt } from './api'
 import type { Calculation, Membership } from './api'
 import { CalculationResults } from './calculations'
 import { guestSession, personalFinanceKey, queryClient } from './guest-session'
@@ -26,7 +27,7 @@ export function LiveCalculations({guest,room,direct,live,realtime=false}:{
   const query=useQuery({
     queryKey:key,enabled:open&&!live,
     queryFn:({signal})=>guestSession.scoped(guest,async (actor)=>{
-      const next=await api.calculation(actor,room.id,signal,viewer,queryClient.getQueryData<Calculation>(key))
+      const next=await readCalculation({ guest: actor, room: room.id, signal, viewer, cached: queryClient.getQueryData<Calculation>(key) })
       const previous=queryClient.getQueryData<Calculation>(key)
       if (previous && (next.revision<previous.revision || next.participantId!==previous.participantId
         || (next.rosterVersion!==undefined && previous.rosterVersion!==undefined && next.rosterVersion<previous.rosterVersion))) {

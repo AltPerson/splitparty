@@ -1,3 +1,4 @@
+import { deleteExpense, editExpense, readExpense, readExpenses } from './expenses/api/expenses'
 import {
   attemptAfterFailure, clearAttempt, isMemoryOnly, markUnknownAttempt, needsLegacyReview, readAttempt, rememberAttempt,
 } from './expense-attempt'
@@ -8,7 +9,7 @@ import { useQuery } from '@tanstack/react-query'
 import { readWhileOnline } from './read-while-online'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
-import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
 import type { ExpenseFields, ExpenseTombstone, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview, RoomExpense } from './api'
 import emptyExpenses from './assets/art/empty-expenses.svg'
 import { participantLabel } from './participant-label'
@@ -108,7 +109,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const fullList = useQuery({
     queryKey: expensesKey(guest,room.id), enabled: false,
     refetchOnWindowFocus: refreshOnWake, refetchOnReconnect: refreshOnWake,
-    queryFn: ({signal}) => guestSession.scoped(guest, actor => api.expenses(actor,room.id,signal),signal),
+    queryFn: ({signal}) => guestSession.scoped(guest, actor => readExpenses(actor,room.id,signal),signal),
   })
   // Absence from the pending snapshot can also mean the expense was finalized.
   const missingDetail = useQuery({
@@ -116,7 +117,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     enabled: Boolean(missing),
     queryFn: ({signal}) => guestSession.scoped(guest, async actor => {
       const id = pendingEditor!.id
-      const result = await api.expense(actor, room.id, id, signal).catch(async failure => {
+      const result = await readExpense(actor, room.id, id, signal).catch(async failure => {
         if (!signal.aborted && failure instanceof ApiError &&
             ([401,403,404].includes(failure.status) || failure.code === 'identity_changed')) await refreshRoom()
         throw failure
@@ -560,7 +561,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         queryFn: ({ signal }) => {
           // Room invalidation and loss of connectivity both invalidate this review.
           const current = AbortSignal.any([signal, disconnect])
-          return guestSession.scoped(guest, actor => api.expense(actor, room.id, initial.id, current), current)
+          return guestSession.scoped(guest, actor => readExpense(actor, room.id, initial.id, current), current)
         },
       }))
       if (!mounted.current) return
@@ -585,7 +586,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
       guest: actor, roomId: room.id, id: reviewedExpense.id, expectedRevision: reviewedExpense.revision,
       intent, impactDigest: confirmation?.digest, includeOverview: true,
     }
-    return change.kind === 'delete' ? api.deleteExpense(options) : api.editExpense({ ...options, fields: change.draft })
+    return change.kind === 'delete' ? deleteExpense(options) : editExpense({ ...options, fields: change.draft })
   }
 
   function writeExpense(request: ExpenseWrite, closeAfter: CloseAfter) {

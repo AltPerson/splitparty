@@ -1,6 +1,6 @@
 import { readRoomHistory } from './rooms/api/room-overview'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asOverview } from './api'
+import { asOverview } from './expenses/api/expenses'
 import type { HistorySnapshot, OverviewReceipt } from './api'
 import { personalFinanceKey, queryClient, roomKey } from './guest-session'
 import { loadRoomOverview } from './rooms/overview/load-room-overview'

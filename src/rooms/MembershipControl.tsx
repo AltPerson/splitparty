@@ -1,6 +1,7 @@
+import { readCalculation } from '../expenses/api/calculations'
 import { readRoomDetails } from './api/room-overview'
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
 import type { Calculation, Membership, RoomDetails } from '../api'
 import { money } from '../room-currency'
 import { clearMembershipAttempt } from '../expense-attempt'
@@ -72,8 +73,8 @@ function rosterConfirmsChange({ action, subjectId }: Subject, { participants }: 
 
 async function readLeaveFinance(guest: string, room: Membership, signal: AbortSignal) {
   const finance = await guestSession.scoped(guest, (actor) =>
-    api.calculation(actor, room.id, signal, room.participantId,
-      queryClient.getQueryData<Calculation>(personalFinanceKey(actor, room.id))), signal)
+    readCalculation({ guest: actor, room: room.id, signal, viewer: room.participantId,
+      cached: queryClient.getQueryData<Calculation>(personalFinanceKey(actor, room.id)) }), signal)
   return { pending: finance.pendingInvolvement,
     outgoing: finance.pairs.reduce((total, pair) => total + pair.outgoing, 0),
     incoming: finance.pairs.reduce((total, pair) => total + pair.incoming, 0) }

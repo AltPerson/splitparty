@@ -1,7 +1,8 @@
+import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound, sameSettlementSelection } from './expenses/api/settlements'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy } from './language'
 import { useQuery } from '@tanstack/react-query'
-import { api, ApiError, isAmbiguousWrite, matchesExpenseBalances, sameRoomViewer, sameSettlementSelection } from './api'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
 import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, SettlementRound } from './api'
 import { useRoomMoney } from './room-currency'
 import type { ParticipantView } from './participant-label'
@@ -114,7 +115,9 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
     refetchOnMount: 'always',
     retry: false,
     queryFn: async ({ signal }) => {
-      const response = await guestSession.scoped(guest, (actor) => api.previewSettlement(actor, room.id, selection, signal, room), signal)
+      const response = await guestSession.scoped(guest, (actor) => previewSettlement({
+        guest: actor, roomId: room.id, selection, signal, intent: room,
+      }), signal)
       if (!snapshot || !matchesExpenseBalances(snapshot, response.balances)) throw new ApiError(200, 'invalid_response')
       if (rosterMissing) await Promise.allSettled([readWhileOnline(() => refreshRoom())])
       return response
@@ -193,7 +196,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
             retry: false,
             queryFn: ({ signal }) => {
               const active = AbortSignal.any([signal, disconnect])
-              return guestSession.scoped(guest, actor => api.settlementRound(actor, room.id, id, active), active)
+              return guestSession.scoped(guest, actor => readSettlementRound(actor, room.id, id, active), active)
             },
             staleTime: Infinity,
           }))
@@ -224,8 +227,10 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
       onAttempt(uncertain)
       try {
         await guestSession.scoped(guest,
-          (actor) => api.finalizeSettlement(actor, room.id, selection, room.participantId, room,
-            preview.data?.departedNames?.length ? true : undefined))
+          (actor) => finalizeSettlement({
+            guest: actor, roomId: room.id, selection, participantId: room.participantId, intent: room,
+            confirmDeparted: preview.data?.departedNames?.length ? true : undefined,
+          }))
       } catch (failure) {
         if (!mounted.current) return
         if (isAmbiguousWrite(failure)) {
