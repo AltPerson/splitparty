@@ -3,28 +3,19 @@ async (page, financeHeaders, roomFixture) => {
   const { base, role, newTab, createSession, close } = roomFixture(page, financeHeaders)
   const rooms = base + '/api/rooms'
   const create = 'Створити кімнату'
+  const attempts = []
 
-  async function checkDisconnect(boundary, exit) {
-    const tab = await newTab()
+  async function disconnect(tab, submit, boundary, actor, attempt) {
     const context = tab.context()
-    let guest = await createSession(tab)
-    await tab.goto(base)
-    await role(tab, 'link', create).click()
-    const dialog = role(tab, 'dialog', create)
-    const submit = role(dialog, 'button', create)
-    await role(dialog, 'textbox', 'Назва кімнати').fill('Чернетка')
-    await role(dialog, 'textbox', 'Як тебе називати?').fill('Мая')
-
-    // Hold the first membership read. Subsequent reads use the disposable Worker.
-    const held = Promise.withResolvers()
-    let writes = 0
+    // Drop every create POST. Only the first preflight GET is controlled.
     await tab.route(rooms, route => {
       if (route.request().method() !== 'POST') return route.continue()
-      writes++
+      attempt.writes++
+      if (route.request().headers()['x-expected-guest-id'] !== actor) attempt.wrongGuest = true
       return route.abort()
     })
+    const held = Promise.withResolvers()
     await tab.route(rooms, route => held.resolve(route), { times: 1 })
-
     await submit.click()
     const read = await held.promise
     if (read.request().method() !== 'GET') throw new Error('Create skipped preflight')
@@ -37,9 +28,24 @@ async (page, financeHeaders, roomFixture) => {
     if (boundary === 'read') await read.abort()
     else await read.fulfill({ response })
     await failed
+  }
+
+  async function checkDisconnect(boundary, exit) {
+    const tab = await newTab()
+    const context = tab.context()
+    let guest = await createSession(tab)
+    await tab.goto(base)
+    await role(tab, 'link', create).click()
+    const dialog = role(tab, 'dialog', create)
+    const submit = role(dialog, 'button', create)
+    await role(dialog, 'textbox', 'Назва кімнати').fill('Чернетка')
+    await role(dialog, 'textbox', 'Як тебе називати?').fill('Мая')
+
+    const attempt = { writes: 0, wrongGuest: false }
+    await disconnect(tab, submit, boundary, guest, attempt)
     const beforeReconnect = boundary === 'write' ? 1 : 0
-    if (writes !== beforeReconnect) throw new Error('Unexpected POST count before reconnect')
-    if (!await submit.isDisabled()) throw new Error('Lost the lock while offline')
+    if (attempt.writes !== beforeReconnect) throw new Error('Unexpected POST count before reconnect')
+    if (await submit.getAttribute('aria-busy') !== 'true' || !await submit.isDisabled()) throw new Error('Lost the lock while offline')
 
     if (exit === 'back') {
       await tab.goBack()
@@ -54,9 +60,13 @@ async (page, financeHeaders, roomFixture) => {
       response.request().headers()['x-expected-guest-id'] === guest)
     const refreshed = tab.waitForResponse(base + '/api/session')
     await context.setOffline(false)
-    if ((await (await refreshed).json()).guestId !== guest || !(await list).ok()) throw new Error('Guest refresh failed')
+    const [session, membership] = await Promise.all([refreshed, list])
+    if ((await session.json()).guestId !== guest || !membership.ok() || (await membership.json()).rooms.length) {
+      throw new Error('Guest refresh failed')
+    }
     if (exit === 'switch') {
       await dialog.getByText(/Сесія змінилася/).waitFor()
+      await submit.and(dialog.locator('button:not([aria-busy])')).waitFor()
       if (!await submit.isDisabled()) throw new Error('Replacement guest can submit the old draft')
     } else if (exit === 'back') {
       await role(tab, 'link', create).waitFor()
@@ -65,7 +75,7 @@ async (page, financeHeaders, roomFixture) => {
     }
     // Only an interrupted read may resume the original submit, while its guest and form still match.
     const expected = boundary === 'read' && exit === 'stay' ? 1 : beforeReconnect
-    if (writes !== expected) throw new Error('Unexpected create attempt across reconnect')
+    attempts.push({ attempt, expected, boundary, exit })
   }
 
   try {
@@ -74,5 +84,9 @@ async (page, financeHeaders, roomFixture) => {
     }
   } finally {
     await close()
+  }
+  // Include late requests even when Back has already removed the form.
+  for (const { attempt, expected, boundary, exit } of attempts) {
+    if (attempt.wrongGuest || attempt.writes !== expected) throw new Error(`Unexpected POST after ${boundary} / ${exit}`)
   }
 }

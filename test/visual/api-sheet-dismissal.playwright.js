@@ -50,8 +50,9 @@ async (page, financeHeaders, roomFixture) => {
       await participant.press('Enter')
       check(await creation.received === 201, 'One create reached the Worker')
       await creator.keyboard.press('Escape')
-      await draft.locator('form').evaluate(form => form.requestSubmit())
-      check(await draft.isVisible() && await button(draft, create).isDisabled(), 'Pending creation stays locked')
+      await participant.press('Enter')
+      check(await draft.isVisible() && await button(draft, create).isDisabled() && await participant.getAttribute('readonly') !== null,
+        'Pending creation stays locked')
     } finally { creation.release() }
     await creator.waitForURL('**/rooms/*')
     if (creates !== 1) throw new Error('Repeated room creation')
