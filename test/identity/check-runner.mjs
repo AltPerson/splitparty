@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { phase, withCleanup, wrangler } from './runner.mjs'
 
 test('a cancelled direct build cannot allocate Miniflare or recreate storage', async () => {
@@ -107,9 +108,19 @@ async function interruptRunner(storage, preload, ...args) {
     runner.once('close', resolve)
   })
   if (process.platform !== 'win32') {
-    // A regression must not strand a stopped grandchild when the watchdog kills the runner.
-    assert.throws(() => process.kill(-runner.pid, 'SIGKILL'), { code: 'ESRCH' },
-      'Identity runner left a process group behind')
+    // The OS can still be reaping esbuild after the runner exits. A stopped
+    // workerd, however, must not survive a failed test or the parent watchdog.
+    const deadline = Date.now() + 2000
+    try {
+      while (Date.now() < deadline) {
+        process.kill(-runner.pid, 0)
+        await delay(25)
+      }
+      process.kill(-runner.pid, 'SIGKILL')
+      assert.fail('Identity runner left a process group behind')
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
   }
   assert.equal(code, 1, log)
   return log
