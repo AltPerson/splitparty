@@ -113,13 +113,20 @@ async function exercise(browser, runtime, peer) {
   await post(ctx.request, 'invitations/join', guest, { code: joinCode, displayName: 'Guest' })
   const path = '/api/rooms/' + room.id
   const sockets = async () => (await runtime.control(room.id, 'stats')).sockets
-  let ready = 0
+  let ready = 0, heartbeats = 0
   page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (payload === 'pong') {
+      heartbeats++
+      return
+    }
     if (JSON.parse(payload).type === 'ready') ready++
   }))
   const start = requests.length
   await page.goto(origin + '/rooms/' + room.id)
   await until(async () => ready === 1 && await sockets() === 1, 'initial subscription')
+  await runtime.control(room.id, 'repair')
+  await until(() => heartbeats > 0, 'pong after repair')
+  assert.equal(ready, 1)
   await page.getByRole('button', { name: 'Додати витрату', exact: true }).click()
   const draft = page.getByLabel('Назва витрати', { exact: true })
   await draft.fill('Unsent draft')
