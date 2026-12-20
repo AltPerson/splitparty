@@ -1,6 +1,8 @@
 // Local negative cases use real Wrangler children with isolated persistence.
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import process from 'node:process'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -74,3 +76,57 @@ test('a foreign listener receives no requests and a second runner cannot replace
     await health.arrayBuffer()
   })
 })
+
+for (const fault of ['SIGTERM', 'deadline']) {
+  test('legacy setup stops on ' + fault + ' before the second command or readiness', async () => {
+    const storage = await mkdtemp(join(tmpdir(), 'splitparty-interrupt-'))
+    // Interrupt the real CLI after its first spawn. Windows cannot send catchable SIGTERM.
+    const preload = `
+      import cp from 'node:child_process'
+      import { syncBuiltinESMExports } from 'node:module'
+      let expireSuite
+      const timer = setTimeout
+      globalThis.setTimeout = (fn, ms, ...args) => {
+        if (ms === 180_000) expireSuite = fn
+        return timer(fn, ms, ...args)
+      }
+      const spawn = cp.spawn
+      cp.spawn = (file, args, options) => {
+        const stalled = '${fault}' === 'deadline'
+        const child = spawn(file, stalled ? ['-e', 'setInterval(() => {}, 1000)'] : args, options)
+        console.log('started', child.pid, args[1], args[2])
+        child.once('spawn', () => {
+          if (stalled) expireSuite()
+          else if (process.platform === 'win32') process.emit('SIGTERM')
+          else process.kill(process.pid, 'SIGTERM')
+        })
+        return child
+      }
+      syncBuiltinESMExports()
+    `
+    try {
+      const runner = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+        'test/identity/run.mjs', '--legacy-upgrade-only'], {
+        env: { ...process.env, TMP: storage, TEMP: storage, TMPDIR: storage }, windowsHide: true,
+      })
+      let log = ''
+      runner.stdout.on('data', chunk => { log += chunk })
+      runner.stderr.on('data', chunk => { log += chunk })
+      const code = await new Promise((resolve, reject) => {
+        runner.once('error', reject)
+        runner.once('close', resolve)
+      })
+      assert.equal(code, 1, log)
+      assert.match(log, /^started \d+ d1 migrations/m)
+      assert.match(log, /legacy setup migrations/)
+      assert.match(log, fault === 'SIGTERM' ? /Interrupted by SIGTERM/ : /deadline exceeded/)
+      assert.doesNotMatch(log, /readiness/)
+      const children = [...log.matchAll(/^started (\d+)/gm)]
+      assert.equal(children.length, 1, log)
+      assert.throws(() => process.kill(Number(children[0][1]), 0), { code: 'ESRCH' })
+      assert.deepEqual(await readdir(storage), [])
+    } finally {
+      await rm(storage, { recursive: true, force: true })
+    }
+  })
+}

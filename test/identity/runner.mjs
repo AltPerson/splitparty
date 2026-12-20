@@ -45,17 +45,26 @@ export async function phase(name, ms, task, signal) {
   }
 }
 
-export function wrangler(args, { port } = {}) {
+export function wrangler(args, { port, capture = false } = {}) {
   const windows = process.platform === 'win32'
   const serving = port !== undefined
   const child = spawn(process.execPath, ['node_modules/wrangler/bin/wrangler.js', ...args], {
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
-    detached: !windows, windowsHide: true, stdio: serving ? ['ignore', 'pipe', 'pipe', 'ipc'] : 'inherit',
+    detached: !windows, windowsHide: true,
+    stdio: serving ? ['ignore', 'pipe', 'pipe', 'ipc'] : capture ? 'pipe' : 'inherit',
   })
   // Drain inherited pipes so close also waits for the serving process.
-  child.stdout?.resume()
-  child.stderr?.resume()
+  let stdout = ''
+  let stderr = ''
+  if (capture) {
+    child.stdin.end()
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+  } else {
+    child.stdout?.resume()
+    child.stderr?.resume()
+  }
   const ready = Promise.withResolvers()
   let startupError
   child.once('error', error => { startupError = error })
@@ -70,6 +79,7 @@ export function wrangler(args, { port } = {}) {
     if (!serving) {
       const code = await closed
       if (startupError) throw startupError
+      if (capture) return { code, stdout, stderr }
       assert.equal(code, 0, 'Wrangler migration failed')
       return
     }

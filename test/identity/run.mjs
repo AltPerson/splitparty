@@ -427,7 +427,14 @@ async function testHistoricalUpgrade() {
   verifySettlementUpgrade()
   await import('./calculator-cutover.mjs')
   const upgradeStorage = join(storage, 'populated-upgrade')
-  prepareAllocationUpgrade(upgradeStorage)
+  const timeout = process.platform === 'win32' ? 120_000 : 45_000
+  await prepareAllocationUpgrade(upgradeStorage, args => phase('legacy setup ' + args[1], timeout, async () => {
+    server = wrangler(args, { capture: true })
+    const { code, stdout, stderr } = await server.wait()
+    server = undefined
+    assert.equal(code, 0, stdout + stderr)
+    return stdout
+  }, stopSignal))
   await start('http', 8793, ['ALLOW_LOCAL_HTTP:true'], upgradeStorage)
   await testAllocationUpgrade({ expectResponse, expectError, send })
   await stop()
