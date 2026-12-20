@@ -60,9 +60,10 @@ async (page, financeHeaders, roomFixture) => {
           submit()
           // Inspect the first microtask after the two submissions, before a later task can mask a gap.
           await Promise.resolve()
-          const locked = node.readOnly
-          if (sheet) sheet.dispatchEvent(new globalThis.Event('cancel', { cancelable: true }))
-          return locked && (!sheet || (sheet.open && !sheet.classList.contains('closing')))
+          if (!sheet) return node.readOnly
+          const cancel = new globalThis.Event('cancel', { cancelable: true })
+          sheet.dispatchEvent(cancel)
+          return node.readOnly && cancel.defaultPrevented && sheet.open && !sheet.classList.contains('closing')
         })
         await sent
         if (!locked || !await input.isVisible()) throw new Error('The editor unlocked before the write settled')

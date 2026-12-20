@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { RoomDetails } from '../api'
+import type { RoomDetails, RoomOverview } from '../api'
 import { useCopy } from '../language'
 import { Participants } from '../participants'
 import { Sheet } from '../ui'
@@ -10,7 +10,7 @@ import { ProfileInvitationButton } from './ProfileInvitationButton'
 type Refresh = () => Promise<RoomDetails>
 
 export function RoomPeople({ data, guest, refresh, canAdd, onClose, children }: {
-  data: RoomDetails
+  data: RoomOverview
   guest: string
   refresh: Refresh
   canAdd: boolean
