@@ -5,7 +5,7 @@ import { isSessionLive } from '../room-store'
 import type { InvitationCredential, Session } from '../room-store'
 import { checkRoomCodeLimit } from './invitation-credential.http'
 import { invitePreview, memberInvitation } from './invitations.store'
-import { memberWriteError } from './membership.http'
+import { memberWriteError } from './member-write-error'
 import { readReturnOffer } from './room-return.store'
 import { invitationView } from './room-views'
 

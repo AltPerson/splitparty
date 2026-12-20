@@ -1,7 +1,9 @@
+import { readExpense } from './expenses/api/expenses'
+import { readCalculation } from './expenses/api/calculations'
 import { readRoomHistory, readRoomOverview } from './rooms/api/room-overview'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { focusManager, onlineManager, QueryClient, QueryObserver } from '@tanstack/react-query'
-import { api, ApiError, request, roomReadRetryAt } from './api'
+import { ApiError, request, roomReadRetryAt } from './api'
 import { personalFinanceKey, roomKey } from './guest-session'
 import { listenForQueryFocus } from './query-focus'
 
@@ -43,9 +45,9 @@ describe('scoped room read limits', () => {
     const signal = new AbortController().signal
     for (const read of [
       () => readRoomOverview({ guest, roomId: room }),
-      () => api.calculation(guest, room),
+      () => readCalculation({ guest, room }),
       () => readRoomHistory({ guest, roomId: room, signal }),
-      () => api.expense(guest, room, room, signal),
+      () => readExpense({ guest, roomId: room, expenseId: room, signal }),
       () => request(path(room, '?include=finalizedCount'), accepts, { guest }),
     ]) await expect(read()).rejects.toBe(failure)
     await vi.advanceTimersByTimeAsync(9999)

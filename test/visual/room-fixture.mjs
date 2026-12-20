@@ -104,6 +104,23 @@ export function roomFixture(page, financeHeaders) {
     return { received: received.promise, release: release.resolve, statuses }
   }
 
+  async function activateDuringExit(tab, dialog, control) {
+    await control.focus()
+    await control.evaluate(node => {
+      globalThis.enterDuringExit = false
+      node.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return
+        const sheet = node.closest('dialog')
+        globalThis.enterDuringExit = sheet.matches('[open].closing') &&
+          sheet.getAnimations().some(animation => animation.playState === 'running')
+      })
+    })
+    await tab.keyboard.press('Escape')
+    await tab.keyboard.press('Enter')
+    await dialog.waitFor({ state: 'detached' })
+    check(await tab.evaluate(() => globalThis.enterDuringExit), 'Enter reached the focused control during animated exit')
+  }
+
   const checkLockedSheet = async (tab, dialog) => {
     const close = role(dialog, 'button', 'Закрити вікно')
     await dialog.locator('button[aria-busy="true"]:disabled').waitFor()
@@ -118,7 +135,7 @@ export function roomFixture(page, financeHeaders) {
   }
 
   return {
-    base, check, role, api, newTab, createSession, expenseRoom, waitForRequestStage, openRoomDialog, hold, checkLockedSheet,
+    base, check, role, api, newTab, createSession, expenseRoom, waitForRequestStage, openRoomDialog, hold, checkLockedSheet, activateDuringExit,
     contextCount: () => contexts.length,
     close: () => Promise.all(contexts.map(context => context.close())),
   }

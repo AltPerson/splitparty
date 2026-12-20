@@ -1,9 +1,9 @@
 import { financialProtocol } from '../domain/financial-protocol'
 import { calculateRoundBalances } from '../domain/settlement'
 import { expenseView } from './expense-store'
-import { authenticatedSession } from './session-auth'
+import { requireGuestSession } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, isRecord, readJson, requestGuard, validId } from './http-security'
+import { apiError, exactKeys, financialProtocolError, financialReply as reply, isRecord, readJson, requestGuard, validId } from './http-security'
 import { readFinancialIntent } from './financial-intent'
 import { isSessionLive, roomAccess } from './room-store'
 import type { FinancialMembership, Session } from './room-store'
@@ -39,8 +39,9 @@ function parseSelection(value: unknown) {
 }
 
 async function prepareRound(
-  request: Request, db: D1Database, room: string, session: Session, member: FinancialMembership, preview: boolean,
+  request: Request, db: D1Database, room: string, session: Session, member: FinancialMembership, action: 'preview' | 'rounds',
 ) {
+  const preview = action === 'preview'
   if (member.closed_at !== null) return apiError(409, 'room_closed')
   if (!preview && !member.is_organizer) return apiError(403, 'settlement_organizer_required')
   const intent = readFinancialIntent(request, member, financialProtocol)
@@ -79,8 +80,10 @@ async function prepareRound(
   if (departedNames.length && (!acknowledged || !request.headers.has('X-Roster-Version'))) {
     return apiError(409, 'departed_settlement_confirmation_required')
   }
-  const round = await settlements.finalizeRound(db, room, session, member.participant_id, selection, balances, intent)
-  if (round) return reply({ round: settlements.roundView(round) }, 201)
+  const round = await settlements.finalizeRound(db, {
+    room, session, actor: member.participant_id, selection, balances, intent,
+  })
+  if (round) return { response: reply({ round: settlements.roundView(round) }, 201), roomToNotify: room }
   return await isSessionLive(db, session) ? apiError(409, 'membership_changed') : apiError(401, 'session_required')
 }
 
@@ -90,10 +93,8 @@ export async function handleSettlement(request: Request, url: URL, route: Route,
   if (!env?.DB) return apiError(503, 'identity_unavailable')
   try {
     const renew = request.method === 'POST' && route.action === 'rounds'
-    const session = await authenticatedSession(request, url, env, { renew })
-    if (!session) return apiError(401, 'session_required')
-    const mismatch = expectedGuestError(request, session.guestId)
-    if (mismatch) return mismatch
+    const session = await requireGuestSession(request, url, env, { renew })
+    if (session instanceof Response) return session
     const db = env.DB
     const { room } = route
     if (!validId(room)) return apiError(404, 'room_not_found')
@@ -109,26 +110,19 @@ export async function handleSettlement(request: Request, url: URL, route: Route,
     const member = await roomAccess(db, room, session).first<FinancialMembership>()
     if (!member) return apiError(404, 'room_not_found')
     if (protocolError) return protocolError
-    if (request.method === 'POST') return await prepareRound(request, db, room, session, member, route.action === 'preview')
+    if (request.method === 'POST' && (route.action === 'rounds' || route.action === 'preview')) {
+      return await prepareRound(request, db, room, session, member, route.action)
+    }
     if (route.action === 'detail') {
       if (!validId(route.id)) return apiError(404, 'settlement_round_not_found')
       const detail = await settlements.roundDetail(db, room, route.id, session)
-      if (!detail) return apiError(404, 'settlement_round_not_found')
-      const { row, expenses } = detail
-      return reply({
-        round: settlements.roundView(row), selection: JSON.parse(row.selection),
-        expenses: expenses.map(expenseView), balances: JSON.parse(row.balances),
-        audit: { action: row.action, actorParticipantId: row.finalizer_participant_id, occurredAt: row.finalized_at },
-      })
+      return detail ? reply(detail) : apiError(404, 'settlement_round_not_found')
     }
     return apiError(404, 'settlement_round_not_found')
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
-    if (message.includes('room_not_found')) return apiError(404, 'room_not_found')
-    if (message.includes('room_closed')) return apiError(409, 'room_closed')
-    if (message.includes('beta_finalized')) return apiError(409, 'beta_finalized')
-    if (message.includes('settlement_selection_conflict')) return apiError(409, 'settlement_selection_conflict')
-    if (message.includes('settlement_actor_required')) return apiError(404, 'room_not_found')
-    return apiError(500, 'settlement_operation_failed')
+    const code = settlements.settlementWriteFailure(error)
+    if (code === 'room_not_found') return apiError(404, code)
+    if (code === 'settlement_operation_failed') return apiError(500, code)
+    return apiError(409, code)
   }
 }

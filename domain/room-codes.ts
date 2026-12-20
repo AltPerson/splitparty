@@ -1,7 +1,8 @@
 const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
-export function generateRoomCode() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => alphabet[byte & 31]).join('')
+export function encodeRoomCode(bytes: Uint8Array) {
+  if (bytes.length !== 8) throw new RangeError('Room codes require eight bytes')
+  return Array.from(bytes, (byte) => alphabet[byte & 31]).join('')
 }
 
 export function normalizeRoomCode(value: unknown) {

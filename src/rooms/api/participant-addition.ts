@@ -1,8 +1,8 @@
-import { participantName } from '../../domain/room-names'
-import { ApiError } from '../api'
-import type { Membership, RoomDetails } from '../api'
-import { guestSession } from '../guest-session'
-import { addParticipant } from './api/free-profiles'
+import { participantName } from '../../../domain/room-names'
+import { ApiError } from '../../api'
+import type { Membership, RoomDetails } from '../../api'
+import { guestSession } from '../../guest-session'
+import { addParticipant } from './free-profiles'
 
 export function addRoomParticipant(guest: string, room: Membership, displayName: string) {
   return guestSession.scoped(guest, actor => addParticipant(actor, {

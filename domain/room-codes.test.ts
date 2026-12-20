@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { formatRoomCode, generateRoomCode, normalizeRoomCode } from './room-codes'
+import { formatRoomCode, encodeRoomCode, normalizeRoomCode } from './room-codes'
 
 describe('room invitation codes', () => {
-  it('generates eight characters from the allowed alphabet and formats them for sharing', () => {
+  it('encodes eight characters from the allowed alphabet and formats them for sharing', () => {
     for (let sample = 0; sample < 64; sample++) {
-      const code = generateRoomCode()
+      const code = encodeRoomCode(Uint8Array.from({ length: 8 }, (_, i) => sample * 8 + i))
       expect(code).toMatch(/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/)
       expect(formatRoomCode(code)).toBe(`${code.slice(0, 4)}-${code.slice(4)}`)
       expect(normalizeRoomCode(formatRoomCode(code).toLowerCase())).toBe(code)
     }
+  })
+
+  it('uses the low five bits of exactly eight bytes', () => {
+    expect(encodeRoomCode(Uint8Array.of(0, 1, 9, 10, 30, 31, 32, 255))).toBe('019AYZ0Z')
+    for (const size of [0, 7, 9]) expect(() => encodeRoomCode(new Uint8Array(size))).toThrow(RangeError)
   })
 
   it('normalizes pasted ASCII codes and rejects ambiguous letters, Unicode and wrong lengths', () => {

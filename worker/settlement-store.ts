@@ -1,5 +1,5 @@
 import { requireAllocationPolicy, type ParticipantBalance } from '../domain/settlement'
-import type { ExpenseRow } from './expense-store'
+import { expenseView, type ExpenseRow } from './expense-store'
 import { memberRows, membershipScope } from './room-store'
 import type { MemberIntent, Session } from './room-store'
 
@@ -80,12 +80,19 @@ export async function roundDetail(db: D1Database, room: string, id: string, sess
   ])
   const row = round.results[0] as RoundDetail | undefined
   if (!row) return
-  return { row, expenses: expenses.results as ExpenseRow[] }
+  return {
+    round: roundView(row), selection: JSON.parse(row.selection) as SelectionEntry[],
+    expenses: (expenses.results as ExpenseRow[]).map(expenseView),
+    balances: JSON.parse(row.balances) as ParticipantBalance[],
+    audit: { action: row.action, actorParticipantId: row.finalizer_participant_id, occurredAt: row.finalized_at },
+  }
 }
 
 export async function finalizeRound(
-  db: D1Database, room: string, session: Session, actor: string,
-  selection: SelectionEntry[], balances: readonly ParticipantBalance[], intent: MemberIntent,
+  db: D1Database, { room, session, actor, selection, balances, intent }: {
+    room: string; session: Session; actor: string; selection: SelectionEntry[]
+    balances: readonly ParticipantBalance[]; intent: MemberIntent
+  },
 ) {
   const id = crypto.randomUUID()
   const scope = membershipScope(room, session, { intent, organizer: true })
@@ -99,4 +106,13 @@ export async function finalizeRound(
   ])
   if (!saved.results.length && insert.meta.changes > 0) throw new Error('Settlement write returned no sealed round')
   return saved.results[0]
+}
+
+export function settlementWriteFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  for (const code of ['room_not_found', 'room_closed', 'beta_finalized', 'settlement_selection_conflict'] as const) {
+    if (message.includes(code)) return code
+  }
+  if (message.includes('settlement_actor_required')) return 'room_not_found'
+  return 'settlement_operation_failed'
 }

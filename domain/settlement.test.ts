@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { legacyAllocationPolicy, allocateExpenseShares, calculateRoundBalances, bilateralTransfers,
-  expenseAllocation, expenseObligations, newAllocationPolicy, personalTransfers } from './settlement'
+import { legacyAllocationPolicy, allocateExpenseShares, calculateRoundBalances,
+  expenseAllocation, expenseObligations, newAllocationPolicy } from './settlement'
+import { personalBalances } from './personal-balances'
 import type { Expense, ParticipantBalance } from './settlement'
+
+// Reconstruct each directed edge once from the actual per-viewer projection.
+function viewerPairs(roster: string[], expenses: Expense[], viewer: string) {
+  const names = new Map(roster.map(id => [id, id]))
+  const entries = expenses.map((expense, i) => ({ ...expense, id: String(i), description: 'Expense ' + i }))
+  return personalBalances(viewer, names, entries)
+}
+
+function outgoingEdges(roster: string[], expenses: Expense[]) {
+  return [...roster].sort().flatMap(fromParticipantId => viewerPairs(roster, expenses, fromParticipantId)
+    .filter(pair => pair.outgoing > 0)
+    .map(({ peer, outgoing }) => ({ fromParticipantId, toParticipantId: peer.id, amount: outgoing })))
+}
 
 describe('payer-covered remainder', () => {
   const ids = ['ada', 'ben', 'cam', 'dan', 'ira', 'maya']
@@ -41,7 +55,7 @@ describe('payer-covered remainder', () => {
           const mixed: Expense[] = [entry, { ...entry, allocationPolicy: legacyAllocationPolicy }]
           const snapshot = calculateRoundBalances(roster, mixed)
           const net = new Map(roster.map((participantId) => [participantId, 0]))
-          for (const { fromParticipantId, toParticipantId, amount } of bilateralTransfers(roster, mixed)) {
+          for (const { fromParticipantId, toParticipantId, amount } of outgoingEdges(roster, mixed)) {
             net.set(fromParticipantId, net.get(fromParticipantId)! - amount)
             net.set(toParticipantId, net.get(toParticipantId)! + amount)
           }
@@ -160,7 +174,7 @@ describe('calculateRoundBalances', () => {
   })
 })
 
-describe('bilateralTransfers', () => {
+describe('personalBalances', () => {
   const roster = ['bogdan', 'ola', 'maya', 'danylo']
   const expenses: Expense[] = [
     { allocationPolicy: legacyAllocationPolicy, payerId: 'ola', consumerIds: roster, amount: 300_000 },
@@ -169,39 +183,52 @@ describe('bilateralTransfers', () => {
   const transfer = (fromParticipantId: string, toParticipantId: string, amount: number) => ({ fromParticipantId, toParticipantId, amount })
 
   it('keeps obligations to each original payer independent', () => {
-    const result = bilateralTransfers(roster, expenses)
+    const result = outgoingEdges(roster, expenses)
     expect(result).toHaveLength(5)
     expect(result).toEqual(expect.arrayContaining([
       transfer('bogdan', 'ola', 75_000), transfer('danylo', 'bogdan', 9_000), transfer('maya', 'bogdan', 9_000),
       transfer('danylo', 'ola', 75_000), transfer('maya', 'ola', 75_000),
     ]))
-    expect(personalTransfers(result, 'bogdan')).toMatchObject({ outgoingTotal: 75_000, incomingTotal: 18_000 })
+    const pairs = viewerPairs(roster, expenses, 'bogdan')
+    expect(pairs.reduce((sum, pair) => sum + pair.outgoing, 0)).toBe(75_000)
+    expect(pairs.reduce((sum, pair) => sum + pair.incoming, 0)).toBe(18_000)
+  })
+
+  it('preserves both contributions when opposite purchases cancel out and omits unrelated peers', () => {
+    const first: Expense = { allocationPolicy: newAllocationPolicy, payerId: 'ola', consumerIds: ['bogdan'], amount: 100 }
+    const second = { ...first, payerId: 'bogdan', consumerIds: ['ola'] }
+    const other = { ...first, payerId: 'danylo', consumerIds: ['maya'] }
+    const pairs = viewerPairs(roster, [first, second, other], 'bogdan')
+    expect(pairs).toMatchObject([{
+      peer: { id: 'ola' }, incoming: 0, outgoing: 0,
+      contributions: [{ id: '0', direction: 'outgoing', amount: 100 }, { id: '1', direction: 'incoming', amount: 100 }],
+    }])
   })
 
   it('offsets opposite obligations and keeps exact remainders across rounds', () => {
     const later: Expense = { allocationPolicy: legacyAllocationPolicy, payerId: 'bogdan', consumerIds: ['ola', 'bogdan', 'maya'], amount: 3002 }
     const costs = [...expenses, later]
-    const result = bilateralTransfers(roster, costs)
+    const result = outgoingEdges(roster, costs)
     expect(result).toContainEqual(transfer('bogdan', 'ola', 74_000))
     expect(result).toContainEqual(transfer('maya', 'bogdan', 10_001))
-    expect(bilateralTransfers([...roster].reverse(), [...costs].reverse())).toEqual(result)
-    expect(bilateralTransfers(roster, [{ allocationPolicy: legacyAllocationPolicy, payerId: 'ola', consumerIds: ['bogdan', 'ola'], amount: 1 }]))
+    expect(outgoingEdges([...roster].reverse(), [...costs].reverse())).toEqual(result)
+    expect(outgoingEdges(roster, [{ allocationPolicy: legacyAllocationPolicy, payerId: 'ola', consumerIds: ['bogdan', 'ola'], amount: 1 }]))
       .toEqual([transfer('bogdan', 'ola', 1)])
   })
 
   it('allows a cycle to remain despite zero signed totals', () => {
     const edges = [transfer('bogdan', 'ola', 1), transfer('ola', 'maya', 1), transfer('maya', 'bogdan', 1)]
     const costs = edges.map<Expense>(({ fromParticipantId, toParticipantId }) => ({ allocationPolicy: legacyAllocationPolicy, payerId: toParticipantId, consumerIds: [fromParticipantId], amount: 1 }))
-    expect(bilateralTransfers(roster, costs)).toEqual(expect.arrayContaining(edges))
+    expect(outgoingEdges(roster, costs)).toEqual(expect.arrayContaining(edges))
     expect(calculateRoundBalances(roster, costs).map(({ balance }) => balance)).toEqual([0, 0, 0, 0])
   })
 
   it('retains exact intermediates, rejecting unsafe pair totals and invalid references', () => {
     const large: Expense = { allocationPolicy: legacyAllocationPolicy, payerId: 'ola', consumerIds: ['bogdan'], amount: maxAmount }
     const opposite = { ...large, payerId: 'bogdan', consumerIds: ['ola'] }
-    expect(bilateralTransfers(roster, [large, large, opposite])).toEqual([transfer('bogdan', 'ola', maxAmount)])
-    expect(() => bilateralTransfers(roster, [large, large])).toThrow(/safe integer range/)
-    expect(() => bilateralTransfers(roster, [{ ...large, consumerIds: ['unknown'] }])).toThrow(/Unknown participant/)
+    expect(outgoingEdges(roster, [large, large, opposite])).toEqual([transfer('bogdan', 'ola', maxAmount)])
+    expect(() => outgoingEdges(roster, [large, large])).toThrow(/safe integer range/)
+    expect(() => outgoingEdges(roster, [{ ...large, consumerIds: ['unknown'] }])).toThrow(/Unknown participant/)
   })
 
   it('preserves zero-sum balances and settles generated cases under input permutations', () => {
@@ -224,7 +251,7 @@ describe('bilateralTransfers', () => {
         expect(balances.reduce((sum, row) => sum + row.balance, 0)).toBe(0)
       }
       const remaining = new Map(combined.map(({ participantId, balance }) => [participantId, balance]))
-      for (const { fromParticipantId, toParticipantId, amount } of bilateralTransfers(roster, [...expenses, ...expenses.slice(0, 2)])) {
+      for (const { fromParticipantId, toParticipantId, amount } of outgoingEdges(roster, [...expenses, ...expenses.slice(0, 2)])) {
         expect(Number.isSafeInteger(amount)).toBe(true)
         expect(amount).toBeGreaterThan(0)
         remaining.set(fromParticipantId, (remaining.get(fromParticipantId) ?? NaN) + amount)

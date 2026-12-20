@@ -1,4 +1,5 @@
-import { ApiError, asOverview, sameRoomViewer } from '../../api'
+import { ApiError, sameRoomViewer } from '../../api'
+import { asOverview } from '../../expenses/api/expenses'
 import type { Calculation, OverviewReceipt, RoomOverview } from '../../api'
 import { personalFinanceKey, queryClient, roomKey } from '../../guest-session'
 import { canRetryRead } from '../../route-failure'

@@ -1,5 +1,6 @@
+import { readCalculation } from './expenses/api/calculations'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api, type Calculation } from './api'
+import { type Calculation } from './api'
 
 const roomId = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const participantId = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
@@ -7,7 +8,7 @@ const saved = {room:{id:roomId,name:'Кімната',closedAt:null},participantI
   pendingInvolvement:false,hasFinalized:true,pairs:[]}
 const warm = {...saved,room:{...saved.room,name:'Нова назва',closedAt:2},pendingInvolvement:true,hasFinalized:null,pairs:null}
 const reply = (data: unknown) => Response.json(data,{headers:{'X-SplitParty-Finance':'expense-allocation-v4'}})
-const read = (cached?: Calculation) => api.calculation(roomId,roomId,undefined,participantId,cached)
+const read = (cached?: Calculation) => readCalculation({ guest: roomId, room: roomId, viewer: participantId, cached })
 afterEach(()=>vi.unstubAllGlobals())
 
 it('reuses both validated financial fields while accepting fresh room and pending metadata',async()=>{

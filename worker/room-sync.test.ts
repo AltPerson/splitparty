@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RoomSync, handleRoomSync, notifyRoomAfterResponse } from './room-sync'
+import { RoomSync } from './room-sync'
+import { handleRoomSync, notifyRoom } from './room-sync-http'
 import { authenticatedSession } from './session-auth'
 import type { WorkerEnv } from './environment'
 import { getRoomSync, validateRoomSubscribers } from './room-sync-store'
@@ -86,6 +87,26 @@ describe('room signal repair', () => {
     expect(f.active.map(s => s.messages.at(-1))).toEqual(['pong', 'pong'])
     expect(f.storage.put).toHaveBeenCalledTimes(1)
     expect(authenticatedSession).not.toHaveBeenCalled()
+  })
+
+  it('arms repair before reading D1 and clears a transient failure on the next alarm', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const f = fixture()
+    f.setAlarm(null)
+    let armed: number | null = null
+    vi.mocked(getRoomSync).mockImplementationOnce(async () => {
+      armed = f.nextAlarm()
+      throw new Error('read interrupted')
+    })
+    await f.hub.alarm()
+    expect(armed).toBe(Date.now() + 60_000)
+    expect(f.nextAlarm()).toBe(Date.now() + 5_000)
+    expect(f.checkpoint()?.failures).toBe(1)
+    expect(f.active[0].messages).toEqual([])
+    f.setAlarm(null)
+    await f.hub.alarm()
+    expect(f.checkpoint()).toMatchObject({ revision: 2, failures: 0 })
+    expect(f.active[0].messages).toEqual([JSON.stringify({ type: 'changed', revision: 2 })])
   })
 
   it('restores the checkpoint and attachments after a new object instance', async () => {
@@ -310,9 +331,7 @@ describe('room socket boundary', () => {
     expect(forwarded).toHaveLength(1)
   })
 
-  it('preserves the receipt when the context refuses the notification task', async () => {
-    const response = Response.json({ round: { id: 'saved' } }, { status: 201 })
-    const request = new Request(`https://example.test/api/rooms/${room}/settlements`, { method: 'POST' })
+  it('still starts delivery if the context refuses the notification task', async () => {
     const fetch = vi.fn(async () => new Response(null, { status: 204 }))
     const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get: () => ({ fetch }) } } as unknown as WorkerEnv
     let scheduled: Promise<unknown> | undefined
@@ -322,24 +341,9 @@ describe('room socket boundary', () => {
         throw new Error('Context disposed')
       },
     }
-    expect(await notifyRoomAfterResponse(request, response, configured, ctx)).toBe(response)
+    await notifyRoom(room, configured, ctx)
     expect(fetch).toHaveBeenCalledOnce()
     expect(scheduled).toBeInstanceOf(Promise)
     await scheduled
-  })
-
-  it('excludes read-only previews, GET requests and refused writes from notifications', async () => {
-    const get = vi.fn()
-    const configured = { ...env, ROOM_SYNC: { idFromName: () => room, get } } as unknown as WorkerEnv
-    const cases = [
-      { path: `/api/rooms/${room}/settlements/preview`, method: 'POST', status: 200 },
-      { path: '/api/invitations/preview', method: 'POST', status: 200 },
-      { path: `/api/rooms/${room}/settlements`, method: 'GET', status: 200 },
-      { path: `/api/rooms/${room}/settlements`, method: 'POST', status: 409 },
-    ]
-    for (const { path, method, status } of cases) {
-      await notifyRoomAfterResponse(new Request(`https://example.test${path}`, { method }), new Response(null, { status }), configured)
-    }
-    expect(get).not.toHaveBeenCalled()
   })
 })

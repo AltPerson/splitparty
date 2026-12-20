@@ -1,7 +1,7 @@
 import type { WorkerEnv } from './environment'
 import { identifyGuest, resolveGuest } from './guest-store'
 import type { SessionPolicy } from './guest-store'
-import { hashSecret, secretPattern, validId } from './http-security'
+import { apiError, expectedGuestError, hashSecret, secretPattern, validId } from './http-security'
 import { legacyRecoverySeconds, sessionAbsoluteSeconds, sessionIdleSeconds } from './retention-policy'
 import { rotateGuestSession } from './session-rotation'
 
@@ -77,4 +77,12 @@ export async function authenticatedSession(request: Request, url: URL, env: Work
     ? await resolveGuest(env.DB, hash, now, duration(env.SESSION_IDLE_SECONDS, sessionIdleSeconds, now), expected ?? undefined)
     : await identifyGuest(env.DB, hash, now)
   if (guest) return { guestId: guest.guest_id, hash }
+}
+
+// Product endpoints choose their activity policy before enforcing the caller's
+// expected identity. The socket handshake has its own subprotocol identity.
+export async function requireGuestSession(request: Request, url: URL, env: WorkerEnv, activity: SessionActivity) {
+  const session = await authenticatedSession(request, url, env, activity)
+  if (!session) return apiError(401, 'session_required')
+  return expectedGuestError(request, session.guestId) ?? session
 }

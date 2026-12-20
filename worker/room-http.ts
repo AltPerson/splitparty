@@ -1,7 +1,7 @@
-import { authenticatedSession, explicitReadActivity } from './session-auth'
+import { requireGuestSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
 import {
-  apiError, expectedGuestError, idPattern, isRecord,
+  apiError, idPattern, isRecord,
   readJson, reply, requestGuard,
 } from './http-security'
 import * as rooms from './room-store'
@@ -78,12 +78,10 @@ async function roomResponse(request: Request, url: URL, route: Route, env: Worke
     const admission = request.method === 'POST' && (
       route.action === 'rooms' || route.action === 'join' || route.action === 'restore' || route.action === 'membership'
     )
-    const session = await authenticatedSession(request, url, env, {
+    const session = await requireGuestSession(request, url, env, {
       renew, rotatedCookie: admission ? rotatedCookie : undefined,
     })
-    if (!session) return apiError(401, 'session_required')
-    const mismatch = expectedGuestError(request, session.guestId)
-    if (mismatch) return mismatch
+    if (session instanceof Response) return session
     const db = env.DB
     if ('id' in route && !idPattern.test(route.id)) return apiError(404, 'room_not_found')
     const now = Math.floor(Date.now() / 1000)

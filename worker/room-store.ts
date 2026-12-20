@@ -1,4 +1,4 @@
-import { generateRoomCode } from '../domain/room-codes'
+import { encodeRoomCode } from '../domain/room-codes'
 import type { RoomCurrency } from '../domain/room-currency'
 import { activeSession } from './retention-policy'
 
@@ -86,7 +86,8 @@ export function openInvitation(credential: InvitationCredential) {
 export async function withRoomCode<T>(write: (code: string) => Promise<T>) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await write(generateRoomCode())
+      const bytes = crypto.getRandomValues(new Uint8Array(8))
+      return await write(encodeRoomCode(bytes))
     } catch (error) {
       if (attempt === 4 || !(error instanceof Error)
         || !error.message.includes('UNIQUE constraint failed: room_invitations.join_code')) throw error
@@ -140,13 +141,18 @@ export function roomDetails(db: D1Database, id: string, session: Session, includ
 }
 
 // LEFT JOIN retains an authorized actor row even when nobody has departed.
-export function expenseImpactRoster(db: D1Database, id: string, session: Session) {
-  return db.prepare(`SELECT r.roster_version, former.id AS profile_id, former.display_name
+export async function expenseImpactRoster(db: D1Database, id: string, session: Session) {
+  const { results } = await db.prepare(`SELECT r.roster_version, former.id AS profile_id, former.display_name
     FROM ${memberships} LEFT JOIN participants AS former
       ON former.room_id=r.id AND former.membership_state<>'active'
     WHERE r.id=? AND ${ordinaryMember} ORDER BY former.created_at, former.id`)
     .bind(id, session.guestId, ...sessionBindings(session))
-    .all<{ roster_version: number; profile_id: string | null; display_name: string | null }>()
+    .all<{ roster_version: number } & ({ profile_id: string; display_name: string } | { profile_id: null; display_name: null })>()
+  if (!results.length) return null
+  return {
+    rosterVersion: results[0].roster_version,
+    departed: results.flatMap(row => row.profile_id === null ? [] : [{ id: row.profile_id, displayName: row.display_name }]),
+  }
 }
 
 export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"

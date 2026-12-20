@@ -51,6 +51,7 @@ async function startProxy(mf, assets, switchWorker) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
     '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
   let origin
+  let bodyHold
   const server = createServer(async (request, reply) => {
     try {
       const url = new URL(request.url, origin)
@@ -65,7 +66,15 @@ async function startProxy(mf, assets, switchWorker) {
         for (const [key, value] of response.headers) if (key !== 'set-cookie') reply.setHeader(key, value)
         const cookies = response.headers.getSetCookie()
         if (cookies.length) reply.setHeader('Set-Cookie', cookies)
-        reply.end(Buffer.from(await response.arrayBuffer()))
+        const body = Buffer.from(await response.arrayBuffer())
+        if (bodyHold && request.method === bodyHold.method && url.pathname === bodyHold.path && response.status === bodyHold.status) {
+          // Let the browser observe the real status while JSON parsing is still pending.
+          const { until } = bodyHold
+          bodyHold = undefined
+          reply.write(body.subarray(0, 1))
+          await until
+          reply.end(body.subarray(1))
+        } else reply.end(body)
         return
       }
       let path = resolve(assets, '.' + decodeURIComponent(url.pathname))
@@ -133,6 +142,9 @@ async function startProxy(mf, assets, switchWorker) {
   })
   origin = 'http://127.0.0.1:' + server.address().port
   return { mf, db, origin, workerOrigin, requests, migrations: migrations.length,
+    holdNextBody({ method, path, status }, until) {
+      bodyHold = { method, path, status, until }
+    },
     // Exercise a paired rollback without replacing the origin or D1.
     async switchVersion(root = source) {
       await switchWorker(root)

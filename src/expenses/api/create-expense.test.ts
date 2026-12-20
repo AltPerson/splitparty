@@ -1,5 +1,6 @@
+import { readExpense } from './expenses'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, isAmbiguousWrite } from '../../api'
+import { isAmbiguousWrite } from '../../api'
 import { createExpense } from './create-expense'
 
 const guest = '56c780fb-7d23-4b7f-8983-cd4f011da698'
@@ -110,7 +111,7 @@ describe('create expense', () => {
 
     await expect(createExpense(purchase)).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
     await expect(createExpense(purchase)).resolves.toEqual({ expense: current })
-    await expect(api.expense(guest, roomId, current.id)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpense({ guest, roomId, expenseId: current.id })).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('requests and decodes the active overview alongside the receipt', async () => {

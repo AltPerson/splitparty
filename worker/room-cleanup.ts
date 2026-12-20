@@ -27,6 +27,34 @@ async function claimDueRoom(db: D1Database, owner: string, room?: string) {
     RETURNING room_id,stage`).bind(owner,leaseSeconds,...(room ? [room] : [])).first<Claim>()
 }
 
+// Deleting a slice and advancing its durable stage must share one lease and transaction.
+async function deleteChildSlice(db: D1Database, owner: string, id: string, child: typeof children[number]) {
+  const [table, key, directCount] = child
+  const keyExpr = key.includes(',') ? `(${key})` : key
+  // Use metadata only where this fenced delete causes no other writes.
+  const [deleted, advanced] = await db.batch([
+    db.prepare(`DELETE FROM ${table} WHERE EXISTS (${ownedLease})
+      AND ${keyExpr} IN (SELECT ${key} FROM ${table} WHERE room_id=? ORDER BY ${key} LIMIT ?)${directCount ? '' : ' RETURNING 1'}`)
+      .bind(id,owner,id,sliceSize),
+    db.prepare(`UPDATE room_cleanup SET stage=stage+1 WHERE room_id=? AND owner=? AND lease_until>unixepoch()
+      AND NOT EXISTS (SELECT 1 FROM ${table} WHERE room_id=?)`).bind(id,owner,id),
+  ])
+  const removed = directCount ? deleted.meta.changes : deleted.results.length
+  return { removed, advanced: advanced.meta.changes }
+}
+
+async function cleanupExpiredCounters(db: D1Database) {
+  const counters = await db.batch([
+    db.prepare(`DELETE FROM room_creation_days WHERE utc_day IN (
+      SELECT utc_day FROM room_creation_days WHERE utc_day < unixepoch()/86400 - 1 ORDER BY utc_day LIMIT 7)`),
+    db.prepare(`DELETE FROM room_creator_cooldowns WHERE guest_id IN (
+      SELECT guest_id FROM room_creator_cooldowns WHERE expires_at<=unixepoch() ORDER BY expires_at,guest_id LIMIT 100)`),
+    db.prepare(`DELETE FROM foreign_room_holds WHERE guest_id IN (
+      SELECT guest_id FROM foreign_room_holds WHERE until_at<=unixepoch() ORDER BY until_at,guest_id LIMIT 100)`),
+  ])
+  return counters.reduce((total, { meta }) => total + meta.changes, 0)
+}
+
 export async function cleanupExpiredRooms(db: D1Database, room?: string) {
   const owner = crypto.randomUUID()
   let active: Claim | null = null
@@ -45,33 +73,13 @@ export async function cleanupExpiredRooms(db: D1Database, room?: string) {
         if (result.results.length === 0) break
         active = null
       } else {
-        const [table,key,directCount] = child
-        const keyExpr = key.includes(',') ? `(${key})` : key
-        // Use metadata only where this fenced delete causes no other writes.
-        const [deleted, advanced] = await db.batch([
-          db.prepare(`DELETE FROM ${table} WHERE EXISTS (${ownedLease})
-            AND ${keyExpr} IN (SELECT ${key} FROM ${table} WHERE room_id=? ORDER BY ${key} LIMIT ?)${directCount ? '' : ' RETURNING 1'}`)
-            .bind(id,owner,id,sliceSize),
-          db.prepare(`UPDATE room_cleanup SET stage=stage+1 WHERE room_id=? AND owner=? AND lease_until>unixepoch()
-            AND NOT EXISTS (SELECT 1 FROM ${table} WHERE room_id=?)`).bind(id,owner,id),
-        ])
-        const removed = directCount ? deleted.meta.changes : deleted.results.length
+        const { removed, advanced } = await deleteChildSlice(db, owner, id, child)
         activity.children += removed
-        if (removed === 0 && advanced.meta.changes === 0) break
-        active.stage += advanced.meta.changes
+        if (removed === 0 && advanced === 0) break
+        active.stage += advanced
       }
     }
-    if (!room) {
-      const counters = await db.batch([
-        db.prepare(`DELETE FROM room_creation_days WHERE utc_day IN (
-          SELECT utc_day FROM room_creation_days WHERE utc_day < unixepoch()/86400 - 1 ORDER BY utc_day LIMIT 7)`),
-        db.prepare(`DELETE FROM room_creator_cooldowns WHERE guest_id IN (
-          SELECT guest_id FROM room_creator_cooldowns WHERE expires_at<=unixepoch() ORDER BY expires_at,guest_id LIMIT 100)`),
-        db.prepare(`DELETE FROM foreign_room_holds WHERE guest_id IN (
-          SELECT guest_id FROM foreign_room_holds WHERE until_at<=unixepoch() ORDER BY until_at,guest_id LIMIT 100)`),
-      ])
-      activity.oldCounters = counters.reduce((total,{meta})=>total+meta.changes,0)
-    }
+    if (!room) activity.oldCounters = await cleanupExpiredCounters(db)
     return activity
   } finally {
     if (active) await db.prepare('UPDATE room_cleanup SET lease_until=unixepoch() WHERE room_id=? AND owner=?')

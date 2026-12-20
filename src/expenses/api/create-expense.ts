@@ -1,5 +1,5 @@
 import { newAllocationPolicy } from '../../../domain/settlement'
-import { expenseMutation, expenseResponse } from '../../api'
+import { expenseMutation, expenseResponse } from './expenses'
 import type { RoomExpense } from '../../api'
 import type { ExpenseAttempt } from '../../expense-attempt'
 

@@ -1,10 +1,9 @@
-import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
-import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
+import { expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
 import { roomLabel } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit } from '../domain/room-capacity'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
-import { calculateRoundBalances, isAllocationPolicy } from '../domain/settlement'
-import type { AllocationPolicy, Expense, ParticipantBalance, Transfer } from '../domain/settlement'
+import type { Expense, ParticipantBalance, Transfer } from '../domain/settlement'
+import type { PairContribution } from '../domain/personal-balances'
 import { isRoomCurrency } from '../domain/room-currency'
 import type { RoomCurrency } from '../domain/room-currency'
 
@@ -51,7 +50,7 @@ export type SettlementSelection = { expenseId: string; expectedRevision: number 
 export type SettlementRound = {
   id: string; roomId: string; sequence: number; finalizedByParticipantId: string; finalizedAt: number; expenseCount: number
 }
-type SettlementPreview = { selection: SettlementSelection[]; balances: ParticipantBalance[]; departedNames?: string[] }
+export type SettlementPreview = { selection: SettlementSelection[]; balances: ParticipantBalance[]; departedNames?: string[] }
 export type SettlementDetail = SettlementPreview & {
   round: SettlementRound; expenses: RoomExpense[]
   audit: { action: 'round_finalized'; actorParticipantId: string; occurredAt: number }
@@ -59,8 +58,6 @@ export type SettlementDetail = SettlementPreview & {
 export type DepartedImpact = { participantId: string; displayName: string; before: number; after: number
   receivingBefore: number; receivingAfter: number; payerBefore: string; payerAfter: string | null
   beforePairs: Transfer[]; afterPairs: Transfer[] }
-export type PairContribution = { id: string; description: string; allocationPolicy: AllocationPolicy
-  direction: 'outgoing' | 'incoming'; amount: number }
 export type CalculationPair = { peer: {id:string;name:string}; outgoing:number; incoming:number; contributions:PairContribution[] }
 export type Calculation = {room: PreviewRoom & {closedAt:number|null; currency?: RoomCurrency}; participantId:string; revision:number; rosterVersion?:number;
   pendingInvolvement:boolean; hasFinalized:boolean; pairs:CalculationPair[]}
@@ -248,271 +245,11 @@ export function optionalParticipantPreview(count: unknown, names: unknown): bool
 }
 
 
-function roomExpense(value: unknown, roomId: string): value is RoomExpense {
-  return record(value) && isId(value.id) && isId(value.roomId) && value.roomId === roomId &&
-    typeof value.description === 'string' && expenseDescription(value.description) === value.description &&
-    timestamp(value.amount) && value.amount > 0 && value.amount <= maxExpenseAmount &&
-    isAllocationPolicy(value.allocationPolicy) &&
-    isId(value.payerId) && isId(value.createdByParticipantId) &&
-    Array.isArray(value.consumerIds) && value.consumerIds.length > 0 &&
-    value.consumerIds.every(isId) && new Set(value.consumerIds).size === value.consumerIds.length &&
-    timestamp(value.revision) && value.revision > 0 && timestamp(value.createdAt) &&
-    timestamp(value.updatedAt) && value.updatedAt >= value.createdAt &&
-    (value.deletedAt === null || timestamp(value.deletedAt)) &&
-    (value.settlementRoundId === null || (isId(value.settlementRoundId) && value.deletedAt === null))
-}
-
-export const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
-const expensePath = (roomId: string, id: string) => `${expensesPath(roomId)}/${encodeURIComponent(id)}` as const
-
-export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy }) {
-  return (value: unknown): value is { expense: RoomExpense } => {
-    if (!record(value) || !roomExpense(value.expense, roomId)) return false
-    const expense = value.expense
-    const matches = 'id' in expected
-      ? expense.id === expected.id
-      : expense.allocationPolicy === expected.allocationPolicy
-    return matches && checkAndRememberPolicies([expense])
-  }
-}
-
-const expenseTombstone = (roomId: string, id: string) =>
-  (value: unknown): value is { expense: ExpenseTombstone } => record(value) && record(value.expense) &&
-    exactKeys(value.expense, 'id', 'roomId', 'revision', 'deletedAt') && value.expense.id === id &&
-    value.expense.roomId === roomId && timestamp(value.expense.revision) && value.expense.revision > 0 &&
-    timestamp(value.expense.deletedAt)
-
-export const expenseRecoveryResponse = (roomId: string, id: string) =>
-  (value: unknown): value is { expense: RoomExpense | ExpenseTombstone } =>
-    expenseResponse(roomId, { id })(value) || expenseTombstone(roomId, id)(value)
-
-// IDs are database-wide and never reused. Retain only immutable policy facts across this tab's financial reads.
-const knownPolicies = new Map<string, AllocationPolicy>()
-function checkAndRememberPolicies(expenses: readonly RoomExpense[]) {
-  if (expenses.some(({ id, allocationPolicy }) => knownPolicies.has(id) && knownPolicies.get(id) !== allocationPolicy)) return false
-  for (const { id, allocationPolicy } of expenses) knownPolicies.set(id, allocationPolicy)
-  return true
-}
-
-export function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot {
-  return record(value) && isRoomDetails(value.details, roomId)
-    && (value.syncRevision === undefined || timestamp(value.syncRevision))
-    && timestamp(value.finalizedCount) && roomExpenses(value.expenses,roomId)
-    && value.expenses.every(item => item.deletedAt === null && item.settlementRoundId === null)
-    && (value.expenseUsage === undefined || record(value.expenseUsage) &&
-      timestamp(value.expenseUsage.additions) && timestamp(value.expenseUsage.edits) &&
-      value.expenseUsage.additions >= value.finalizedCount + value.expenses.length)
-    // Pre-beta rooms held up to 150 expenses. Today's quotas only constrain new writes.
-    && value.finalizedCount + value.expenses.length <= 150 && checkAndRememberPolicies(value.expenses)
-}
-
-export function asOverview(snapshot: ActiveSnapshot): RoomOverview {
-  return { ...snapshot.details, syncRevision: snapshot.syncRevision, pending: snapshot.expenses, finalizedCount: snapshot.finalizedCount, expenseUsage: snapshot.expenseUsage }
-}
-
-type ExpenseMutation<T> = {
-  guest: string
-  roomId: string
-  body: object
-  intent?: RoomIntent
-  includeOverview?: boolean
-  acceptsReceipt: (value: unknown) => value is { expense: T }
-} & ({ method: 'POST'; operationId: string } | { method: 'PATCH' | 'DELETE'; id: string })
-
-function expenseErrorDetails(_status: number, error: Record<string, unknown>) {
-  const impact = error.code === 'departed_expense_impact' && timestamp(error.rosterVersion) &&
-    typeof error.impactDigest === 'string' && /^[a-f0-9]{64}$/.test(error.impactDigest) &&
-    Array.isArray(error.impact) && error.impact.length > 0 && error.impact.every((item: unknown): item is DepartedImpact =>
-      record(item) && isId(item.participantId) && typeof item.displayName === 'string' && isId(item.payerBefore) &&
-      (item.payerAfter === null || isId(item.payerAfter)) &&
-      [item.before, item.after, item.receivingBefore, item.receivingAfter].every(timestamp) &&
-      [item.beforePairs, item.afterPairs].every((list) => Array.isArray(list) && list.every(transfer)))
-    ? { entries: error.impact, rosterVersion: error.rosterVersion, digest: error.impactDigest } : undefined
-  return { impact }
-}
-
-export async function expenseMutation<T>(
-  { roomId, acceptsReceipt, ...options }: ExpenseMutation<T>,
-): Promise<{ expense: T; overview?: RoomOverview | null }> {
-  const path = options.method === 'POST' ? expensesPath(roomId) : expensePath(roomId, options.id)
-  const receipt = await request(path, acceptsReceipt, { ...options, errorDetails: expenseErrorDetails })
-  if (!('overview' in receipt)) return { expense: receipt.expense }
-  return { ...receipt, overview: activeSnapshot(receipt.overview, roomId) ? asOverview(receipt.overview) : null }
-}
-
-function roomExpenses(value: unknown, roomId: string): value is RoomExpense[] {
-  return Array.isArray(value) && value.length <= 150 && value.every((item) => roomExpense(item, roomId)) &&
-    new Set(value.map(({ id }) => id)).size === value.length
-}
-
-function settlementSelection(value: unknown): value is SettlementSelection[] {
-  return Array.isArray(value) && value.length > 0 && value.length <= 150 && value.every((entry: unknown) =>
-    record(entry) && isId(entry.expenseId) && timestamp(entry.expectedRevision) && entry.expectedRevision > 0) &&
-    new Set(value.map(({ expenseId }) => expenseId)).size === value.length
-}
-
-export function sameSettlementSelection(first: readonly SettlementSelection[], second: readonly SettlementSelection[]) {
-  const revisions = new Map(first.map(({ expenseId, expectedRevision }) => [expenseId, expectedRevision]))
-  return first.length === second.length && second.every(({ expenseId, expectedRevision }) => revisions.get(expenseId) === expectedRevision)
-}
-
-function balances(value: unknown): value is ParticipantBalance[] {
-  return Array.isArray(value) && value.length > 0 && value.every((item: unknown) =>
-    record(item) && isId(item.participantId) && Number.isSafeInteger(item.balance)) &&
-    new Set(value.map(({ participantId }) => participantId)).size === value.length &&
-    value.reduce((sum, { balance }) => sum + BigInt(balance), 0n) === 0n
-}
-
-export function matchesExpenseBalances(expenses: readonly Expense[], received: readonly ParticipantBalance[]) {
-  const participants = [...new Set(expenses.flatMap(({ payerId, consumerIds }) => [payerId, ...consumerIds]))]
-  const expected = calculateRoundBalances(participants, expenses)
-  const byId = new Map(received.map(({ participantId, balance }) => [participantId, balance]))
-  return expected.length === received.length && expected.every(({ participantId, balance }) => byId.get(participantId) === balance)
-}
-
-function settlementRound(value: unknown, roomId: string): value is SettlementRound {
-  return record(value) && isId(value.id) && isId(value.roomId) && value.roomId === roomId &&
-    timestamp(value.sequence) && value.sequence > 0 && isId(value.finalizedByParticipantId) && timestamp(value.finalizedAt) &&
-    timestamp(value.expenseCount) && value.expenseCount > 0 && value.expenseCount <= 150
-}
-
-export function completeHistoryPair(rounds: unknown, finalized: unknown, roomId: string, count: number): boolean {
-  if (!Array.isArray(rounds) || rounds.length > count || !rounds.every(round => settlementRound(round, roomId)) ||
-      !roomExpenses(finalized, roomId) || finalized.length !== count || !checkAndRememberPolicies(finalized)) return false
-  const sizes = new Map<string, number>()
-  for (const item of finalized) {
-    if (item.deletedAt !== null || item.settlementRoundId === null) return false
-    sizes.set(item.settlementRoundId, (sizes.get(item.settlementRoundId) ?? 0) + 1)
-  }
-  return sizes.size === rounds.length && new Set(rounds.map(round => round.id)).size === rounds.length &&
-    rounds.every((round, index) => sizes.get(round.id) === round.expenseCount && (!index || rounds[index-1].sequence < round.sequence))
-}
-
 export function sameRoomViewer(first: Membership, second: Membership) {
   return first.id === second.id && first.participantId === second.participantId &&
     first.membershipVersion === second.membershipVersion && first.isOrganizer === second.isOrganizer
 }
 
-function settlementDetail(value: unknown, roomId: string, id: string): value is SettlementDetail {
-  if (!record(value) || !settlementRound(value.round, roomId) || value.round.id !== id ||
-    !settlementSelection(value.selection) || !balances(value.balances) || !roomExpenses(value.expenses, roomId) ||
-    !record(value.audit) || value.audit.action !== 'round_finalized' ||
-    value.audit.actorParticipantId !== value.round.finalizedByParticipantId || value.audit.occurredAt !== value.round.finalizedAt ||
-    value.round.expenseCount !== value.expenses.length ||
-    value.expenses.some(({ settlementRoundId, deletedAt }) => settlementRoundId !== id || deletedAt !== null) ||
-    !sameSettlementSelection(value.selection, value.expenses.map(({ id, revision }) => ({ expenseId: id, expectedRevision: revision })))) return false
-  return matchesExpenseBalances(value.expenses, value.balances) && checkAndRememberPolicies(value.expenses)
-}
-
-const settlementsPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/settlements` as const
-function transfer(value: unknown): value is Transfer {
-  return record(value) && isId(value.fromParticipantId) && isId(value.toParticipantId) &&
-    value.fromParticipantId!==value.toParticipantId && timestamp(value.amount) && value.amount>0
-}
-type CalculationMetadata = Omit<Calculation,'pairs'|'hasFinalized'>
-
-function calculationMetadata(value: unknown, room: string, viewer?: string): value is CalculationMetadata & Record<string,unknown> {
-  return record(value) && record(value.room) && value.room.id===room && displayName(value.room.name) &&
-    (value.room.currency === undefined || isRoomCurrency(value.room.currency)) &&
-    (value.room.closedAt===null || timestamp(value.room.closedAt)) && isId(value.participantId) &&
-    (!viewer || value.participantId===viewer) && timestamp(value.revision) &&
-    (value.rosterVersion===undefined || timestamp(value.rosterVersion)) && typeof value.pendingInvolvement==='boolean'
-}
-
-function calculation(value: unknown, room: string, viewer?: string): value is Calculation {
-  return calculationMetadata(value,room,viewer) && typeof value.hasFinalized==='boolean' &&
-    Array.isArray(value.pairs) && value.pairs.every((pair:unknown) => {
-      if (!record(pair) || !record(pair.peer) || !isId(pair.peer.id) || pair.peer.id===value.participantId ||
-        !displayName(pair.peer.name) || !timestamp(pair.outgoing) || !timestamp(pair.incoming) ||
-        !Array.isArray(pair.contributions)) return false
-      let balance=0n
-      const ids=new Set<string>()
-      for (const entry of pair.contributions) {
-        if (!record(entry) || !isId(entry.id) || ids.has(entry.id) || typeof entry.description!=='string' ||
-          !isAllocationPolicy(entry.allocationPolicy) || (entry.direction!=='incoming' && entry.direction!=='outgoing') ||
-          !timestamp(entry.amount) || entry.amount===0) return false
-        ids.add(entry.id)
-        balance+=BigInt(entry.amount)*(entry.direction==='outgoing'?1n:-1n)
-      }
-      return BigInt(pair.outgoing)===(balance>0n?balance:0n) && BigInt(pair.incoming)===(balance<0n?-balance:0n)
-    }) && new Set(value.pairs.map(({peer})=>peer.id)).size===value.pairs.length
-}
-export function knownCalculation(cached: Calculation | undefined, room: string, viewer?: string) {
-  return calculation(cached, room, viewer) && cached.rosterVersion !== undefined
-    ? '&knownCalculation=' + encodeURIComponent(calculationCacheKey(cached.participantId, cached.revision, cached.rosterVersion))
-    : ''
-}
-
-export function parseCalculation(value: unknown, room: string, viewer?: string, cached?: Calculation): Calculation | undefined {
-  if (calculation(value, room, viewer)) return value
-  if (cached && calculationMetadata(value, room, cached.participantId) && (!viewer || value.participantId === viewer) &&
-      value.pairs === null && value.hasFinalized === null && value.revision === cached.revision &&
-      value.rosterVersion === cached.rosterVersion) {
-    return { ...value, pairs: cached.pairs, hasFinalized: cached.hasFinalized }
-  }
-}
-
-type ExpenseChangeOptions = {
-  guest: string
-  roomId: string
-  id: string
-  expectedRevision: number
-  intent?: RoomIntent
-  impactDigest?: string
-  includeOverview?: boolean
-}
-
-export const api = {
-  expenses: (guest: string, roomId: string, signal?: AbortSignal) =>
-    request(expensesPath(roomId), (value): value is { expenses: RoomExpense[] } =>
-      record(value) && roomExpenses(value.expenses, roomId) && checkAndRememberPolicies(value.expenses), { guest, signal }),
-  expense: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
-    request(expensePath(roomId, id), expenseRecoveryResponse(roomId, id), { guest, signal }),
-  editExpense: ({ guest, roomId, id, fields, expectedRevision, intent, impactDigest, includeOverview = false }:
-    ExpenseChangeOptions & { fields: ExpenseFields }) =>
-    expenseMutation({
-      guest, roomId, id, method: 'PATCH', intent, includeOverview,
-      body: { ...fields, expectedRevision, impactDigest },
-      acceptsReceipt: expenseResponse(roomId, { id }),
-    }),
-  deleteExpense: ({ guest, roomId, id, expectedRevision, intent, impactDigest, includeOverview = false }: ExpenseChangeOptions) =>
-    expenseMutation({
-      guest, roomId, id, method: 'DELETE', intent, includeOverview,
-      body: { expectedRevision, impactDigest },
-      acceptsReceipt: expenseTombstone(roomId, id),
-    }),
-  pendingSettlement: (guest: string, roomId: string, signal?: AbortSignal) =>
-    request(`${settlementsPath(roomId)}/pending`, (value): value is { expenses: RoomExpense[] } =>
-      record(value) && roomExpenses(value.expenses, roomId) &&
-      value.expenses.every(({ deletedAt, settlementRoundId }) => deletedAt === null && settlementRoundId === null) &&
-      checkAndRememberPolicies(value.expenses), { guest, signal }),
-  previewSettlement: (guest: string, roomId: string, selection: readonly SettlementSelection[], signal?: AbortSignal, intent?: RoomIntent) =>
-    request(`${settlementsPath(roomId)}/preview`, (value): value is SettlementPreview =>
-      record(value) && settlementSelection(value.selection) && sameSettlementSelection(selection, value.selection) &&
-      balances(value.balances) && (value.departedNames === undefined ||
-        Array.isArray(value.departedNames) && value.departedNames.every(displayName)), { guest, signal, intent, method: 'POST', body: { selection } }),
-  finalizeSettlement: (guest: string, roomId: string, selection: readonly SettlementSelection[], participantId: string, intent?: RoomIntent, confirmDeparted?: true) =>
-    request(settlementsPath(roomId), (value): value is { round: SettlementRound } =>
-      record(value) && settlementRound(value.round, roomId) && value.round.expenseCount === selection.length &&
-      value.round.finalizedByParticipantId === participantId, { guest, intent, method: 'POST', body: { selection, confirmed: true, confirmDeparted } }),
-  settlementRounds: (guest: string, roomId: string, signal?: AbortSignal) =>
-    request(settlementsPath(roomId), (value): value is { rounds: SettlementRound[] } =>
-      record(value) && Array.isArray(value.rounds) && value.rounds.length <= 150 &&
-      value.rounds.every((round) => settlementRound(round, roomId)) &&
-      new Set(value.rounds.map(({ id }) => id)).size === value.rounds.length &&
-      value.rounds.every((round, index, list) => index === 0 || list[index - 1].sequence < round.sequence), { guest, signal }),
-  settlementRound: (guest: string, roomId: string, id: string, signal?: AbortSignal) =>
-    request(`${settlementsPath(roomId)}/${encodeURIComponent(id)}`, (value): value is SettlementDetail =>
-      settlementDetail(value, roomId, id), { guest, signal }),
-  calculation: async (guest: string, room: string, signal?: AbortSignal, viewer?: string, cached?: Calculation): Promise<Calculation> => {
-    const hint = knownCalculation(cached, room, viewer)
-    const response = await request(`/api/rooms/${encodeURIComponent(room)}/calculations${hint ? '?' + hint.slice(1) : ''}`,
-      record, { guest, signal })
-    const next = parseCalculation(response, room, viewer, hint ? cached : undefined)
-    if (!next) throw new ApiError(502, 'invalid_response')
-    return next
-  },
-}
 export function isAmbiguousWrite(error: unknown) {
   return error instanceof ApiError && (error.status === 0 || error.status >= 500 ||
     error.code === 'invalid_response' || error.code === 'invalid_financial_protocol')

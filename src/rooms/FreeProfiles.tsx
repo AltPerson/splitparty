@@ -9,7 +9,7 @@ import { useApiCopy, useCopy, useLanguage } from '../language'
 import { ParticipantNameField } from '../participant-name-field'
 import { Icon, Sheet } from '../ui'
 import { renameProfile } from './api/free-profiles'
-import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from './participant-addition'
+import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from './api/participant-addition'
 
 type Refresh = () => Promise<RoomDetails>
 type ProfileWrite = {

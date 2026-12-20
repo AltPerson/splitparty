@@ -8,8 +8,8 @@ import { privateHeaders } from './http-security'
 import { cleanupExpiredRooms } from './room-cleanup'
 import { cleanupExpiredCredentials } from './credential-cleanup'
 import { cleanupOrphanGuests } from './guest-cleanup'
-import { handleRoomSync, notifyRoom, notifyRoomAfterResponse, roomSyncRoute } from './room-sync'
-import type { NotificationContext } from './room-sync'
+import { handleRoomSync, notifyRoom, roomSyncRoute } from './room-sync-http'
+import type { NotificationContext } from './room-sync-http'
 
 export { RoomSync } from './room-sync'
 
@@ -33,7 +33,7 @@ export default {
     const syncRoom = roomSyncRoute(url.pathname)
     if (syncRoom !== undefined) return handleRoomSync(request, url, syncRoom, env)
     const result = await dispatch(request, url, env)
-    if (result instanceof Response) return notifyRoomAfterResponse(request, result, env, ctx)
+    if (result instanceof Response) return result
     if (result.roomToNotify) await notifyRoom(result.roomToNotify, env, ctx)
     return result.response
   },

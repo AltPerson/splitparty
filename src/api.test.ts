@@ -1,6 +1,9 @@
+import { checkAndRememberPolicies, deleteExpense, editExpense, pendingExpenses, readExpense, readExpenses } from './expenses/api/expenses'
+import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound } from './expenses/api/settlements'
+import { readCalculation } from './expenses/api/calculations'
 import { readRoomDetails, readRoomOverview } from './rooms/api/room-overview'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, isAmbiguousWrite, localizedInvitationUrl, matchesExpenseBalances, request } from './api'
+import { ApiError, isAmbiguousWrite, localizedInvitationUrl, record, request, type RoomExpense } from './api'
 import { identityApi } from './identity-api'
 import { createExpense } from './expenses/api/create-expense'
 import { issueProfileInvitation, readRoomInvitation } from './rooms/api/room-invitation'
@@ -19,6 +22,32 @@ const second = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('same-origin API', () => {
+  it('keeps financial detail IDs distinct and cancels each in-flight read', async () => {
+    const guest = first
+    const roomId = second
+    const expenseId = 'e27d073c-9faf-40ce-b23d-b8d1e2234381'
+    const roundId = 'f579cb12-07a6-418b-87b2-d2fa902eb94d'
+    const fetch = vi.fn<typeof globalThis.fetch>((_, init) => new Promise<Response>((_, reject) => {
+      const signal = init?.signal
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }))
+    vi.stubGlobal('fetch', fetch)
+
+    for (const [path, read] of [
+      [`expenses/${expenseId}`, (signal: AbortSignal) => readExpense({ guest, roomId, expenseId, signal })],
+      [`settlements/${roundId}`, (signal: AbortSignal) => readSettlementRound({ guest, roomId, roundId, signal })],
+    ] as const) {
+      const controller = new AbortController()
+      const pending = read(controller.signal)
+      expect(fetch).toHaveBeenLastCalledWith(`/api/rooms/${roomId}/${path}`, expect.objectContaining({
+        method: 'GET', headers: expect.objectContaining({ 'X-Expected-Guest-Id': guest }),
+      }))
+      controller.abort()
+      await expect(pending).rejects.toBe(controller.signal.reason)
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('offers departed-participant confirmation only for complete impact data', async () => {
     const entry = {
       participantId: first, displayName: 'Max', payerBefore: second, payerAfter: null,
@@ -29,7 +58,7 @@ describe('same-origin API', () => {
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(refused([entry]))
       .mockResolvedValueOnce(refused([{ ...entry, afterPairs: [{ amount: -1 }] }])))
-    const remove = () => api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 1 })
+    const remove = () => deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 1 })
     await expect(remove()).rejects.toMatchObject({
       code: error.code, impact: { entries: [entry], rosterVersion: 2, digest: error.impactDigest },
     })
@@ -267,18 +296,19 @@ describe('same-origin API', () => {
       // Only external clients use this route. Keep its guest header covered without shipping a UI method.
       () => request('/api/profile-access', (value): value is undefined => value === undefined,
         { guest: first, method: 'DELETE', body: { credentialId: null } }),
-      () => api.expenses(first, second), () => api.expense(first, second, first),
+      () => readExpenses(first, second), () => readExpense({ guest: first, roomId: second, expenseId: first }),
       () => createExpense({
         guest: first, roomId: second,
         attempt: { input: fields, participantId: first, operationId: second, membershipVersion: 0, rosterVersion: 1 },
       }),
-      () => api.editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 }),
-      () => api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 2 }),
-      () => api.pendingSettlement(first, second), () => api.settlementRounds(first, second),
-      () => api.settlementRound(first, second, first),
-      () => api.previewSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }]),
-      () => api.finalizeSettlement(first, second, [{ expenseId: first, expectedRevision: 1 }], first),
-      () => api.calculation(first, second), () => readRoomAllowance(first),
+      () => editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 }),
+      () => deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 2 }),
+      () => request(`/api/rooms/${second}/settlements/pending`, record, { guest: first }),
+      () => request(`/api/rooms/${second}/settlements`, record, { guest: first }),
+      () => readSettlementRound({ guest: first, roomId: second, roundId: first }),
+      () => previewSettlement({ guest: first, roomId: second, selection: [{ expenseId: first, expectedRevision: 1 }] }),
+      () => finalizeSettlement({ guest: first, roomId: second, selection: [{ expenseId: first, expectedRevision: 1 }], participantId: first }),
+      () => readCalculation({ guest: first, room: second }), () => readRoomAllowance(first),
       () => deleteRoom(first, second), () => readDeletionState(first, second),
     ]
     for (const operation of operations) {
@@ -304,9 +334,9 @@ describe('same-origin API', () => {
       .mockResolvedValueOnce(financialResponse({...calculation,participantId:second}))
       .mockResolvedValueOnce(financialResponse({...calculation,pairs:[{...calculation.pairs[0],outgoing:52}]}))
     vi.stubGlobal('fetch',fetch)
-    await expect(api.calculation(first,second,undefined,first)).resolves.toEqual(calculation)
-    await expect(api.calculation(first,second,undefined,first)).rejects.toMatchObject({code:'invalid_response'})
-    await expect(api.calculation(first,second,undefined,first)).rejects.toMatchObject({code:'invalid_response'})
+    await expect(readCalculation({ guest: first, room: second, viewer: first })).resolves.toEqual(calculation)
+    await expect(readCalculation({ guest: first, room: second, viewer: first })).rejects.toMatchObject({code:'invalid_response'})
+    await expect(readCalculation({ guest: first, room: second, viewer: first })).rejects.toMatchObject({code:'invalid_response'})
   })
 
   it('preserves expense revision and lifecycle and rejects wrong room, record or allocation inputs', async () => {
@@ -321,15 +351,15 @@ describe('same-origin API', () => {
       .mockResolvedValueOnce(financialResponse({ expense: tombstone }))
       .mockResolvedValueOnce(financialResponse({ expense: tombstone }))
     vi.stubGlobal('fetch', fetch)
-    await expect(api.editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 })).resolves.toEqual({ expense })
+    await expect(editExpense({ guest: first, roomId: second, id: first, fields, expectedRevision: 2 })).resolves.toEqual({ expense })
     expect(fetch).toHaveBeenLastCalledWith(`/api/rooms/${second}/expenses/${first}`, expect.objectContaining({
       method: 'PATCH', body: JSON.stringify({ ...fields, expectedRevision: 2 }),
     }))
-    await expect(api.expenses(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.expense(first, second, first)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.expense(first, second, first)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 3 })).resolves.toEqual({ expense: tombstone })
-    await expect(api.expense(first, second, first)).resolves.toEqual({ expense: tombstone })
+    await expect(readExpenses(first, second)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpense({ guest: first, roomId: second, expenseId: first })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpense({ guest: first, roomId: second, expenseId: first })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(deleteExpense({ guest: first, roomId: second, id: first, expectedRevision: 3 })).resolves.toEqual({ expense: tombstone })
+    await expect(readExpense({ guest: first, roomId: second, expenseId: first })).resolves.toEqual({ expense: tombstone })
   })
 
   it('requires the exact preview selection and validates immutable round inputs', async () => {
@@ -346,11 +376,11 @@ describe('same-origin API', () => {
       .mockResolvedValueOnce(financialResponse(detail))
       .mockResolvedValueOnce(financialResponse({ ...detail, expenses: [{ ...expense, settlementRoundId: null }] }))
       .mockResolvedValueOnce(financialResponse({ round: { ...round, roomId: second } })))
-    await expect(api.previewSettlement(first, first, selection)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.previewSettlement(first, first, selection)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.settlementRound(first, first, second)).resolves.toEqual(detail)
-    await expect(api.settlementRound(first, first, second)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.finalizeSettlement(first, first, selection, first)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(previewSettlement({ guest: first, roomId: first, selection })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(previewSettlement({ guest: first, roomId: first, selection })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readSettlementRound({ guest: first, roomId: first, roundId: second })).resolves.toEqual(detail)
+    await expect(readSettlementRound({ guest: first, roomId: first, roundId: second })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(finalizeSettlement({ guest: first, roomId: first, selection, participantId: first })).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('fails closed on financial protocol and inconsistent policy, including round details whose amounts still balance', async () => {
@@ -372,20 +402,21 @@ describe('same-origin API', () => {
       .mockResolvedValueOnce(financialResponse({ ...detail, balances: [{ participantId: first, balance: 51 }, { participantId: second, balance: -51 }] }))
       .mockResolvedValueOnce(financialResponse(detail))
     vi.stubGlobal('fetch', fetch)
-    const incompatibility = await api.expenses(first, first).catch((error: unknown) => error)
+    const incompatibility = await readExpenses(first, first).catch((error: unknown) => error)
     expect(incompatibility).toMatchObject({ code: 'invalid_financial_protocol' })
     expect(isAmbiguousWrite(incompatibility)).toBe(true)
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect((await api.expenses(first, first)).expenses[0]).toEqual(expense)
+    expect((await readExpenses(first, first)).expenses[0]).toEqual(expense)
     expect(fetch).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
       headers: expect.objectContaining({ 'X-SplitParty-Finance': 'expense-allocation-v4' }),
     }))
-    await expect(api.pendingSettlement(first, first)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.expenses(first, first)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.expense(first, first, id)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.settlementRound(first, first, second)).rejects.toMatchObject({ code: 'invalid_response' })
-    await expect(api.settlementRound(first, first, second)).rejects.toMatchObject({ code: 'invalid_response' })
-    const accepted = await api.settlementRound(first, first, second)
+    await expect(request(`/api/rooms/${first}/settlements/pending`, (value): value is { expenses: RoomExpense[] } =>
+      record(value) && pendingExpenses(value.expenses, first) && checkAndRememberPolicies(value.expenses), { guest: first })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpenses(first, first)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readExpense({ guest: first, roomId: first, expenseId: id })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readSettlementRound({ guest: first, roomId: first, roundId: second })).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(readSettlementRound({ guest: first, roomId: first, roundId: second })).rejects.toMatchObject({ code: 'invalid_response' })
+    const accepted = await readSettlementRound({ guest: first, roomId: first, roundId: second })
     expect(matchesExpenseBalances(accepted.expenses, [...exact].reverse())).toBe(true)
     expect(matchesExpenseBalances(accepted.expenses, [{ participantId: first, balance: 51 }, { participantId: second, balance: -51 }])).toBe(false)
   })
