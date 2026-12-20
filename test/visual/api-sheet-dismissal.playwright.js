@@ -1,26 +1,13 @@
 // Real keyboard activation during the exit animation, against disposable local rooms.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders, roomFixture) => {
-  const { base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, waitForRequestStage, close } = roomFixture(page, financeHeaders)
+  const { base, check, role, activateDuringExit, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, waitForRequestStage, close } = roomFixture(page, financeHeaders)
   const button = (scope, name) => role(scope, 'button', name)
   const nameField = dialog => role(dialog, 'textbox', 'Ім’я або нікнейм')
   const writes = []
 
   async function dismiss(tab, dialog, control) {
-    await control.focus()
-    await control.evaluate(node => {
-      globalThis.enterDuringExit = false
-      node.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return
-        const sheet = node.closest('dialog')
-        globalThis.enterDuringExit = sheet.matches('[open].closing') &&
-          sheet.getAnimations().some(animation => animation.playState === 'running')
-      })
-    })
-    await tab.keyboard.press('Escape')
-    await tab.keyboard.press('Enter')
-    await dialog.waitFor({ state: 'detached' })
-    check(await tab.evaluate(() => globalThis.enterDuringExit), 'Enter reached the focused control during animated exit')
+    await activateDuringExit(tab, dialog, control)
     if (writes.length) throw new Error('Dismissed controls must not send any write')
   }
 
