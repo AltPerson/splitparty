@@ -1,17 +1,12 @@
 // Build with VITE_LANGUAGE_PREVIEW=1. Run against a disposable local Worker/D1/DO.
 import assert from 'node:assert/strict'
 import console from 'node:console'
-import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
-import { startRuntime, require } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
-const runtime = await startRuntime()
-const { origin, db } = runtime
 const release = Promise.withResolvers()
 
-try {
+await runBrowser(async (browser, { origin, db }) => {
   const owner = await browser.newContext()
   const guest = await browser.newContext({ locale: 'en-US', reducedMotion: 'reduce', viewport: { width: 390, height: 844 } })
   const post = async (context, path, data, status = 201) => {
@@ -25,8 +20,6 @@ try {
   await post(guest, '/api/invitations/join', { token: invitationUrl.split('#')[1], displayName: 'Peer' })
   const page = await guest.newPage()
   page.setDefaultTimeout(8000)
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
   const path = '/api/rooms/' + room.id
   const button = name => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
@@ -91,10 +84,5 @@ try {
   const totals = await db.prepare(`SELECT expense_additions, count(*) AS purchases, sum(amount) AS amount
     FROM rooms JOIN expenses ON expenses.room_id=rooms.id WHERE rooms.id=? GROUP BY rooms.id`).bind(room.id).first()
   assert.deepEqual(totals, { expense_additions: 1, purchases: 1, amount: 1500 })
-  assert.deepEqual(errors, [])
   console.log('PASS delayed leave after rejoin preserves the new purchase across reload and retry')
-} finally {
-  release.resolve()
-  await browser.close()
-  await runtime.close()
-}
+}).finally(() => release.resolve())

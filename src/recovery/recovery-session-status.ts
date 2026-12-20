@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ApiError } from './api'
-import { identityApi } from './identity-api'
-import { guestSession } from './guest-session'
-import type { AccessCredential } from './identity-api'
-import type { AccessState } from '../domain/profile-access'
+import { ApiError } from '../api'
+import { identityApi } from '../identity-api'
+import { guestSession } from '../guest-session'
+import type { AccessCredential } from '../identity-api'
+import type { AccessState } from '../../domain/profile-access'
 
 const interval = 5_000
 const minimumWakeSpacing = 1_000

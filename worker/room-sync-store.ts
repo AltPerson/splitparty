@@ -2,8 +2,8 @@ import { activeSession, sessionExpiry } from './retention-policy'
 
 export const roomSubscriberLimit = 30
 
-export type RoomSyncState = { revision: number; expiresAt: number }
-export type RoomSubscriber = { hash: string; guestId: string }
+type RoomSyncState = { revision: number; expiresAt: number }
+type RoomSubscriber = { hash: string; guestId: string }
 export type AuthorizedRoomSubscriber = RoomSubscriber & { expiresAt: number }
 
 // Internal reconciliation reads never renew sessions or extend a room's life.

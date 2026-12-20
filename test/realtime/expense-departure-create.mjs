@@ -3,21 +3,18 @@ import assert from 'node:assert/strict'
 import console from 'node:console'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { require, startRuntime } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
-const { origin, db, close } = await startRuntime(process.argv[2] ? resolve(process.argv[2]) : undefined)
+async function draft(browser, runtime, description) {
+  const { origin, db } = runtime
+  async function call(context, path, data, method = 'POST') {
+    const response = await context.request.fetch(origin + path, {
+      method, headers: { Origin: origin }, data,
+    })
+    assert.ok(response.ok(), path + ' ' + response.status())
+    return response.json()
+  }
 
-async function call(context, path, data, method = 'POST') {
-  const response = await context.request.fetch(origin + path, {
-    method, headers: { Origin: origin }, data,
-  })
-  assert.ok(response.ok(), path + ' ' + response.status())
-  return response.json()
-}
-
-async function draft(description) {
   const owner = await browser.newContext({ locale: 'uk-UA', viewport: { width: 320, height: 720 },
     hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
   const peer = await browser.newContext()
@@ -32,9 +29,7 @@ async function draft(description) {
 
   const page = await owner.newPage()
   page.setDefaultTimeout(8000)
-  const errors = []
   let posts = 0
-  page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => {
     if (request.method() === 'POST' && request.url() === origin + path + '/expenses') posts++
   })
@@ -90,7 +85,6 @@ async function draft(description) {
       FROM expenses WHERE room_id = ?`).bind(room.id).all()
     assert.deepEqual(results, [{ description, amount: 90000, payer_id: payerId,
       consumer_ids: JSON.stringify(consumerIds.sort()), allocation_policy: 'payer_remainder_v1' }])
-    assert.deepEqual(errors, [])
     await Promise.all(contexts.map(context => context.close()))
     console.log('PASS', description)
   }
@@ -113,8 +107,8 @@ async function draft(description) {
     restorePeer, active, chooseConsumers, choosePayer, done, radio, checkbox, notice, overview }
 }
 
-try {
-  const consumer = await draft('Consumer / leave')
+await runBrowser(async (browser, runtime) => {
+  const consumer = await draft(browser, runtime, 'Consumer / leave')
   await consumer.depart('leave')
   await consumer.active(2)
   await consumer.blocked()
@@ -128,7 +122,7 @@ try {
   await consumer.review.click()
   await consumer.commit()
 
-  const payer = await draft('Payer only / kick')
+  const payer = await draft(browser, runtime, 'Payer only / kick')
   await payer.button('Прибрати з витрати: Peer').click()
   await payer.choosePayer.click()
   await payer.radio('Peer').check()
@@ -146,7 +140,7 @@ try {
   await payer.done.click()
   await payer.commit(payer.thirdId)
 
-  const both = await draft('Payer and consumer / leave')
+  const both = await draft(browser, runtime, 'Payer and consumer / leave')
   await both.choosePayer.click()
   await both.radio('Peer').check()
   await both.done.click()
@@ -168,7 +162,7 @@ try {
   await both.review.click()
   await both.commit(both.thirdId)
 
-  const last = await draft('Last consumer / kick')
+  const last = await draft(browser, runtime, 'Last consumer / kick')
   await last.button('Прибрати з витрати: Я').click()
   await last.button('Прибрати з витрати: Third').click()
   await last.chooseConsumers.click()
@@ -188,7 +182,7 @@ try {
   await last.review.click()
   await last.commit(last.ownerId, [last.thirdId])
 
-  const repeated = await draft('Failed read and consecutive departures')
+  const repeated = await draft(browser, runtime, 'Failed read and consecutive departures')
   const release = Promise.withResolvers()
   let reads = 0
   await repeated.page.route(repeated.overview + '*', async route => {
@@ -220,7 +214,4 @@ try {
   await repeated.blocked()
   await repeated.review.click()
   await repeated.commit(repeated.ownerId, [repeated.ownerId])
-} finally {
-  await browser.close()
-  await close()
-}
+}, { assets: process.argv[2] ? resolve(process.argv[2]) : undefined })

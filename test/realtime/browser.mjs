@@ -1,23 +1,17 @@
 // Rendered-browser acceptance against disposable local Worker/D1/DO only.
 // Build first. Optional external Playwright: SPLITPARTY_PLAYWRIGHT_PACKAGE=<package directory>.
 // Installed Edge: SPLITPARTY_BROWSER_CHANNEL=msedge; headed: SPLITPARTY_HEADED=1.
-// SPLITPARTY_MANUAL=1 keeps the headed browser and disposable server open after smoke.
-// This runner does not replace manual native-window focus/hidden-tab acceptance.
+// Use focus.mjs for native window and hidden-tab acceptance.
 import assert from 'node:assert/strict'
 import { setTimeout as pause } from 'node:timers/promises'
 import { writeFileSync } from 'node:fs'
 import { URL } from 'node:url'
-import { createInterface } from 'node:readline/promises'
 import process from 'node:process'
 import console from 'node:console'
-import { financeHeaders, startRuntime, require } from './runtime.mjs'
+import { financeHeaders } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ headless: process.env.SPLITPARTY_HEADED !== '1' && process.env.SPLITPARTY_MANUAL !== '1',
-  ...(process.env.SPLITPARTY_BROWSER_CHANNEL ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {}),
-  ...(process.env.SPLITPARTY_BROWSER_EXECUTABLE ? { executablePath: process.env.SPLITPARTY_BROWSER_EXECUTABLE } : {}) })
-let runtime
-const checks = [], errors = []
+const checks = []
 const settlementRefreshCosts = []
 
 async function until(predicate, label, timeout = 10_000) {
@@ -25,25 +19,38 @@ async function until(predicate, label, timeout = 10_000) {
   do { if (await predicate()) return; await pause(30) } while (Date.now() < deadline)
   throw new Error('Timed out: ' + label)
 }
-async function call(actor, path, method = 'GET', data, extra = {}) {
-  const response = await actor.context.request.fetch(runtime.origin + path, { method,
-    headers: { Origin: runtime.origin, ...financeHeaders(method, path),
-      ...(actor.id ? { 'X-Expected-Guest-Id': actor.id } : {}), ...extra },
-    ...(data !== undefined ? { data } : {}) })
-  const text = await response.text()
-  assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + text)
-  return text ? JSON.parse(text) : null
-}
-async function actor() {
-  const actor = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
-  actor.id = (await call(actor, '/api/session', 'POST')).guestId
-  return actor
-}
-const text = page => page.locator('body').textContent()
-const has = async (page, value) => (await text(page)).includes(value)
+const report = await runBrowser(async (browser, runtime) => {
+  async function call(actor, path, method = 'GET', data, extra = {}) {
+    const response = await actor.context.request.fetch(runtime.origin + path, { method,
+      headers: { Origin: runtime.origin, ...financeHeaders(method, path),
+        ...(actor.id ? { 'X-Expected-Guest-Id': actor.id } : {}), ...extra },
+      ...(data !== undefined ? { data } : {}) })
+    const text = await response.text()
+    assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + text)
+    return text ? JSON.parse(text) : null
+  }
+  async function actor(viewport, mobile = false) {
+    const context = await browser.newContext({
+      locale: 'uk-UA', reducedMotion: 'reduce', viewport, isMobile: mobile, hasTouch: mobile,
+    })
+    const actor = { context }
+    actor.id = (await call(actor, '/api/session', 'POST')).guestId
+    return actor
+  }
+  async function assertViewport(page, expected, touch = false) {
+    assert.deepEqual(page.viewportSize(), expected)
+    const actual = await page.evaluate(() => ({
+      width: globalThis.innerWidth, height: globalThis.innerHeight,
+      touchPoints: globalThis.navigator.maxTouchPoints,
+    }))
+    assert.equal(actual.width, expected.width)
+    assert.equal(actual.height, expected.height)
+    if (touch) assert.ok(actual.touchPoints > 0, 'Mobile scenario needs touch input')
+    checks.push(`Viewport ${actual.width}×${actual.height}, touch points: ${actual.touchPoints}`)
+  }
+  const text = page => page.locator('body').textContent()
+  const has = async (page, value) => (await text(page)).includes(value)
 
-try {
-  runtime = await startRuntime()
   const owner = await actor(), member = await actor()
   const created = await call(owner, '/api/rooms', 'POST', { name: 'Browser live smoke', displayName: 'Owner' })
   const room = created.room.id, path = '/api/rooms/' + room
@@ -51,9 +58,8 @@ try {
   const a = await owner.context.newPage(), b = await member.context.newPage()
   const ready = [0, 0], writes = []
   for (const [i, page] of [a, b].entries()) {
-    page.on('pageerror', error => errors.push(error.message))
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-      if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready[i]++
+      if (runtime.parseFrame(payload)?.type === 'ready') ready[i]++
     }))
   }
   b.on('request', request => { if (request.method() !== 'GET' && new URL(request.url()).pathname !== path + '/settlements/preview') writes.push({ url: request.url(), method: request.method() }) })
@@ -337,7 +343,9 @@ try {
   await until(async () => !await has(b,'Final draft') && !await has(b,'Browser live smoke') &&
     (await b.locator('dialog[open]').count()) === 0,'deletion clears open draft and room')
   checks.push('room deletion closes stale views')
-  const returningHost = await actor(), returningGuest = await actor()
+  const wide = { width: 900, height: 800 }
+  const narrow = { width: 320, height: 800 }
+  const returningHost = await actor(wide), returningGuest = await actor(narrow)
   const returningRoom = await call(returningHost, '/api/rooms', 'POST', { name: 'Return fixture', displayName: 'Returning host' })
   const returningPath = '/api/rooms/' + returningRoom.room.id
   const returningToken = returningRoom.invitationUrl.split('#')[1]
@@ -349,8 +357,9 @@ try {
   const { expense: returningExpense } = await call(returningHost, returningPath + '/expenses', 'POST', {
     description: 'Shared lunch', amount: 20000, payerId: hostDetail.participantId, consumerIds: [hostDetail.participantId, participantId],
   }, returningIntent)
-  const hostPage = await returningHost.context.newPage({ viewport: { width: 900, height: 800 } })
+  const hostPage = await returningHost.context.newPage()
   await hostPage.goto(runtime.origin + '/rooms/' + returningRoom.room.id)
+  await assertViewport(hostPage, wide)
   const actions = hostPage.getByRole('group', { name: 'Учасники кімнати' })
   const invite = actions.getByRole('button', { name: 'Запросити друзів' })
   await actions.getByRole('button', { name: /^Люди,/ }).waitFor()
@@ -361,8 +370,9 @@ try {
   await hostPage.getByRole('button', { name: /^Люди,/ }).click()
   assert.equal(await hostPage.getByRole('button',{name:'Додати людину'}).count(),0)
   await hostPage.getByRole('button', { name: 'Запросити · Late guest' }).waitFor()
-  const memberPage = await returningGuest.context.newPage({ viewport: { width: 320, height: 800 } })
+  const memberPage = await returningGuest.context.newPage()
   await memberPage.goto(runtime.origin + '/rooms/' + returningRoom.room.id)
+  await assertViewport(memberPage, narrow)
   await memberPage.getByRole('button', { name: /^Люди,/ }).click()
   await memberPage.getByRole('button', { name: 'Запросити · Late guest' }).click()
   const profileDialog = memberPage.getByRole('dialog', { name: 'Одноразове запрошення' })
@@ -375,9 +385,10 @@ try {
   assert.ok(qrBounds && qrBounds.width > 0 && qrBounds.width === qrBounds.height)
   const personalLink = await link.textContent()
   assert.ok(await profileDialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
-  const lateGuest = await actor()
-  const latePage = await lateGuest.context.newPage({ viewport: { width: 320, height: 800 } })
+  const lateGuest = await actor(narrow)
+  const latePage = await lateGuest.context.newPage()
   await latePage.goto(runtime.origin)
+  await assertViewport(latePage, narrow)
   const code = latePage.getByLabel('Є код кімнати?')
   const enter = latePage.getByRole('button', { name: 'Приєднатися до кімнати', exact: true })
   await code.fill(returningRoom.joinCode)
@@ -417,8 +428,9 @@ try {
   const another = await call(anotherHost, '/api/rooms', 'POST', { name: 'Another room', displayName: 'Another host' })
   await call(returningGuest, '/api/invitations/join', 'POST',
     { token: another.invitationUrl.split('#')[1], displayName: 'Returning guest' })
-  const guestPage = await returningGuest.context.newPage({ viewport: { width: 320, height: 800 } })
+  const guestPage = await returningGuest.context.newPage()
   await guestPage.goto(runtime.origin + '/')
+  await assertViewport(guestPage, narrow)
   await guestPage.getByRole('region', { name: 'Мої кімнати' }).getByText('Another room', { exact: true }).waitFor()
   const former = guestPage.getByRole('region', { name: 'Розрахунки з попередніх кімнат' })
   await former.getByText('Return fixture', { exact: true }).waitFor()
@@ -453,13 +465,15 @@ try {
   const activeMemberships = (await call(returningGuest, '/api/rooms')).rooms
   assert.deepEqual(new Set(activeMemberships.map(room => room.id)), new Set([another.room.id, returningRoom.room.id]))
   checks.push('a guest joins another room, sees their old balance and restores the same profile')
-  const safetyHost = await actor(), safetyMember = await actor()
+  const mobile = { width: 390, height: 820 }
+  const safetyHost = await actor(), safetyMember = await actor(mobile, true)
   const safetyRoom = await call(safetyHost, '/api/rooms', 'POST', { name: 'Draft safety', displayName: 'Safety host' })
   const safetyPath = '/api/rooms/' + safetyRoom.room.id
   const safetyGuest = await call(safetyMember, '/api/invitations/join', 'POST',
     { token: safetyRoom.invitationUrl.split('#')[1], displayName: 'Safety member' })
-  const safetyPage = await safetyMember.context.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true, isMobile: true })
+  const safetyPage = await safetyMember.context.newPage()
   await safetyPage.goto(runtime.origin + '/rooms/' + safetyRoom.room.id)
+  await assertViewport(safetyPage, mobile, true)
   const safetyDialog = safetyPage.getByRole('dialog', { name: 'Додати витрату' })
   const safetySave = safetyDialog.getByRole('button', { name: 'Зберегти витрату' })
   const safetyPosts = () => runtime.requests.filter(request => request.method === 'POST' && request.path === safetyPath + '/expenses').length
@@ -518,21 +532,8 @@ try {
   await runtime.control(expiryId,'repair')
   await until(async () => !await has(expiryPage,'Expiry browser fixture'),'expired room disappears after repair')
   checks.push('accelerated expiry clears the visible room')
-  assert.deepEqual(errors, [], 'Unhandled browser errors')
-  const result = { result: 'PASS', origin: runtime.origin, migrations: runtime.migrations, checks, settlementRefreshCosts,
+  return { result: 'PASS', origin: runtime.origin, migrations: runtime.migrations, checks, settlementRefreshCosts,
     notTested: ['native two-window focus with unchanged visibility', 'native hidden-tab lifecycle', 'hosted CSP and Cloudflare quotas'] }
-  if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(result, null, 2) + '\n')
-  console.log(JSON.stringify(result, null, 2))
-  if (process.env.SPLITPARTY_MANUAL === '1') {
-    const landing = await (await browser.newContext({ locale: 'uk-UA' })).newPage()
-    await landing.goto(runtime.origin)
-    console.log('Local manual fixture: ' + runtime.origin + '. Keep the new landing window visible (4/5).')
-    console.log('In the Member window, return home and create one room. Click back into the landing window: expect 3/5 without reload.')
-    console.log('Check hidden-tab WebSocket close/reopen in DevTools separately; these manual checks are not included in PASS above.')
-    const prompt = createInterface({ input: process.stdin, output: process.stdout })
-    try { await prompt.question('Press Enter to close the local test fixture. ') } finally { prompt.close() }
-  }
-} finally {
-  await browser.close()
-  await runtime?.close()
-}
+})
+if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
+console.log(JSON.stringify(report, null, 2))

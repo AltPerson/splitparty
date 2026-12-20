@@ -6,13 +6,17 @@ import { request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { trackLaunches } from '../ownership.mjs'
+import { withCleanup } from './runner.mjs'
+import { createMiniflare } from '../miniflare.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(new URL('../../package.json', import.meta.url))
 const migrationDirectory = join(root, 'migrations')
 const migrationNames = readdirSync(migrationDirectory).filter(name => name.endsWith('.sql')).sort()
 
-export async function createDirectRuntime(storage) {
+export async function createDirectRuntime(storage, signal) {
   const { Miniflare, convertV4MiniflareOptions, CoreHeaders } = require('miniflare')
   const { unstable_splitSqlQuery } = require('wrangler')
   const { build } = require('esbuild')
@@ -37,7 +41,15 @@ export async function createDirectRuntime(storage) {
       })),
     }],
   })
-  const mf = new Miniflare(options())
+  signal?.throwIfAborted()
+  const owned = trackLaunches()
+  let mf
+  try {
+    mf = owned.run(() => signal ? createMiniflare(Miniflare, options()) : new Miniflare(options()))
+  } catch (error) {
+    owned.unsubscribe()
+    throw error
+  }
   const database = () => mf.getD1Database('DB', config.name)
   let appliedOnce = false
 
@@ -58,6 +70,7 @@ export async function createDirectRuntime(storage) {
       const applied = new Set(before)
       const pending = migrationNames.filter(name => !applied.has(name))
       for (const name of pending) {
+        signal?.throwIfAborted()
         const sql = unstable_splitSqlQuery(readFileSync(join(migrationDirectory, name), 'utf8'))
         await db.batch([...sql.map(statement => db.prepare(statement)),
           db.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(name)])
@@ -72,7 +85,8 @@ export async function createDirectRuntime(storage) {
     },
     async start(vars) {
       // Same persistence root and binding identities keep D1 across protocol/var restarts.
-      await mf.setOptions(options(vars))
+      signal?.throwIfAborted()
+      await owned.run(() => mf.setOptions(options(vars)))
     },
     async dispatchFetch(url, init) {
       if ((init.method !== 'GET' && init.method !== 'HEAD') || init.body === undefined) {
@@ -99,6 +113,24 @@ export async function createDirectRuntime(storage) {
         request.end(init.body)
       })
     },
-    dispose: () => mf.dispose(),
+    dispose(removeStorage) {
+      return withCleanup(async () => {
+        // setOptions may be waiting on a stopped replacement workerd. Free it
+        // before the outer teardown deadline, then await the same disposal.
+        const disposed = mf.dispose()
+        const forced = await Promise.race([disposed.then(() => false), delay(5000, true, { ref: false })])
+        if (forced) {
+          await owned.stopRemaining({ childrenOnly: true })
+          await disposed
+        }
+        return forced
+      }, async () => {
+        owned.unsubscribe()
+        // A broken startup pipe can reject dispose. Only release storage after
+        // the last owned child and listener have actually stopped.
+        await owned.stopRemaining()
+        await removeStorage?.()
+      })
+    },
   }
 }

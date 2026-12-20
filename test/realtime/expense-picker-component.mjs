@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { require, source } from './runtime.mjs'
+import { closeResources, require, source } from './runtime.mjs'
 
 export async function verifyPickerCommitOrder(browser, origin) {
   const { build } = require('esbuild')
@@ -7,12 +7,12 @@ export async function verifyPickerCommitOrder(browser, origin) {
     stdin: { resolveDir: source, loader: 'tsx', contents: `
       import { useState } from 'react'
       import { createRoot } from 'react-dom/client'
-      import { ExpenseForm } from './src/expenses'
-      import { NotificationProvider } from './src/notifications'
+      import { ExpenseForm } from './src/expenses/Expenses'
+      import { NotificationProvider } from './src/notifications/NotificationProvider'
 
-      const viewer = { id: 'me', name: 'Me', claimed: true, role: 'У кімнаті' }
-      const other = { id: 'other', name: 'Other', claimed: true, role: 'У кімнаті' }
-      const added = { id: 'added', name: 'New profile', claimed: false, role: 'Вільний профіль' }
+      const viewer = { id: 'me', displayName: 'Me', claimed: true }
+      const other = { id: 'other', displayName: 'Other', claimed: true }
+      const added = { id: 'added', displayName: 'New profile', claimed: false }
 
       function Fixture() {
         const [roster, setRoster] = useState([viewer, other])
@@ -31,6 +31,7 @@ export async function verifyPickerCommitOrder(browser, origin) {
     loader: { '.webp': 'dataurl', '.svg': 'dataurl' },
   })
   const page = await browser.newPage({ reducedMotion: 'reduce' })
+  let failure
   try {
     const fixture = origin + '/__test-expense-picker'
     await page.route(fixture, route => route.fulfill({
@@ -66,7 +67,9 @@ export async function verifyPickerCommitOrder(browser, origin) {
         consumerIds: payer ? ['me', 'other'] : ['me', 'other', 'added'],
       })
     }
+  } catch (error) {
+    failure = error
   } finally {
-    await page.close()
+    await closeResources({ page: () => page.close() }, failure)
   }
 }

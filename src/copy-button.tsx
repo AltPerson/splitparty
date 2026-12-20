@@ -1,6 +1,6 @@
 import { useCopy } from './language'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useNotifications } from './notifications'
+import { useNotifications } from './notifications/NotificationProvider'
 import { Icon } from './ui'
 import type { IconName } from './ui'
 
@@ -23,7 +23,7 @@ export function CopyButton({ value, label, target, guest, expiresAt, primary, ic
     copying.current = false
     setPending(false)
     return () => {
-      version.current++
+      version.current += 1
       window.clearTimeout(timer.current)
       timer.current = undefined
     }

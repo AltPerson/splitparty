@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import console from 'node:console'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import process from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
 import { financialProtocolHeader } from '../../domain/financial-protocol.ts'
 
@@ -50,7 +48,7 @@ function legacyUsageSql(count, tokenHash) {
   `
 }
 
-export function prepareAllocationUpgrade(directory) {
+export async function prepareAllocationUpgrade(directory, runWrangler) {
   const work = join(directory, 'upgrade-fixture')
   const migrations = join(work, 'migrations')
   const config = join(work, 'wrangler.json')
@@ -61,24 +59,21 @@ export function prepareAllocationUpgrade(directory) {
     d1_databases: [{ binding: 'DB', database_name: 'splitparty-identity',
       database_id: '00000000-0000-4000-8000-000000000003', migrations_dir: './migrations', remote: false }],
   }))
-  function wrangler(args) {
-    const result = spawnSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1',
-      ...args, '--config', config, '--local', '--persist-to', directory], {
-      cwd: repository, encoding: 'utf8', timeout: process.platform === 'win32' ? 120_000 : 45_000, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
-    })
-    assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr)
-    return result.stdout
-  }
+  const wrangler = args => runWrangler(['d1', ...args, '--config', config, '--local', '--persist-to', directory])
   const baseline = readdirSync(join(repository, 'migrations')).filter((name) => /^000[1-7]_.*\.sql$/.test(name)).sort()
   assert.equal(baseline.length, 7)
-  function apply(names) {
+  async function apply(names) {
     for (const name of names) copyFileSync(join(repository, 'migrations', name), join(migrations, name))
     return wrangler(['migrations', 'apply', 'DB'])
   }
-  const execute = (sql) => JSON.parse(wrangler(['execute', 'DB', '--json', '--command', sql]))
+  async function execute(sql) {
+    const statements = JSON.parse(await wrangler(['execute', 'DB', '--json', '--command', sql]))
+    return statements.map(({ results }) => results)
+  }
+  const select = async sql => (await execute(sql))[0]
   const hash = (token) => createHash('sha256').update(token).digest('hex')
-  apply(baseline.slice(0, 3))
-  execute(`
+  await apply(baseline.slice(0, 3))
+  await execute(`
     INSERT INTO guests VALUES ('${adaGuest}',1), ('${benGuest}',1);
     INSERT INTO guest_sessions VALUES
       ('${hash(adaToken)}','${adaGuest}',unixepoch(),unixepoch()+86400,unixepoch()+86400,NULL),
@@ -93,8 +88,8 @@ export function prepareAllocationUpgrade(directory) {
         '${closedOwner}','${closedOwner}',1,1,1);
     UPDATE rooms SET closed_at=unixepoch()-50 WHERE id='${closedRoom}';
   `)
-  apply(baseline.slice(3, 5))
-  execute(`
+  await apply(baseline.slice(3, 5))
+  await execute(`
     INSERT INTO rooms VALUES ('${room}','${benGuest}','Rounding upgrade fixture',1,NULL);
     INSERT INTO participants VALUES
       ('${ada}','${room}','${adaGuest}','Ада','ада',1,1),
@@ -116,49 +111,49 @@ export function prepareAllocationUpgrade(directory) {
   const legacyHistory = () => execute(`
     SELECT * FROM payments WHERE id='${legacyCancelled}';
     SELECT * FROM payment_audit WHERE payment_id='${legacyCancelled}' ORDER BY action;
-  `).map(({ results }) => results)
-  const [[legacyPayment], legacyAudit] = legacyHistory()
+  `)
+  const [[legacyPayment], legacyAudit] = await legacyHistory()
   assert.equal(legacyPayment.cancelled_at, 4)
   assert.deepEqual(legacyAudit.map(({ action, occurred_at }) => [action, occurred_at]), [
     ['payment_cancelled', 4], ['payment_recorded', 3],
   ])
   const expectedLegacyHistory = [[{ ...legacyPayment, settlement_model: 'legacy_global' }], legacyAudit]
-  apply(baseline.slice(5))
-  assert.deepEqual(legacyHistory(), expectedLegacyHistory)
-  execute(`
+  await apply(baseline.slice(5))
+  assert.deepEqual(await legacyHistory(), expectedLegacyHistory)
+  await execute(`
     INSERT INTO payments (id,room_id,from_participant_id,to_participant_id,amount,actor_guest_id,idempotency_key,balance_version,created_at,settlement_model)
       VALUES ('${cancelled}','${room}','${ada}','${ben}',3334,'${adaGuest}','cancelled-payment',4,5,'bilateral');
     UPDATE payments SET cancelled_at=6 WHERE id='${cancelled}';
     INSERT INTO payments (id,room_id,from_participant_id,to_participant_id,amount,actor_guest_id,idempotency_key,balance_version,created_at,settlement_model)
       VALUES ('${paid}','${room}','${ada}','${ben}',3334,'${adaGuest}','${proofKey}',6,7,'bilateral');
   `)
-  const snapshot = () => execute(rows.map((table) => 'SELECT * FROM ' + table + (table === 'expense_participant_refs' ? ' ORDER BY 1,2,3' : ' ORDER BY 1')).join(';'))
-    .map(({ results }) => results)
-  const before = snapshot()
-  apply(['0008_expense_allocation_policy.sql'])
-  const [expenses, ...after] = snapshot()
+  const snapshot = () => execute(rows.map(table => 'SELECT * FROM ' + table +
+    (table === 'expense_participant_refs' ? ' ORDER BY 1,2,3' : ' ORDER BY 1')).join(';'))
+  const before = await snapshot()
+  await apply(['0008_expense_allocation_policy.sql'])
+  const [expenses, ...after] = await snapshot()
   assert.equal(expenses.length, 4)
   assert.ok(expenses.every(({ allocation_policy }) => allocation_policy === 'legacy_id_v1'))
   assert.deepEqual(expenses.map((expense) => Object.fromEntries(
     Object.entries(expense).filter(([column]) => column !== 'allocation_policy'),
   )), before[0])
   assert.deepEqual(after, before.slice(1))
-  assert.deepEqual(legacyHistory(), expectedLegacyHistory)
-  const beforeAccess = execute('SELECT * FROM recovery_tokens')[0].results
-  apply(['0009_profile_access.sql', '0010_profile_access_cooldown.sql', '0011_profile_access_modes.sql'])
-  assert.deepEqual(execute('SELECT * FROM recovery_tokens')[0].results,
+  assert.deepEqual(await legacyHistory(), expectedLegacyHistory)
+  const beforeAccess = await select('SELECT * FROM recovery_tokens')
+  await apply(['0009_profile_access.sql', '0010_profile_access_cooldown.sql', '0011_profile_access_modes.sql'])
+  assert.deepEqual(await select('SELECT * FROM recovery_tokens'),
     beforeAccess.map((item) => ({ ...item, purpose: 'transfer', credential_id: null, issuer_hash: null, revoked_reason: null })))
-  const beforeLifecycle = snapshot()
-  apply(['0012_room_lifecycle.sql', '0013_settled_room_deletion.sql', '0014_remove_unused_profiles.sql', '0015_room_name_revision.sql'])
-  assert.deepEqual(snapshot(), beforeLifecycle)
-  assert.deepEqual(execute('SELECT DISTINCT name_revision FROM rooms')[0].results, [{ name_revision: 0 }])
-  assert.deepEqual(execute('SELECT DISTINCT membership_state, membership_version, return_granted_by FROM participants')[0].results,
+  const beforeLifecycle = await snapshot()
+  await apply(['0012_room_lifecycle.sql', '0013_settled_room_deletion.sql', '0014_remove_unused_profiles.sql', '0015_room_name_revision.sql'])
+  assert.deepEqual(await snapshot(), beforeLifecycle)
+  assert.deepEqual(await select('SELECT DISTINCT name_revision FROM rooms'), [{ name_revision: 0 }])
+  assert.deepEqual(await select('SELECT DISTINCT membership_state, membership_version, return_granted_by FROM participants'),
     [{ membership_state: 'active', membership_version: 0, return_granted_by: null }])
   // The legacy fixtures are retained by the cutover and still within the new lifetime.
-  execute('UPDATE rooms SET created_at=unixepoch()-100 WHERE closed_at IS NULL')
-  apply(['0016_room_capacity.sql', '0017_payment_pair_index.sql'])
-  assert.deepEqual(execute('PRAGMA foreign_key_check')[0].results, [])
-  execute(`
+  await execute('UPDATE rooms SET created_at=unixepoch()-100 WHERE closed_at IS NULL')
+  await apply(['0016_room_capacity.sql', '0017_payment_pair_index.sql'])
+  assert.deepEqual(await select('PRAGMA foreign_key_check'), [])
+  await execute(`
     INSERT INTO guests VALUES ('${interruptedOwner}',1);
     INSERT INTO rooms(id,organizer_guest_id,name,created_at)
       VALUES ('${interruptedRoom}','${interruptedOwner}','Interrupted expiry',unixepoch());
@@ -167,24 +162,27 @@ export function prepareAllocationUpgrade(directory) {
     UPDATE rooms SET created_at=unixepoch()-86401 WHERE id='${interruptedRoom}';
     INSERT INTO room_cleanup VALUES ('${interruptedRoom}','old-worker',unixepoch()+20,8);
   `)
-  execute([50, 51, 100].map(count => legacyUsageSql(count, hash(String(count).padStart(43, 'C')))).join('\n'))
+  await execute([50, 51, 100].map(count => legacyUsageSql(count, hash(String(count).padStart(43, 'C')))).join('\n'))
   const preserved = ['expenses', 'expense_participant_refs', 'settlement_rounds',
     'settlement_audit', 'room_lifecycle_audit'].map((table) => 'SELECT * FROM ' + table + (table === 'expense_participant_refs' ? ' ORDER BY 1,2,3' : ' ORDER BY 1')).join(';')
-  const currentHistory = () => execute(preserved).map(({results}) => results)
-  const paymentSnapshot = () => execute('SELECT * FROM payments ORDER BY id').map(({results}) => results)
-  const beforeCalculator = currentHistory()
-  const beforePayments = paymentSnapshot()
-  assert.throws(() => apply(['0018_calculator_lifecycle.sql']), /calculator_cutover_requires_no_effective_payments/)
-  assert.deepEqual(paymentSnapshot(), beforePayments)
-  assert.deepEqual(currentHistory(), beforeCalculator)
-  execute(`UPDATE payments SET cancelled_at=8 WHERE id='${paid}'`)
-  apply(readdirSync(join(repository, 'migrations')).filter(name => name.endsWith('.sql') && name > '0018_calculator_lifecycle.sql').sort())
+  const currentHistory = () => execute(preserved)
+  const paymentSnapshot = () => execute('SELECT * FROM payments ORDER BY id')
+  const beforeCalculator = await currentHistory()
+  const beforePayments = await paymentSnapshot()
+  await assert.rejects(() => apply(['0018_calculator_lifecycle.sql']), error => {
+    assert.match((error.cause ?? error).message, /calculator_cutover_requires_no_effective_payments/)
+    return true
+  })
+  assert.deepEqual(await paymentSnapshot(), beforePayments)
+  assert.deepEqual(await currentHistory(), beforeCalculator)
+  await execute(`UPDATE payments SET cancelled_at=8 WHERE id='${paid}'`)
+  await apply(readdirSync(join(repository, 'migrations')).filter(name => name.endsWith('.sql') && name > '0018_calculator_lifecycle.sql').sort())
   const [oldExpenses,...oldHistory] = beforeCalculator
-  assert.deepEqual(currentHistory(),[oldExpenses.map(expense=>({...expense,round_position:null,operation_id:null,operation_hash:null})),...oldHistory])
-  assert.deepEqual(execute('SELECT * FROM room_cleanup')[0].results, [])
-  assert.deepEqual(execute('PRAGMA foreign_key_check')[0].results, [])
-  assert.deepEqual(execute("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('payments','payment_audit','payment_balance_versions')")[0].results, [])
-  assert.match(apply([]), /No migrations to apply/)
+  assert.deepEqual(await currentHistory(),[oldExpenses.map(expense=>({...expense,round_position:null,operation_id:null,operation_hash:null})),...oldHistory])
+  assert.deepEqual(await select('SELECT * FROM room_cleanup'), [])
+  assert.deepEqual(await select('PRAGMA foreign_key_check'), [])
+  assert.deepEqual(await select("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('payments','payment_audit','payment_balance_versions')"), [])
+  assert.match(await apply([]), /No migrations to apply/)
   console.log('Populated calculator migration preserved draft and sealed history, and refused effective legacy payments before changing the schema.')
 }
 

@@ -23,7 +23,7 @@ export interface ParticipantBalance {
   readonly balance: number
 }
 
-export interface ExpenseShare {
+interface ExpenseShare {
   readonly participantId: string
   readonly amount: number
 }

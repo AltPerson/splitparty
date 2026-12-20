@@ -1,9 +1,15 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
+import { createMiniflare } from '../miniflare.mjs'
+import { trackLaunches } from '../ownership.mjs'
+import { isRoomSyncEvent, roomSyncPong } from '../../domain/room-sync.ts'
+import process from 'node:process'
+import console from 'node:console'
 import { createRequire } from 'node:module'
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import { resolve, join, extname, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { setTimeout, clearTimeout } from 'node:timers'
 import { createServer } from 'node:http'
 import { Buffer } from 'node:buffer'
 
@@ -17,7 +23,107 @@ export function financeHeaders(method, path) {
     : { [financialProtocolHeader]: financialProtocol }
 }
 
-export async function startRuntime(assets = join(source, 'dist/client')) {
+// A failed or stalled close must not prevent release of another resource.
+export async function closeResources(resources, primary, timeout = 5000) {
+  const results = await Promise.allSettled(Object.entries(resources).map(async ([name, close]) => {
+    let timer
+    try {
+      await Promise.race([close(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Deadline exceeded')), timeout)
+      })])
+    } catch (cause) {
+      throw new Error(`Realtime teardown failed for ${name}: ${cause.message}`, { cause })
+    } finally {
+      clearTimeout(timer)
+    }
+  }))
+  const errors = results.filter(result => result.status === 'rejected').map(result => result.reason)
+  if (primary) errors.unshift(primary)
+  if (errors.length === 1) throw errors[0]
+  if (errors.length) throw new AggregateError(errors, 'Realtime cleanup failed', { cause: errors[0] })
+}
+
+// Standalone probes publish one verdict, only after all cleanup has settled.
+export async function runReport(check, setup) {
+  let report, failure
+  try {
+    report = await runRealtime(check, { setup })
+  } catch (error) {
+    failure = error
+    report = { result: 'FAIL', error: error.message }
+  }
+  const json = JSON.stringify(report, null, 2)
+  if (process.argv[2]) writeFileSync(process.argv[2], json + '\n')
+  console.log(json)
+  if (failure) throw failure
+}
+
+// Install signal handlers before allocating anything. A fixture owns its Worker,
+// while the browser (if any) spans the whole invocation.
+export async function runRealtime(check, { assets, setup, fixtures = [undefined], limits = {} } = {}) {
+  const stop = new globalThis.AbortController()
+  const { signal } = stop
+  const resources = {}
+  const owned = trackLaunches()
+  let current = 'setup'
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'].map(name => {
+    const interrupt = () => stop.abort(new Error('Interrupted by ' + name + ' during ' + current))
+    process.on(name, interrupt)
+    return () => process.off(name, interrupt)
+  })
+
+  async function phase(name, run) {
+    current = name
+    signal.throwIfAborted()
+    const time = limits[name] ?? (name === 'execution' ? 180_000 : 30_000)
+    const timer = setTimeout(() => stop.abort(new Error('Deadline exceeded')), time)
+    const interrupted = Promise.withResolvers()
+    const abort = () => interrupted.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      return await Promise.race([run(), interrupted.promise])
+    } catch (cause) {
+      throw new Error(`Realtime ${name} failed: ${cause.message}`, { cause })
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  let failure, result
+  try {
+    if (setup) await phase('setup', () => owned.run(() => setup(resources, signal)))
+    for (const fixture of fixtures) {
+      const local = {}
+      let error
+      try {
+        const worker = await phase('setup', () => startWorker(local, signal, owned))
+        const runtime = await phase('readiness', () => startProxy(worker, local, stop, assets))
+        result = await phase('execution', () => check(runtime, fixture, local))
+      } catch (cause) {
+        error = cause
+      }
+      current = 'teardown'
+      await closeResources(local, error, limits.teardown)
+    }
+  } catch (error) {
+    failure = error
+  }
+  try {
+    current = 'teardown'
+    await closeResources(resources, failure ?? signal.reason, limits.teardown).catch(error => { failure = error })
+    // Teardown deadlines bound graceful shutdown. A timeout is still a failure
+    // after forced termination, and callers must not return while children live.
+    await closeResources({ remaining: owned.stopRemaining }, failure)
+    signal.throwIfAborted()
+    return result
+  } finally {
+    owned.unsubscribe()
+    for (const unsubscribe of signals) unsubscribe()
+  }
+}
+
+async function startWorker(local, signal, owned) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { build } = require('esbuild')
   const bundle = async root => (await build({ entryPoints: [join(root, 'test/realtime/worker.ts')], bundle: true,
@@ -26,27 +132,25 @@ export async function startRuntime(assets = join(source, 'dist/client')) {
     compatibilityDate: '2026-11-23', compatibilityFlags: ['nodejs_als'], d1Databases: { DB: 'realtime' },
     durableObjects: { ROOM_SYNC: { className: 'TestRoomSync', useSQLite: true } },
     bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] })
-  const mf = new Miniflare(options(await bundle(source)))
-  try {
-    return await startProxy(mf, assets, async root => mf.setOptions(options(await bundle(root))))
-  } catch (error) {
-    try {
-      await mf.dispose()
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Realtime startup and disposal failed', { cause: cleanup })
-    }
-    throw error
-  }
-}
-
-async function startProxy(mf, assets, switchWorker) {
+  const config = options(await bundle(source))
+  signal.throwIfAborted()
+  const mf = owned.run(() => createMiniflare(Miniflare, config))
+  local.Miniflare = () => mf.dispose()
   const { unstable_splitSqlQuery } = require('wrangler')
-  const { WebSocket, WebSocketServer } = require('ws')
   const db = await mf.getD1Database('DB', 'realtime')
   const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
   for (const file of migrations) {
+    signal.throwIfAborted()
     await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
   }
+  return { mf, db, migrations, switchWorker: root => owned.run(async () => mf.setOptions(options(await bundle(root)))) }
+}
+
+async function startProxy({ mf, db, migrations, switchWorker }, local, stop, assets = join(source, 'dist/client')) {
+  const { signal } = stop
+  const { WebSocket, WebSocketServer } = require('ws')
+  const workerOrigin = (await mf.ready).origin
+  signal.throwIfAborted()
   const requests = []
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
     '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
@@ -86,7 +190,22 @@ async function startProxy(mf, assets, switchWorker) {
     } catch (error) { reply.writeHead(500).end(String(error)) }
   })
   const wsServer = new WebSocketServer({ noServer: true, handleProtocols: () => 'splitparty.room.v1' })
-  const workerOrigin = (await mf.ready).origin
+  // HTTP closeAllConnections excludes upgraded sockets and incomplete WS handshakes.
+  const sockets = new Set()
+  const upstreams = new Set()
+  server.on('connection', socket => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  local.proxy = () => new Promise((resolve, reject) => {
+    server.close(error => error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve())
+    for (const socket of sockets) socket.destroy()
+  })
+  local.WebSocket = () => new Promise((resolve, reject) => {
+    wsServer.close(error => error ? reject(error) : resolve())
+    for (const upstream of upstreams) upstream.terminate()
+    for (const client of wsServer.clients) client.terminate()
+  })
   server.on('upgrade', (request, socket, head) => {
     const target = new URL(request.url, workerOrigin)
     target.protocol = target.protocol.replace('http', 'ws')
@@ -97,6 +216,8 @@ async function startProxy(mf, assets, switchWorker) {
       // Translate only the valid loopback origin; an attacker Origin stays invalid.
       origin: request.headers.origin === origin ? workerOrigin : request.headers.origin,
     } })
+    upstreams.add(upstream)
+    upstream.once('close', () => upstreams.delete(upstream))
     let client
     const queued = []
     upstream.on('message', (data, binary) => {
@@ -135,13 +256,22 @@ async function startProxy(mf, assets, switchWorker) {
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
+    server.listen({ port: 0, host: '127.0.0.1', signal }, () => {
       server.off('error', reject)
       resolve()
     })
   })
   origin = 'http://127.0.0.1:' + server.address().port
-  return { mf, db, origin, workerOrigin, requests, migrations: migrations.length,
+  return { mf, db, origin, workerOrigin, requests, signal, migrations: migrations.length,
+    // A throw inside a WebSocket callback bypasses the runner's cleanup.
+    parseFrame(payload) {
+      if (payload === roomSyncPong) return roomSyncPong
+      const invalid = new Error('Invalid room sync frame')
+      let event
+      try { event = JSON.parse(payload) } catch { return stop.abort(invalid) }
+      if (!isRoomSyncEvent(event)) return stop.abort(invalid)
+      return event
+    },
     holdNextBody({ method, path, status }, until) {
       bodyHold = { method, path, status, until }
     },
@@ -151,10 +281,5 @@ async function startProxy(mf, assets, switchWorker) {
       assets = join(root, 'dist/client')
     },
     control: async (room, action) => (await mf.dispatchFetch(`${origin}/__sync/${room}/${action}`)).json(),
-    async close() {
-      for (const socket of wsServer.clients) socket.terminate()
-      server.closeIdleConnections()
-      await new Promise(resolve => server.close(resolve))
-      await mf.dispose()
-    } }
+  }
 }

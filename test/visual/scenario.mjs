@@ -23,7 +23,7 @@ const name = file.split('.')[0]
 const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' }
 
-function prepareDatabase() {
+async function prepareDatabase() {
   const config = join(state, 'wrangler.json')
   const assets = join(source, 'dist/client')
   const seeded = name === 'api-security-hardening' || name === 'api-allocation-upgrade'
@@ -31,8 +31,12 @@ function prepareDatabase() {
   writeFileSync(config, JSON.stringify({ ...fixture, main: join(source, seeded ? 'dist/worker/index.js' : 'test/identity/worker.ts'),
     assets: { directory: assets, not_found_handling: 'single-page-application', run_worker_first: ['/api/*', '/__*'] },
     vars: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }))
-  if (name === 'api-allocation-upgrade') prepareAllocationUpgrade(state)
-  else {
+  if (name === 'api-allocation-upgrade') {
+    // The visual parent owns the entire process group, including each migration.
+    await prepareAllocationUpgrade(state, args => execFileSync(process.execPath, [cli, ...args], {
+      cwd: source, env, encoding: 'utf8', windowsHide: true, timeout: process.platform === 'win32' ? 120_000 : 45_000,
+    }))
+  } else {
     execFileSync(process.execPath, [cli, 'd1', 'execute', 'DB', '--command', 'SELECT 1',
       '--config', config, '--local', '--persist-to', state], {cwd:source, env, stdio:'pipe'})
     const files = readdirSync(state, {recursive:true}).filter(file => file.endsWith('.sqlite') && !file.endsWith('metadata.sqlite'))
@@ -86,7 +90,7 @@ process.on('unhandledRejection', error => {
 let browser
 async function execute() {
   const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-  const config = prepareDatabase()
+  const config = await prepareDatabase()
   process.send({ phase: 'readiness' })
   const [origin, address] = await Promise.all([startWorker(config), endpoint.promise])
   browser = await chromium.connect(address)

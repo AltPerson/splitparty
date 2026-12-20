@@ -26,6 +26,7 @@ async (page, financeHeaders, roomFixture) => {
     await fill(member, 'Як тебе називати?', 'Данило')
     await press(member, 'Приєднатися')
     await member.waitForURL(owner.url())
+    await role(member, 'heading', 'Подорож').and(member.locator(':focus')).waitFor({ timeout: 5000 })
     await press(member, 'Додати витрату')
     const draft = role(member, 'dialog', 'Додати витрату')
     await fill(draft, 'Назва витрати', 'Квитки')

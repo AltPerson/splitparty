@@ -1,6 +1,6 @@
-import { readCalculation } from './expenses/api/calculations'
+import { readCalculation } from './calculations'
 import { afterEach, expect, it, vi } from 'vitest'
-import { type Calculation } from './api'
+import { type Calculation } from '../../api'
 
 const roomId = '56c780fb-7d23-4b7f-8983-cd4f011da698'
 const participantId = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'

@@ -486,7 +486,7 @@ it.each(['roomId', 'token', 'code'] as const)('restores once through %s and char
   expect(notify).toHaveBeenCalledTimes(1)
 })
 
-it('notifies only the claimed room and only on first profile invitation redemption', async () => {
+async function liveProfileInvite() {
   const { db, room, owner, now, input, addExpense, ownerExpenseScope, later } = fixture
   const { roomSync, idFromName, notify } = notificationFixture()
   const free = await addUnclaimed(db, room.id, owner, { display: 'Reserved', normalized: 'reserved' }, now, 0)
@@ -507,9 +507,15 @@ it('notifies only the claimed room and only on first profile invitation redempti
   expect(await preview.json()).toMatchObject({ profile: { id: free!.id, displayName: 'Reserved' } })
   expect(notify).not.toHaveBeenCalled()
 
+  return { roomSync, idFromName, notify, useInvite, participantId: free!.id }
+}
+
+it('notifies only the claimed room and only on first profile invitation redemption', async () => {
+  const { room } = fixture
+  const { idFromName, notify, useInvite, participantId } = await liveProfileInvite()
   const joined = await useInvite('join')
   expect(joined.status).toBe(200)
-  expect(await joined.json()).toEqual({ roomId: room.id, participantId: free!.id })
+  expect(await joined.json()).toEqual({ roomId: room.id, participantId })
   expect(notify).toHaveBeenCalledTimes(1)
   const replay = await useInvite('join')
   expect(replay.status).toBe(404)
@@ -627,6 +633,59 @@ function requestDeletion(method: 'GET' | 'POST', roomSync: DurableObjectNamespac
   }
   return worker.fetch(new Request(url, { method, headers }), { DB: fixture.db, ROOM_SYNC: roomSync })
 }
+
+it('rejects a live claim overtaken by deletion and resumes the rolled-back cleanup slice on schedule', async () => {
+  const { sqlite, hooks, room, outsider, seedRoom } = fixture
+  const neighbor = await seedRoom({
+    session: outsider, name: 'Other room', profile: { display: 'Other', normalized: 'other' },
+    token: 'z'.repeat(43), dailyLimit: 5,
+  })
+  const neighborState = () => ({
+    room: sqlite.prepare('SELECT * FROM rooms WHERE id = ?').get(neighbor.id),
+    participants: sqlite.prepare('SELECT * FROM participants WHERE room_id = ?').all(neighbor.id),
+  })
+  const before = neighborState()
+  expect(before.participants).toHaveLength(1)
+  const { roomSync, useInvite, participantId, notify } = await liveProfileInvite()
+  const refs = () => sqlite.prepare('SELECT * FROM expense_participant_refs WHERE room_id = ? ORDER BY participant_id').all(room.id)
+  const originalRefs = refs()
+  expect(originalRefs).toHaveLength(2)
+
+  // Abort the stage advance after deleting the first slice. The entire D1 batch must roll back.
+  const interrupt = vi.fn(() => 1)
+  sqlite.function('interrupt_cleanup', interrupt)
+  sqlite.exec(`CREATE TRIGGER interrupt_slice BEFORE UPDATE OF stage ON room_cleanup
+    WHEN interrupt_cleanup() BEGIN SELECT RAISE(ABORT, 'interrupted'); END`)
+  let deletion: Response | undefined
+  hooks.beforeFirst = async sql => {
+    if (!sql.includes('UPDATE participants SET guest_id = ?')) return
+    // Suspend this exact claim immediately before its UPDATE until deletion commits.
+    hooks.beforeFirst = undefined
+    fixture.advance(Math.ceil(Date.now() / 1000) - fixture.now)
+    deletion = await requestDeletion('POST', roomSync)
+  }
+  const claim = await useInvite('join')
+  expect(interrupt).toHaveBeenCalledTimes(1)
+  expect(deletion?.status).toBe(202)
+  expect(await deletion?.json()).toEqual({ purgePending: true })
+  expect(claim.status).toBe(404)
+  expect(await claim.json()).toEqual({ error: { code: 'invitation_not_found' } })
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(sqlite.prepare('SELECT guest_id FROM participants WHERE id = ?').get(participantId)).toEqual({ guest_id: null })
+  expect(refs()).toEqual(originalRefs)
+  expect(sqlite.prepare('SELECT stage FROM room_cleanup WHERE room_id = ?').get(room.id)).toEqual({ stage: 0 })
+  expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'pending' })
+
+  sqlite.exec('DROP TRIGGER interrupt_slice')
+  for (let i = 0; i < 2; i++) {
+    await worker.scheduled({} as ScheduledController, { DB: fixture.db })
+    expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'gone' })
+    expect(refs()).toEqual([])
+    expect(sqlite.prepare('SELECT * FROM room_cleanup').all()).toEqual([])
+    expect(neighborState()).toEqual(before)
+    expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  }
+})
 
 it('keeps deletion committed when cleanup fails and lets the organizer resume it', async () => {
   const { roomSync, idFromName, notify } = notificationFixture()

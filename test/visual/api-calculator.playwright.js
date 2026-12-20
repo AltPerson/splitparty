@@ -53,7 +53,14 @@ async (page, financeHeaders) => {
     await buy('Піца', 30001, peer, [me, peer])
     await buy('Десерт', 2000, me, [peer])
     await buy('Одна копійка', 1, peer, [me, peer])
+    // The ready event schedules a second room read. Finish that initial sync
+    // before settling so it cannot replace the disclosure during keyboard input.
+    const subscribed = tab.waitForResponse(response => {
+      const url = new globalThis.URL(response.url())
+      return url.pathname === path + '/expenses' && url.searchParams.has('since') && response.ok()
+    })
     await tab.goto(origin + '/rooms/' + room.id)
+    await (await subscribed).finished()
     await settleAll(tab)
     await button(tab, 'Мої розрахунки').click()
     const dialog = tab.getByRole('dialog', { name: 'Мої розрахунки' })

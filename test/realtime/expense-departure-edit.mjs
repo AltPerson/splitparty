@@ -3,11 +3,8 @@ import assert from 'node:assert/strict'
 import console from 'node:console'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { require, startRuntime } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 import { financeHeaders } from '../visual/finance.mjs'
-
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
 
 async function api(origin, actor, path, data, method = 'POST') {
   const headers = await financeHeaders(actor, origin, path, method)
@@ -16,7 +13,7 @@ async function api(origin, actor, path, data, method = 'POST') {
   return response.json()
 }
 
-async function check(scenario, { origin, db }) {
+async function check(browser, { origin, db }, scenario) {
   const conflict = scenario.startsWith('conflict')
   const failedRefresh = scenario === 'conflict-refresh'
   const author = await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce', viewport: { width: 390, height: 844 } })
@@ -37,9 +34,7 @@ async function check(scenario, { origin, db }) {
   const path = root + '/expenses/' + expense.id
   const page = await author.newPage()
   page.setDefaultTimeout(8000)
-  const errors = []
   const attempts = []
-  page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => {
     if (request.method() === 'PATCH') attempts.push(request.postDataJSON())
   })
@@ -150,18 +145,12 @@ async function check(scenario, { origin, db }) {
     FROM expenses WHERE room_id = ?`).bind(room.id).all()
   assert.deepEqual(results, [{ id: expense.id, revision: revision + 1, description: draft.description, amount: draft.amount,
     payer_id: expected.payerId, consumer_ids: JSON.stringify(expected.consumerIds) }])
-  assert.deepEqual(errors, [])
   await author.close()
   await peer.close()
   console.log('PASS edit after departure:', scenario)
 }
 
-try {
-  for (const scenario of ['conflict-refresh', 'consumer', 'payer', 'both', 'deselected', 'conflict']) {
-    const runtime = await startRuntime(process.argv[2] ? resolve(process.argv[2]) : undefined)
-    try { await check(scenario, runtime) }
-    finally { await runtime.close() }
-  }
-} finally {
-  await browser.close()
-}
+await runBrowser(check, {
+  assets: process.argv[2] ? resolve(process.argv[2]) : undefined,
+  fixtures: ['conflict-refresh', 'consumer', 'payer', 'both', 'deselected', 'conflict'],
+})

@@ -453,7 +453,7 @@ try {
   if (mode === 'access') {
     await checkFinalRoomAccess(db,call,actor)
     writeFileSync(output,JSON.stringify({head,tree,mode,harnessSha256,raw}))
-    console.log('PASS: final/profile and delete/claim races, post-final guards, granted return, live reads and expiry')
+    console.log('PASS: final/profile and claim/claim races, spent token after deletion, post-final guards, granted return, live reads and expiry')
   } else if (mode === 'guards') {
     const room = await onboard('concurrency')
     await checkRoomBudgets(room, db, inRoom)

@@ -101,7 +101,7 @@ async (page) => {
 
   for (const width of [390, 1440, 320, 440]) {
     const reduced = width === 1440
-    const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: reduced ? 'reduce' : 'no-preference' })
+    const context = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 844 }, reducedMotion: reduced ? 'reduce' : 'no-preference' })
     let warningContext
     try {
       await context.addInitScript(() => {
@@ -148,14 +148,17 @@ async (page) => {
       }
       const codeAction = invite.locator('.copy-action').filter({ has: button(tab, 'Скопіювати код') })
       const linkAction = invite.locator('.copy-action').filter({ has: button(tab, 'Скопіювати посилання') })
+      // Keyboard focus can scroll the narrow sheet before the copy action runs.
+      await copyCode.focus()
       const original = await copyCode.boundingBox()
       await copyCode.press('Enter')
       await codeAction.getByRole('status').filter({ hasText: 'Код скопійовано.' }).waitFor({ state: 'attached' })
+      check(await copyCode.evaluate((node) => node === globalThis.document.activeElement), 'Initial code confirmation keeps focus')
       await checkCopyCooldown(tab, copyCode, 'code', 0)
       check(await copyLink.isEnabled(), 'The link button stays available during code confirmation')
       check(await copyCode.getAttribute('data-copied') !== null, 'Confirmed code copy changes the button')
       check(JSON.stringify(original) === JSON.stringify(await copyCode.boundingBox()), 'Copy success preserves button geometry')
-      check(await copyCode.evaluate((node) => node === globalThis.document.activeElement), 'Copy success preserves focus')
+      check(await copyCode.evaluate((node) => node === globalThis.document.activeElement), 'Repeated activation keeps focus on the code button')
       await noToast()
       await fullCapture(tab, 'invitation-copied', width, hideCredentials)
       await codeAction.locator('.copy-action-confirmation').waitFor({ state: 'detached', timeout: 3000 })
@@ -457,7 +460,7 @@ async (page) => {
         await copyConnect.press('Enter')
         await connect.locator('.copy-action-confirmation').waitFor()
         await checkCopyCooldown(tab, copyConnect, 'link', connectWrites)
-        const connectedContext = await browser.newContext({ viewport: { width: 440, height: 844 } })
+        const connectedContext = await browser.newContext({ locale: 'uk-UA', viewport: { width: 440, height: 844 } })
         try {
           const connected = await connectedContext.newPage()
           await connected.goto(connectHref)
@@ -476,7 +479,7 @@ async (page) => {
         await dialog(tab, 'Доступ до профілю').getByRole('button', { name: /^Перенести доступ/ }).click()
         const privateLink = dialog(tab, 'Перенесення доступу')
         const href = await privateLink.locator('.invite-preview code').textContent()
-        const receivingContext = await browser.newContext({ viewport: { width: 440, height: 844 } })
+        const receivingContext = await browser.newContext({ locale: 'uk-UA', viewport: { width: 440, height: 844 } })
         try {
           const receiver = await receivingContext.newPage()
           await receiver.goto(href)
@@ -529,7 +532,9 @@ async (page) => {
         await tab.evaluate(() => globalThis.releaseCopy())
         check(await privateLink.locator('[data-copied], .copy-action-error').count() === 0, 'Expired private credential ignores pending copy')
         await close(tab, privateLink)
-        warningContext = await browser.newContext({ viewport: { width, height: 844 } })
+        warningContext = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 844 } })
+        // Exercise manual retry without a live refresh temporarily disabling its button.
+        await warningContext.routeWebSocket('**/live', () => {})
         tab = await warningContext.newPage()
         toast = tab.locator('.notification')
         await tab.goto(base + '/create')
@@ -556,12 +561,12 @@ async (page) => {
         await toast.filter({ hasText: 'Витрату збережено, але список не оновився.' }).waitFor()
         await tab.waitForFunction(() => globalThis.document.querySelector('.notification')?.getAnimations().every((entry) => entry.playState !== 'running'))
         check(await mobileOverlay(toast), 'Warning uses the same fixed overlay')
-        await tab.screenshot({ path: 'global-warning-320.png', animations: 'disabled' })
         const retry = button(tab, 'Оновити дані кімнати')
         check(await toast.count() === 1 && await retry.isEnabled() &&
           await button(tab, 'Спробувати ще раз').count() === 0 &&
           await tab.getByText('Зміну збережено. Онови дані кімнати', { exact: false }).count() === 0,
         'One confirmed warning and a single retry without duplicated guidance')
+        await tab.screenshot({ path: 'global-warning-320.png', animations: 'disabled' })
         await checkToastExpiry(tab, toast, 2000)
         check(await retry.isEnabled() && await tab.locator('main').getByText('Витрату збережено, але список не оновився.').isVisible(),
           'Confirmed refresh failure keeps its explanation and retry after timeout')

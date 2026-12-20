@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import type { RoomDetails, RoomOverview } from '../api'
+import type { RoomDetails, RoomOverview, RoomParticipant } from '../api'
 import { useCopy } from '../language'
-import { Participants } from '../participants'
+import { Participants } from './Participants'
 import { Sheet } from '../ui'
 import { AddRoomPerson, RenameFreeProfile, useProfileWrite } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'
@@ -21,17 +21,9 @@ export function RoomPeople({ data, guest, refresh, onMembershipChange, canAdd, o
   const copy = useCopy()
   const addition = useProfileWrite(refresh)
   const finalized = data.finalizedCount > 0
-  const { room, participants } = data
-  type Participant = RoomDetails['participants'][number]
+  const { room } = data
 
-  function role(person: Participant) {
-    if (person.id === room.participantId && room.isOrganizer) return 'Організатор'
-    if (person.membershipState === 'left') return 'Вийшов із кімнати'
-    if (person.membershipState === 'kicked') return 'Видалено з кімнати'
-    return person.claimed ? 'У кімнаті' : 'Вільний профіль'
-  }
-
-  function memberAction(person: Participant) {
+  function memberAction(person: RoomParticipant) {
     if (person.membershipState === 'kicked') {
       if (!person.returnGranted) return 'grant'
       return person.canRevokeReturn ? 'revoke' : null
@@ -39,9 +31,9 @@ export function RoomPeople({ data, guest, refresh, onMembershipChange, canAdd, o
     return room.isOrganizer && person.membershipState === 'active' ? 'kick' : null
   }
 
-  function actions({ id }: { id: string }) {
-    const person = participants.find(participant => participant.id === id)
-    if (!person || id === room.participantId || person.membershipVersion === undefined ||
+  function actions(person: RoomParticipant) {
+    const { id } = person
+    if (id === room.participantId || person.membershipVersion === undefined ||
       room.membershipVersion === undefined || room.rosterVersion === undefined) return null
 
     const subject = { subjectId: id, subjectVersion: person.membershipVersion, name: person.displayName }
@@ -56,15 +48,11 @@ export function RoomPeople({ data, guest, refresh, onMembershipChange, canAdd, o
     return action && <MembershipControl guest={guest} room={room} finished={onMembershipChange} subject={{ ...subject, action }} />
   }
 
-  const roster = participants.map(person => ({
-    id: person.id, name: person.displayName, claimed: person.claimed, role: role(person),
-  }))
   return <Sheet title={copy('Люди', 'People')} closingDisabled={addition.busy} onClose={onClose}>
     {() => <div className="form-stack">
       {room.closedAt === null && !finalized && <AddRoomPerson guest={guest} data={data} refresh={refresh}
         available={canAdd} operation={addition} />}
-      <Participants highlightViewer viewer={room.participantId} roster={roster}
-        actions={room.closedAt === null ? actions : undefined} />
+      <Participants data={data} actions={room.closedAt === null ? actions : undefined} />
       {children}
     </div>}
   </Sheet>

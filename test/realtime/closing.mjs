@@ -1,78 +1,75 @@
 // node test/realtime/closing.mjs [sanitized-report.json]
 // Targeted regression for retained closing sockets, rejected upgrades and hibernation.
 import assert from 'node:assert/strict'
-import console from 'node:console'
-import { writeFileSync } from 'node:fs'
-import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { startRuntime, require } from './runtime.mjs'
+import { runReport, require } from './runtime.mjs'
 
 const { WebSocket } = require('ws')
-const runtime = await startRuntime()
-const clients = []
-const report = { scope: 'Local workerd; raw clients do not close on terminal JSON. Host transport lifetime/billed duration are not measured.', checks: [] }
 
-async function until(predicate, label, timeout = 5000) {
-  const deadline = Date.now() + timeout
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error('Timed out: ' + label)
-    await delay(10)
-  }
-}
+await runReport(async (runtime, _, local) => {
+  const clients = []
+  const report = { scope: 'Local workerd; raw clients do not close on terminal JSON. Host transport lifetime/billed duration are not measured.', checks: [] }
 
-async function http(path, actor, method = 'GET', data) {
-  const response = await globalThis.fetch(runtime.origin + path, { method, headers: {
-    Origin: runtime.origin, 'Content-Type': 'application/json',
-    ...(actor ? { Cookie: actor.cookie, 'X-Expected-Guest-Id': actor.guestId } : {}),
-  }, ...(data ? { body: JSON.stringify(data) } : {}) })
-  assert.ok(response.ok, `${method} ${path.split('/').at(-1)} returned ${response.status}`)
-  return { body: response.status === 204 ? null : await response.json(),
-    cookie: response.headers.get('Set-Cookie')?.split(';')[0] }
-}
-
-async function actor() {
-  const result = await http('/api/session', null, 'POST')
-  return { cookie: result.cookie, guestId: result.body.guestId }
-}
-
-async function room() {
-  const owner = await actor()
-  const { body } = await http('/api/rooms', owner, 'POST', { name: 'Closing regression', displayName: 'Owner' })
-  return { id: body.room.id, path: '/api/rooms/' + body.room.id, owner,
-    token: new URL(body.invitationUrl).hash.slice(1) }
-}
-
-async function connect(room, actor, ignoreClose = false) {
-  const client = { ready: false, terminal: null, closeCode: null, failure: null, ignoredClose: [], started: Date.now(), closeAfterMs: null }
-  const ws = new WebSocket(runtime.workerOrigin.replace('http:', 'ws:') + room.path + '/live',
-    ['splitparty.room.v1', 'guest.' + actor.guestId],
-    { headers: { Origin: runtime.workerOrigin, Cookie: actor.cookie }, closeTimeout: 60_000 })
-  client.ws = ws
-  clients.push(client)
-  ws.on('open', () => {
-    if (ignoreClose) {
-      // Deliberately emulate a peer that never acknowledges a received Close
-      // frame. This is test-only ws internals, not a production client behavior.
-      ws._receiver.removeAllListeners('conclude')
-      ws._receiver.on('conclude', code => client.ignoredClose.push(code))
+  async function until(predicate, label, timeout = 5000) {
+    const deadline = Date.now() + timeout
+    while (!predicate()) {
+      if (Date.now() >= deadline) throw new Error('Timed out: ' + label)
+      await delay(10, undefined, { signal: runtime.signal })
     }
-  })
-  ws.on('message', bytes => {
-    const text = bytes.toString()
-    if (text === 'pong') return
-    const event = JSON.parse(text)
-    if (event.type === 'ready') client.ready = true
-    if (event.type === 'unavailable') client.terminal = event.reason
-  })
-  ws.on('close', code => { client.closeCode = code; client.closeAfterMs = Date.now() - client.started })
-  ws.on('error', error => { client.failure = error.message })
-  await until(() => client.ready || client.terminal || client.failure, 'subscription disposition')
-  assert.equal(client.failure, null)
-  return client
-}
+  }
 
-try {
+  async function http(path, actor, method = 'GET', data) {
+    const response = await globalThis.fetch(runtime.origin + path, { method, headers: {
+      Origin: runtime.origin, 'Content-Type': 'application/json',
+      ...(actor ? { Cookie: actor.cookie, 'X-Expected-Guest-Id': actor.guestId } : {}),
+    }, ...(data ? { body: JSON.stringify(data) } : {}) })
+    assert.ok(response.ok, `${method} ${path.split('/').at(-1)} returned ${response.status}`)
+    return { body: response.status === 204 ? null : await response.json(),
+      cookie: response.headers.get('Set-Cookie')?.split(';')[0] }
+  }
+
+  async function actor() {
+    const result = await http('/api/session', null, 'POST')
+    return { cookie: result.cookie, guestId: result.body.guestId }
+  }
+
+  async function room() {
+    const owner = await actor()
+    const { body } = await http('/api/rooms', owner, 'POST', { name: 'Closing regression', displayName: 'Owner' })
+    return { id: body.room.id, path: '/api/rooms/' + body.room.id, owner,
+      token: new URL(body.invitationUrl).hash.slice(1) }
+  }
+
+  async function connect(room, actor, ignoreClose = false) {
+    const client = { ready: false, terminal: null, closeCode: null, failure: null, ignoredClose: [], started: Date.now(), closeAfterMs: null }
+    const ws = new WebSocket(runtime.workerOrigin.replace('http:', 'ws:') + room.path + '/live',
+      ['splitparty.room.v1', 'guest.' + actor.guestId],
+      { headers: { Origin: runtime.workerOrigin, Cookie: actor.cookie }, closeTimeout: 60_000 })
+    client.ws = ws
+    clients.push(client)
+    ws.on('open', () => {
+      if (ignoreClose) {
+        // Deliberately emulate a peer that never acknowledges a received Close
+        // frame. This is test-only ws internals, not a production client behavior.
+        ws._receiver.removeAllListeners('conclude')
+        ws._receiver.on('conclude', code => client.ignoredClose.push(code))
+      }
+    })
+    ws.on('message', bytes => {
+      const event = runtime.parseFrame(bytes.toString())
+      if (!event) return
+      if (event.type === 'ready') client.ready = true
+      if (event.type === 'unavailable') client.terminal = event.reason
+    })
+    ws.on('close', code => { client.closeCode = code; client.closeAfterMs = Date.now() - client.started })
+    ws.on('error', error => { client.failure = error.message })
+    await until(() => client.ready || client.terminal || client.failure, 'subscription disposition')
+    assert.equal(client.failure, null)
+    return client
+  }
+
+  local.clients = () => { for (const client of clients) client.ws.terminate() }
   const capacity = await room()
   const capacityClients = []
   for (let i = 0; i < 4; i++) {
@@ -106,9 +103,9 @@ try {
   const initial = await Promise.all(fixtures.map(fixture => runtime.control(fixture.id, 'stats')))
   // Two actual eviction/wake cycles expose workerd #7595, where a closing
   // socket can report OPEN after revival. A terminal attachment must still win.
-  await delay(12_000)
+  await delay(12_000, undefined, { signal: runtime.signal })
   const middle = await Promise.all(fixtures.map(fixture => runtime.control(fixture.id, 'stats')))
-  await delay(12_000)
+  await delay(12_000, undefined, { signal: runtime.signal })
   const final = await Promise.all(fixtures.map(fixture => runtime.control(fixture.id, 'stats')))
   for (let i = 0; i < fixtures.length; i++) {
     assert.notEqual(initial[i].generation, middle[i].generation, 'The DO must hibernate even while rejected peers ignore Close')
@@ -131,13 +128,5 @@ try {
     revocationCloseAfterMs: revoked[0].closeAfterMs, deletionCloseAfterMs: deleted[0].closeAfterMs })
   report.limitation = 'Peers that deliberately ignore Close remain physically retained after the observation window. Their slots stay occupied; terminal peers receive no broadcast, renewal or alarm work. No hosted force-close deadline is claimed.'
   report.result = 'PASS'
-} catch (error) {
-  report.result = 'FAIL'
-  report.error = error instanceof Error ? error.message : String(error)
-  process.exitCode = 1
-} finally {
-  if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
-  console.log(JSON.stringify(report, null, 2))
-  for (const client of clients) client.ws.terminate()
-  await runtime.close()
-}
+  return report
+})

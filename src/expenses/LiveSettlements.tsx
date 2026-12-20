@@ -1,19 +1,18 @@
-import { groupHistory, reviewSettlement, selectionOf } from './expenses/settlement-review'
-import { useFinancialDialog } from './expenses/use-financial-dialog'
-import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound, sameSettlementSelection } from './expenses/api/settlements'
+import { groupHistory, reviewSettlement, selectionOf } from './settlement-review'
+import { useFinancialDialog } from './use-financial-dialog'
+import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound, sameSettlementSelection } from './api/settlements'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useApiCopy, useCopy } from './language'
+import { useApiCopy, useCopy } from '../language'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
-import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, SettlementRound } from './api'
-import { useRoomMoney } from './room-currency'
-import type { ParticipantView } from './participant-label'
-import { CalculationPreview, ExpenseHistory, hasExpenseParticipants } from './expenses'
-import { guestSession, queryClient, settlementRoundKey, settlementRoundsKey } from './guest-session'
-import { ExpenseSkeleton, Icon, Sheet } from './ui'
-import { useNotifications } from './notifications'
-import type { NotificationEvent } from './notification-events'
-import { useMounted } from './use-mounted'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
+import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, RoomParticipant, SettlementRound } from '../api'
+import { useRoomMoney } from '../room-currency'
+import { CalculationPreview, ExpenseHistory, hasExpenseParticipants } from './Expenses'
+import { guestSession, queryClient, settlementRoundKey, settlementRoundsKey } from '../guest-session'
+import { ExpenseSkeleton, Icon, Sheet } from '../ui'
+import { useNotifications } from '../notifications/NotificationProvider'
+import type { NotificationEvent } from '../notifications/notification-events'
+import { useMounted } from '../use-mounted'
 import { readWhileOnline } from './read-while-online'
 
 export type SettlementAttempt = { expenses?: readonly RoomExpense[] }
@@ -26,7 +25,7 @@ const accessLost = (error: unknown) => error instanceof ApiError &&
   ([401, 403].includes(error.status) || ['identity_changed', 'room_not_found', 'room_closed', 'beta_finalized'].includes(error.code))
 
 export function LiveSettlementHistory({ expenses, rounds, roster, room, unavailable, loading, retry }: {
-  expenses: RoomExpense[]; rounds: SettlementRound[]; roster: ParticipantView[]; room: Membership
+  expenses: RoomExpense[]; rounds: SettlementRound[]; roster: RoomParticipant[]; room: Membership
   unavailable: boolean; loading: boolean; retry: () => void
 }) {
   const copy = useCopy()
@@ -56,7 +55,7 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
 
 export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, hasHistory, roomUnavailable, onClose, onAttempt, onSaved,
   refreshRoom, refreshHistory }: {
-  guest: string; room: Membership; roster: ParticipantView[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
+  guest: string; room: Membership; roster: RoomParticipant[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
   expenses: readonly RoomExpense[]; hasHistory: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
   onSaved: (expenses: readonly RoomExpense[], finish: (event: NotificationEvent) => (() => void) | undefined) => Promise<() => void>
   refreshRoom: RefreshOverview; refreshHistory: () => Promise<HistorySnapshot>

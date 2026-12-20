@@ -104,6 +104,27 @@ async (page, financeHeaders) => {
     await button(a, 'Додати витрату').press('Enter')
     let editor = dialog(a, 'Додати витрату')
     await fill(editor, title, '10,01')
+    // A second guest changes the roster while this draft is open and sync is disconnected.
+    await json(b, path + '/participants', 201, 'POST', { displayName: 'Саша' })
+    const recovery = []
+    const track = (request) => {
+      if (request.url().startsWith(base + list)) recovery.push(request)
+    }
+    a.on('request', track)
+    const rejected = a.waitForResponse(response => response.url() === base + list && response.request().method() === 'POST')
+    const refreshed = a.waitForResponse(response => response.url().startsWith(base + active))
+    await button(editor, 'Зберегти витрату').press('Enter')
+    const rosterConflict = await rejected
+    check(rosterConflict.status() === 409 && (await rosterConflict.json()).error.code === 'membership_changed', 'Stale roster rejected')
+    check((await refreshed).status() === 200, 'The active snapshot refreshes the roster')
+    await editor.getByRole('alert').filter({ hasText: 'Участь або список людей змінилися' }).waitFor()
+    a.off('request', track)
+    check(recovery.length === 2 && recovery[0].method() === 'POST' &&
+      recovery[1].method() === 'GET' && recovery[1].url().startsWith(base + active),
+      'Roster recovery reads only the active snapshot, without a full list or replay')
+    check(await field(editor, 'Назва витрати').inputValue() === title && await field(editor, 'Сума').inputValue() === '10,01' &&
+      await button(editor, 'Зберегти витрату').isEnabled(), 'Roster refresh preserves and unlocks the draft')
+
     const lostCreate = await drop(a, list, 'POST')
     try {
       await button(editor, 'Зберегти витрату').press('Enter')

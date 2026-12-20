@@ -1,28 +1,27 @@
-import { readExpense, readExpenses } from './expenses/api/expenses'
+import { readExpense } from './expenses/api/expenses'
 import { clearAttempt, isMemoryOnly, markUnknownAttempt, readAttempt, rememberAttempt } from './expense-attempt'
 import type { ExpenseAttempt } from './expense-attempt'
 import { useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from './language'
 import { useQuery } from '@tanstack/react-query'
-import { readWhileOnline } from './read-while-online'
+import { readWhileOnline } from './expenses/read-while-online'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit } from '../domain/room-capacity'
 import { ApiError } from './api'
 import type { HistorySnapshot, RefreshOverview, RoomOverview, RoomExpense } from './api'
-import { Expenses } from './expenses'
-import { expenseKey, expensesKey, guestSession, queryClient, roomKey } from './guest-session'
-import { LiveCalculations } from './live-calculations'
-import type { RoomCalculations } from './live-calculations'
-import { LiveSettlementDialog, LiveSettlementHistory } from './live-settlements'
-import type { SettlementAttempt } from './live-settlements'
+import { Expenses } from './expenses/Expenses'
+import { expenseKey, guestSession, queryClient, roomKey } from './guest-session'
+import { LiveCalculations } from './expenses/LiveCalculations'
+import type { RoomCalculations } from './expenses/LiveCalculations'
+import { LiveSettlementDialog, LiveSettlementHistory } from './expenses/LiveSettlements'
+import type { SettlementAttempt } from './expenses/LiveSettlements'
 import { Empty, Icon, Sheet } from './ui'
-import { notificationMessage } from './notification-events'
-import type { NotificationEvent } from './notification-events'
-import { ExpenseValues, LiveExpenseEditor, expenseLifecycle, type Finish, type RefreshWarning } from './expenses/LiveExpenseEditor'
-import { presentPerson } from './expenses/use-expense-participants'
+import { notificationMessage } from './notifications/notification-events'
+import type { NotificationEvent } from './notifications/notification-events'
+import { LiveExpenseEditor, expenseLifecycle, type Finish, type RefreshWarning } from './expenses/LiveExpenseEditor'
 import emptyExpenses from './assets/art/empty-expenses.svg'
 
-export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, refreshOnWake, personal }: {
-  guest: string; data: RoomOverview; roomError: unknown; roomRetryShown: boolean; historyError: unknown; fetching: boolean; refreshRoom: RefreshOverview; refreshOnWake: boolean
+export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, personal }: {
+  guest: string; data: RoomOverview; roomError: unknown; roomRetryShown: boolean; historyError: unknown; fetching: boolean; refreshRoom: RefreshOverview
   showHistory: (open: boolean) => void; refreshHistory: () => Promise<HistorySnapshot>; personal: RoomCalculations
 }) {
   const { apiMessage } = useApiCopy()
@@ -51,7 +50,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const opener = useRef<HTMLElement | null>(null)
   const historyButton = useRef<HTMLButtonElement>(null)
   const calculationSaved = useRef(false)
-  const roster = data.participants.map(presentPerson)
+  const roster = data.participants
   const expenses = data.pending
   const occupied = expenses.length + data.finalizedCount
   const hasHistory = data.finalizedCount > 0
@@ -75,14 +74,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const closed = room.closedAt !== null
   const error = roomError
   const pendingEditor = editor === 'new' ? undefined : editor
-  const viewOnly = pendingEditor && pendingEditor.createdByParticipantId !== room.participantId
   const missing = pendingEditor && !expenses.some(item => item.id === pendingEditor.id)
   const sealedHistory = data.history && data.history.finalizedCount === data.finalizedCount ? data.history.finalized : undefined
-  const fullList = useQuery({
-    queryKey: expensesKey(guest,room.id), enabled: false,
-    refetchOnWindowFocus: refreshOnWake, refetchOnReconnect: refreshOnWake,
-    queryFn: ({signal}) => guestSession.scoped(guest, actor => readExpenses(actor,room.id,signal),signal),
-  })
   // Absence from the pending snapshot can also mean the expense was finalized.
   const missingDetail = useQuery({
     queryKey: [...expenseKey(guest,room.id,pendingEditor?.id ?? ''), 'lifecycle', room.membershipVersion],
@@ -109,13 +102,6 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     (detail && 'consumerIds' in detail ? detail : undefined))
   const updateRequired = error instanceof ApiError &&
     ['financial_client_update_required', 'invalid_financial_protocol'].includes(error.code)
-
-  async function refreshExpenses() {
-    const { data } = await fullList.refetch({throwOnError:true})
-    if (!data) throw new ApiError(200,'invalid_response')
-    return data.expenses
-  }
-
 
   async function refresh() {
     if (refreshInFlight.current) return
@@ -233,13 +219,10 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
           calculateBlocked={Boolean(settlementAttempt)}
           calculateLabel={room.isOrganizer ? copy('Порахувати всі', 'Settle all') : copy('Переглянути підрахунок', 'Review settlement')}
           headingAction={limitsButton()}
-          canEdit={(expense) => expense.createdByParticipantId === room.participantId}
+          onEdit={open}
           onDelete={(expense) => open(expense, true)}
           onCalculate={(selected) => openCalculation({ snapshot: selected })}
-          addDisabled={Boolean(createLimit)} onAdd={() => open('new')} onOpen={(id) => {
-            const expense = expenses.find((item) => item.id === id)
-            if (expense && expense.deletedAt === null) open(expense)
-          }} />}
+          addDisabled={Boolean(createLimit)} onAdd={() => open('new')} />}
     <div className="room-destinations live-expense-destinations">
       {savedRefreshWarning && <div className="form-stack">
         {!refreshing && <p className="muted">{notificationMessage(savedRefreshWarning, language)}</p>}
@@ -281,14 +264,11 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       hasHistory={hasHistory} roomUnavailable={Boolean(error)}
       onClose={closeCalculation} onAttempt={markSettlementAttempt} onSaved={savedSettlement}
       refreshRoom={refreshRoom} refreshHistory={refreshHistory} />}
-    {viewOnly ? <Sheet title={copy("Деталі витрати", "Expense details")} onClose={dismiss}>
-      {() => detail?.deletedAt != null ? <p role="status">{apiMessage(new ApiError(409, 'expense_deleted'))}</p> :
-        <ExpenseValues expense={latest ?? pendingEditor} roster={roster} viewer={room.participantId} />}
-    </Sheet> : editor && <LiveExpenseEditor guest={guest} data={data} roster={roster} initial={pendingEditor} latest={latest} openForDelete={openForDelete}
+    {editor && <LiveExpenseEditor guest={guest} data={data} roster={roster} initial={pendingEditor} latest={latest} openForDelete={openForDelete}
       createLimit={createLimit} overviewError={roomError}
       removedFromList={detail?.deletedAt != null} pendingMissing={Boolean(missing)} lookupFailed={missingDetail.isError && !missingDetail.isFetching}
       retryLookup={() => { void missingDetail.refetch({ cancelRefetch: false }) }}
-      closeEditor={dismiss} refreshRoom={refreshRoom} refreshExpenses={refreshExpenses}
+      closeEditor={dismiss} refreshRoom={refreshRoom}
       pendingCreate={editor === 'new' ? pendingCreate : undefined} memoryOnly={memoryOnly}
       saveAttempt={saveAttempt} finishSave={finishSave} />}
   </>

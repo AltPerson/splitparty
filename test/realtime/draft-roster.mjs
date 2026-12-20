@@ -5,30 +5,26 @@ import process from 'node:process'
 import console from 'node:console'
 import { resolve } from 'node:path'
 import { URL } from 'node:url'
-import { startRuntime, require } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 import { verifyPickerCommitOrder } from './expense-picker-component.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const baseline = process.argv[2]
-const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
-  ? {channel:process.env.SPLITPARTY_BROWSER_CHANNEL} : {})
-const runtime = await startRuntime(baseline ? resolve(baseline) : undefined)
 
-async function call(actor, path, method = 'GET', data) {
-  const response = await actor.request.fetch(runtime.origin + path, {method, headers:{
-    Origin:runtime.origin, 'X-SplitParty-Finance':'expense-allocation-v4',
-  }, ...(data === undefined ? {} : {data})})
-  assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
-  return response.json()
-}
+await runBrowser(async (browser, runtime) => {
+  async function call(actor, path, method = 'GET', data) {
+    const response = await actor.request.fetch(runtime.origin + path, {method, headers:{
+      Origin:runtime.origin, 'X-SplitParty-Finance':'expense-allocation-v4',
+    }, ...(data === undefined ? {} : {data})})
+    assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
+    return response.json()
+  }
 
-async function waitFor(check, label) {
-  const limit = Date.now() + 8000
-  do { if (await check()) return; await pause(30) } while (Date.now() < limit)
-  throw new Error('Timed out: '+label)
-}
+  async function waitFor(check, label) {
+    const limit = Date.now() + 8000
+    do { if (await check()) return; await pause(30) } while (Date.now() < limit)
+    throw new Error('Timed out: '+label)
+  }
 
-try {
   if (!baseline) await verifyPickerCommitOrder(browser, runtime.origin)
   const owner = await browser.newContext({locale:'uk-UA'})
   const member = await browser.newContext({locale:'uk-UA',viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'})
@@ -42,7 +38,7 @@ try {
   const page = await member.newPage()
   let ready = false
   page.on('websocket',socket => socket.on('framereceived',({payload}) => {
-    if (typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload).type === 'ready') ready = true
+    if (runtime.parseFrame(payload)?.type === 'ready') ready = true
   }))
   await page.goto(runtime.origin+path.replace('/api',''))
   await waitFor(() => ready && runtime.requests.filter(row => row.method === 'GET' && row.path.startsWith(path+'/expenses?include=active')).length >= 2,'initial synchronization')
@@ -255,7 +251,4 @@ try {
     console.log('PASS adding inside the consumer and payer pickers preserves selection, amount and reviewed split')
 
   }
-} finally {
-  await browser.close()
-  await runtime.close()
-}
+}, { assets: baseline ? resolve(baseline) : undefined })

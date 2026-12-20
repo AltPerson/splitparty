@@ -1,6 +1,6 @@
 import { identityMode } from './mode.mjs'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { phase, withCleanup, wrangler } from './runner.mjs'
 import console from 'node:console'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -9,7 +9,6 @@ import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../../domain/financial-protocol.ts'
 import { testRooms } from './rooms.mjs'
@@ -21,14 +20,21 @@ import { testLifecycle } from './lifecycle.mjs'
 import { measureReferenceVisibility, measureAttemptBudget, measureRoomBudgets, replayUtcCohorts, testAdmission, testCapacity } from './capacity.mjs'
 import { testCalculator } from './calculator.mjs'
 
-const { mode, output } = identityMode(process.argv.slice(2))
+const { mode, output } = identityMode(process.argv.slice(2), process.env.SPLITPARTY_BENCHMARK_PORT)
+const interrupted = new globalThis.AbortController()
+const { signal: stopSignal } = interrupted
+let firstSignal
+for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(name, () => {
+    if (firstSignal) return
+    const current = stopSignal.aborted ? 'identity teardown' : 'identity ' + mode
+    firstSignal = Error('Interrupted by ' + name + ' during ' + current)
+    interrupted.abort(firstSignal)
+  })
+}
+console.log('Identity mode', mode, process.argv.includes('--direct') ? 'direct' : 'Wrangler')
 const storage = await mkdtemp(join(tmpdir(), 'splitparty-identity-'))
 const local = ['--local', '--persist-to', storage]
-const options = {
-  cwd: new URL('../../', import.meta.url),
-  env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
-}
-const wrangler = 'node_modules/wrangler/bin/wrangler.js'
 const sessionPath = '/api/session'
 const statusPath = '/api/session/status'
 const recoveryPath = '/api/recovery'
@@ -38,28 +44,28 @@ const direct = process.argv.includes('--direct')
 let directRuntime
 let origin
 let server
-let serverExited
-let serverLog
 
 async function getDirectRuntime() {
   if (!directRuntime) {
     const { createDirectRuntime } = await import('./direct-runtime.mjs')
-    directRuntime = await createDirectRuntime(storage)
+    directRuntime = await createDirectRuntime(storage, stopSignal)
   }
+  stopSignal.throwIfAborted()
   return directRuntime
 }
 
 async function migrate(action, timeout) {
-  if (direct) {
-    const runtime = await getDirectRuntime()
-    if (action === 'apply') await runtime.applyMigrations()
-    else await runtime.verifyMigrations()
-    return
-  }
-  const migrated = spawnSync(process.execPath, [wrangler, 'd1', 'migrations', action, 'DB',
-    '--config', 'wrangler.jsonc', ...local], { ...options, stdio: 'inherit', timeout })
-  if (migrated.error) throw migrated.error
-  assert.equal(migrated.status, 0, `D1 migrations ${action} failed`)
+  await phase('setup migrations ' + action, timeout, async () => {
+    if (direct) {
+      const runtime = await getDirectRuntime()
+      if (action === 'apply') await runtime.applyMigrations()
+      else await runtime.verifyMigrations()
+      return
+    }
+    server = wrangler(['d1', 'migrations', action, 'DB', '--config', 'wrangler.jsonc', ...local])
+    await server.wait()
+    server = undefined
+  }, stopSignal)
 }
 
 async function send(path, { method = 'GET', cookie, data, body, headers = {}, from = origin, finance = true } = {}) {
@@ -88,8 +94,9 @@ async function send(path, { method = 'GET', cookie, data, body, headers = {}, fr
     headers = { ...headers, 'Content-Type': 'application/json' }
     body = JSON.stringify(data)
   }
-  const signal = globalThis.AbortSignal.timeout(7_000)
+  const signal = globalThis.AbortSignal.any([stopSignal, globalThis.AbortSignal.timeout(7_000)])
   if (direct) return (await getDirectRuntime()).dispatchFetch(url, { method, headers, body, signal })
+  server.assertRunning()
   if (url.protocol === 'http:') return globalThis.fetch(url, { method, headers, body, signal })
 
   // Trust Wrangler's disposable self-signed certificate only for this test HTTPS request.
@@ -400,76 +407,41 @@ async function testRecovery(a, b) {
 
 async function start(protocol, port, vars = [], state = storage) {
   origin = `${protocol}://127.0.0.1:${port}`
-  serverLog = ''
-  if (direct) {
-    assert.equal(state, storage, 'Direct mode does not support historical upgrade storage')
-    await (await getDirectRuntime()).start(vars)
+  await phase('readiness ' + protocol + ' ' + port, 90_000, async () => {
+    if (direct) {
+      assert.equal(state, storage, 'Direct mode does not support historical upgrade storage')
+      await (await getDirectRuntime()).start(vars)
+    } else {
+      server = wrangler(['dev', '--config', 'test/identity/wrangler.jsonc', '--local', '--persist-to', state,
+        '--ip', '127.0.0.1', '--port', String(port), '--local-protocol', protocol, '--inspector-port', '0',
+        ...vars.flatMap(value => ['--var', value])], { port })
+      await server.wait()
+    }
+    const names = readdirSync(new URL('../../migrations/', import.meta.url)).filter(name => name.endsWith('.sql')).sort()
     const response = await send('/__ready')
     assert.equal(response.status, 200)
-    const names = readdirSync(new URL('../../migrations/', import.meta.url)).filter(name => name.endsWith('.sql')).sort()
     assert.deepEqual(await response.json(), names.map(name => ({ name })))
-    return
-  }
-  server = spawn(process.execPath, [wrangler, 'dev', '--config', 'test/identity/wrangler.jsonc',
-    '--local', '--persist-to', state, '--ip', '127.0.0.1', '--port', String(port), '--local-protocol', protocol,
-    '--inspector-port', '0', ...vars.flatMap((value) => ['--var', value])], {
-    ...options, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  })
-  // Another local Worker can serve the same migrations. Wait for our own listener first.
-  let listening = false
-  server.on('message', message => {
-    let info
-    try { info = JSON.parse(message) } catch { return }
-    if (info?.event === 'DEV_SERVER_READY') listening = info.ip === '127.0.0.1' && info.port === port
-  })
-  serverExited = new Promise((resolve) => {
-    server.once('error', (error) => { serverLog += error.message })
-    server.once('close', resolve)
-  })
-  for (const stream of [server.stdout, server.stderr]) {
-    stream.setEncoding('utf8')
-    stream.on('data', (chunk) => { serverLog = (serverLog + chunk).slice(-8_000) })
-  }
-  // Cold workerd startup can exceed 20 seconds during concurrent local acceptance runs.
-  const deadline = Date.now() + 90_000
-  while (Date.now() < deadline && server.exitCode === null && server.signalCode === null) {
-    if (!listening) {
-      await delay(100)
-      continue
-    }
-    const applied = await send('/__ready')
-      .then(response => response.ok ? response.json() : null)
-      .catch(() => null)
-    if (applied !== null) {
-      const names = readdirSync(new URL('../../migrations/',import.meta.url)).filter(name => name.endsWith('.sql')).sort()
-      assert.deepEqual(applied, names.map(name => ({name})))
-      return
-    }
-    await delay(100)
-  }
-  throw new Error('Identity Worker or migrated D1 did not start')
+  }, stopSignal)
 }
 
 async function stop() {
-  if (server?.pid && server.exitCode === null && server.signalCode === null) {
-    if (process.platform === 'win32') {
-      spawnSync('taskkill.exe', ['/PID', String(server.pid), '/T', '/F'], { windowsHide: true })
-      await serverExited
-      return
-    }
-    process.kill(-server.pid, 'SIGTERM')
-    if (await Promise.race([serverExited.then(() => false), delay(2_000, true, { ref: false })])) {
-      process.kill(-server.pid, 'SIGKILL')
-    }
-    await serverExited
-  }
+  if (!server) return
+  await phase('stop Wrangler', 10_000, server.stop)
+  server = undefined
 }
 
 async function testHistoricalUpgrade() {
   verifySettlementUpgrade()
   await import('./calculator-cutover.mjs')
   const upgradeStorage = join(storage, 'populated-upgrade')
-  prepareAllocationUpgrade(upgradeStorage)
+  const timeout = process.platform === 'win32' ? 120_000 : 45_000
+  await prepareAllocationUpgrade(upgradeStorage, args => phase('legacy setup ' + args[1], timeout, async () => {
+    server = wrangler(args, { capture: true })
+    const { code, stdout, stderr } = await server.wait()
+    server = undefined
+    assert.equal(code, 0, stdout + stderr)
+    return stdout
+  }, stopSignal))
   await start('http', 8793, ['ALLOW_LOCAL_HTTP:true'], upgradeStorage)
   await testAllocationUpgrade({ expectResponse, expectError, send })
   await stop()
@@ -590,6 +562,7 @@ async function runBeta() {
   await testRecovery(a, b)
   await testSessionStatus(await create())
   await testSessionActivity(a)
+  console.log('PASS sessions, rotation and legacy recovery')
   await testProfileAccess({ create, send, expectResponse, expectError, fixture, state })
   await testRooms({ create, expectResponse, expectError, send, origin })
   await testExpenses({ create, expectResponse, expectError, send })
@@ -597,6 +570,7 @@ async function runBeta() {
   await testCalculator({ create, expectResponse, expectError, send })
   await testLifecycle({ create, expectResponse, send })
   await testCapacity({ create, expectResponse, expectError, send })
+  console.log('PASS profile access, rooms, expenses, settlements, calculator, lifecycle and capacity')
   await stop()
   await start('https', 8794, ['SESSION_IDLE_SECONDS:111', 'SESSION_ABSOLUTE_SECONDS:222', 'RECOVERY_TTL_SECONDS:333'])
   const secure = await create(a.cookie, true, 222)
@@ -632,65 +606,87 @@ async function runBeta() {
     : 'Identity D1 integration passed: 3 two-request races, 3 atomic fault probes, real HTTP and HTTPS cookie policy.')
 }
 
-try {
-  const budgetOutput = mode === '--budget-output' && output
-  const attemptOutput = mode === '--attempt-output' && output
-  const referenceOutput = mode === '--reference-output' && output
-  const lifecycleOnly = mode === '--lifecycle-only'
-  if (mode === '--guest-retention-only') {
-    await migrate('apply', 60_000)
-    await start('http', 8797, ['ALLOW_LOCAL_HTTP:true'])
-    await testGuestRetention()
-  } else if (mode === '--credential-cleanup-only') {
-    await migrate('apply', 60_000)
-    await start('http', 8798, ['ALLOW_LOCAL_HTTP:true'])
-    await testCredentialRetention()
-  } else if (mode === '--legacy-upgrade-only') {
-    await testHistoricalUpgrade()
-  } else if (referenceOutput || budgetOutput || attemptOutput || lifecycleOnly || mode === '--capacity-only' || mode === '--calculator-only') {
-    await migrate('apply', budgetOutput ? 180_000 : 60_000)
-    if (referenceOutput) {
-      await start('http',Number(process.env.SPLITPARTY_BENCHMARK_PORT ?? 8845),['ALLOW_LOCAL_HTTP:true'])
-      writeFileSync(referenceOutput,JSON.stringify(await measureReferenceVisibility({send,expectResponse}, process.argv.includes('--without-reference-index'))))
-    } else if (lifecycleOnly) {
-      await start('http',8798,['ALLOW_LOCAL_HTTP:true'])
-      await testLifecycle({create,expectResponse,send})
-    } else if (mode === '--calculator-only') {
-      await start('http',8798,['ALLOW_LOCAL_HTTP:true'])
-      await testCalculator({create,expectResponse,expectError,send})
-    } else if (attemptOutput) {
-      await start('http', 8795, ['ALLOW_LOCAL_HTTP:true', 'ROOM_DAILY_CREATION_LIMIT:2'])
-      const measures = await measureAttemptBudget({send,expectResponse})
-      const utcReplay = await replayUtcCohorts({create,expectResponse})
-      writeFileSync(attemptOutput,JSON.stringify({...measures,utcReplay}))
+async function execute() {
+  if (mode === 'default') return runBeta()
+  if (mode === '--legacy-upgrade-only') return testHistoricalUpgrade()
+
+  const small = process.argv.includes('--small-fixtures')
+  const benchmarkPort = process.env.SPLITPARTY_BENCHMARK_PORT
+  const allow = ['ALLOW_LOCAL_HTTP:true']
+  await migrate('apply', mode === '--budget-output' ? 180_000 : 60_000)
+  switch (mode) {
+    case '--guest-retention-only':
+      await start('http', 8797, allow)
+      return testGuestRetention()
+    case '--credential-cleanup-only':
+      await start('http', 8798, allow)
+      return testCredentialRetention()
+    case '--reference-output': {
+      await start('http', Number(benchmarkPort ?? 8845), allow)
+      const report = await measureReferenceVisibility({ send, expectResponse }, process.argv.includes('--without-reference-index'))
+      return writeFileSync(output, JSON.stringify(report))
+    }
+    case '--lifecycle-only':
+      await start('http', 8798, allow)
+      return testLifecycle({ create, expectResponse, send })
+    case '--calculator-only':
+      await start('http', 8798, allow)
+      return testCalculator({ create, expectResponse, expectError, send })
+    case '--attempt-output': {
+      await start('http', 8795, [...allow, 'ROOM_DAILY_CREATION_LIMIT:2'])
+      const measures = await measureAttemptBudget({ send, expectResponse })
+      const utcReplay = await replayUtcCohorts({ create, expectResponse })
+      writeFileSync(output, JSON.stringify({ ...measures, utcReplay }))
       console.log('Attempt bucket: final-slot race, pre-handler refusal, reset and late request passed.')
-    } else if (budgetOutput) {
-      const smallFixtures = process.argv.includes('--small-fixtures')
-      const port = Number(process.env.SPLITPARTY_BENCHMARK_PORT ?? (smallFixtures ? 8797 : 8799))
-      await start('http', port, ['ALLOW_LOCAL_HTTP:true'])
+      return
+    }
+    case '--budget-output': {
+      await start('http', Number(benchmarkPort ?? (small ? 8797 : 8799)), allow)
       const results = []
-      await measureRoomBudgets({send,expectResponse}, (report) => {
+      return measureRoomBudgets({ send, expectResponse }, report => {
         results.push(report)
-        writeFileSync(budgetOutput,JSON.stringify(results))
-        console.log('Completed quota experiment',report.config.name,report.visits)
-      }, smallFixtures)
-    } else {
-      await start('http', 8798, ['ALLOW_LOCAL_HTTP:true'])
+        writeFileSync(output, JSON.stringify(results))
+        console.log('Completed quota experiment', report.config.name, report.visits)
+      }, small)
+    }
+    case '--capacity-only': {
+      await start('http', 8798, allow)
       await testCapacity({ create, expectResponse, expectError, send })
       const counters = await (await expectResponse('/__fixture', 200, { method: 'POST', data: { action: 'capacity-admission' } })).json()
       const limit = counters.at(-1).successful_creations + 1
       await stop()
       await start('http', 8798, ['ALLOW_LOCAL_HTTP:true', 'ROOM_DAILY_CREATION_LIMIT:' + limit])
-      await testAdmission({ create, send, expectResponse }, limit)
+      return testAdmission({ create, send, expectResponse }, limit)
     }
-  } else {
-    await runBeta()
+    default:
+      assert.fail('Unknown identity suite')
   }
-} catch (error) {
-  console.error(serverLog)
-  throw error
-} finally {
-  await stop()
-  await directRuntime?.dispose()
-  await rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
 }
+
+async function teardown() {
+  // Stop pending work, but never race a signal against resource release.
+  interrupted.abort()
+  await stop()
+  const removeStorage = () => rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+  if (!directRuntime) return removeStorage()
+  const forced = await directRuntime.dispose(removeStorage)
+  if (forced) throw Error('Forced shutdown of stalled direct workerd')
+}
+
+await withCleanup(
+  () => phase('identity ' + mode, output ? 3600_000 : 180_000, execute, stopSignal),
+  async () => {
+    // During execution the signal is already reported by phase(). A later
+    // signal must survive teardown's own abort, including simultaneous faults.
+    const executionSignal = firstSignal
+    try {
+      await phase('identity teardown', 20_000, teardown)
+    } catch (error) {
+      if (firstSignal !== executionSignal) {
+        throw new AggregateError([firstSignal, error], 'Interrupted during cleanup', { cause: error })
+      }
+      throw error
+    }
+    if (firstSignal !== executionSignal) throw firstSignal
+  },
+)

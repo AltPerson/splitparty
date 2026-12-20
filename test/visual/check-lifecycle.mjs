@@ -8,6 +8,26 @@ import { supervise } from './lifecycle.mjs'
 
 const output = mkdtempSync(join(tmpdir(), 'splitparty-check-lifecycle-'))
 try {
+  const controller = new globalThis.AbortController()
+  const active = supervise('interaction-states.playwright.js', join(output, 'interrupt'), controller.signal)
+  controller.abort()
+  const interrupted = await active
+  assert.equal(interrupted.report.status, 'FAIL')
+  assert.equal(interrupted.report.failure, 'Interrupted')
+  assert.equal(interrupted.report.cleanupFailure, undefined)
+  assert.equal(interrupted.pendingState, undefined)
+  console.log('PASS interruption and cleanup')
+
+  const injected = await supervise('page-error-probe.js', join(output, 'page-error'), new globalThis.AbortController().signal)
+  assert.equal(injected.report.status, 'FAIL')
+  assert.equal(injected.report.phase, 'scenario')
+  assert.equal(injected.report.pageErrors, 1)
+  assert.equal(injected.report.unhandledRejections, 0)
+  assert.equal(injected.report.cleanupFailure, undefined)
+  assert.equal(injected.pendingState, undefined)
+  assert.doesNotMatch(JSON.stringify(injected.report), /private browser probe/)
+  console.log('PASS uncaught page error in a second context')
+
   for (const phase of ['setup', 'readiness', 'scenario']) {
     const { signal } = new globalThis.AbortController()
     const { report, pendingState } = await supervise('interaction-states.playwright.js',

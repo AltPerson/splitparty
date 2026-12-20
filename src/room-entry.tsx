@@ -10,15 +10,15 @@ import { CopyButton } from './copy-button'
 import { useApiCopy, useCopy, useLanguage } from './language'
 import { localizedInvitationUrl } from './api'
 
-type EntryFailure = ({ error: string } | { apiError: unknown }) & { retryAt?: number }
+type EntryFailure = { apiError: unknown; retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
 
-export function Landing({ findRoom, memberships, creationUnavailable, creationLimits, canCreate = true }: {
-  findRoom: (code: string, signal: AbortSignal) => EntryAttempt | Promise<EntryAttempt>
-  memberships?: ReactNode
+export function Landing({ findRoom, memberships, creationUnavailable, creationLimits, canCreate }: {
+  findRoom: (code: string, signal: AbortSignal) => Promise<EntryAttempt>
+  memberships: ReactNode
   creationUnavailable?: { label: string; description: string }
-  creationLimits?: ReactNode
-  canCreate?: boolean
+  creationLimits: ReactNode
+  canCreate: boolean
 }) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
@@ -26,7 +26,7 @@ export function Landing({ findRoom, memberships, creationUnavailable, creationLi
   const [failure, setFailure] = useState<EntryFailure | 'invalid-code'>()
   const error = failure === 'invalid-code'
     ? copy('Введи код із 8 символів, як у прикладі.', 'Enter an 8-character code, as shown in the example.')
-    : failure && ('apiError' in failure ? apiMessage(failure.apiError) : failure.error)
+    : failure && apiMessage(failure.apiError)
   const input = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const [retryAt, setRetryAt] = useState(0)
@@ -54,7 +54,6 @@ export function Landing({ findRoom, memberships, creationUnavailable, creationLi
     const request = new AbortController()
     pending.current = request
     try {
-      if (request.signal.aborted) return
       const result = await findRoom(code, request.signal)
       if (request.signal.aborted) return
       if ('href' in result) {
