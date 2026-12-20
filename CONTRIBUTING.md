@@ -2,6 +2,18 @@
 
 Work on the application from `master`. Start with [the local setup](README.md#run-locally) and [working agreements](AGENTS.md). Run commands from the repository root after `npm ci`. Use disposable local data.
 
+## Where changes belong
+
+| Starting point at [184abad](https://github.com/AltPerson/splitparty/tree/184abad) | Current owner |
+| --- | --- |
+| `App.tsx`, `real-app.tsx` and the retired demo | [main](src/main.tsx) mounts the document, [live routes](src/live-routes.tsx) match the URL, [RealRoom](src/rooms/RealRoom.tsx) renders a room. The [real-flow replacements](https://github.com/AltPerson/splitparty/pull/121) run against local D1. |
+| Room actions in `room-management.tsx` and transport in `api.ts` | [Room controls](src/rooms), [entry and reconciliation](src/rooms/use-entry-reconciliation.tsx) and [wire decoders](src/rooms/api). Transport and common errors stay in [api](src/api.ts). |
+| Shared expense and settlement requests | [Expense commands and reads](src/expenses/api), [editor](src/expenses/LiveExpenseEditor.tsx), [domain rules](domain) and [expense storage](worker/expenses). |
+| Mixed routing, response and SQL logic | [Dispatch](worker/index.ts), [room handlers and stores](worker/rooms), [session checks](worker/session-auth.ts) and [scheduled work](#realtime-and-scheduled-work). |
+| One-off checks and local scripts | [Test guide](test/README.md) for fixtures and suites, [scripts](scripts) for smoke, quality and release guards. |
+
+Follow imports from a screen to its feature and transport, or from a Worker entry to an HTTP handler and store. Both may import pure rules from `domain`. Keep those rules independent of React, Worker bindings and test fixtures. A feature owns its content and layout. Share interaction behavior such as focus and dismissal through [Sheet](src/ui.tsx). Keep the [base styles](src/styles.css) before [expense styles](src/expenses-visual.css). Check generated classes for sheet variants, membership actions and transfer directions before removing a selector.
+
 ## Find a screen
 
 [index.html](index.html) loads [main.tsx](src/main.tsx). One BrowserRouter owns history. [LiveRoutes](src/live-routes.tsx) declares the live screens. LiveLayout validates the room parameter before reads and keeps the session, deletion receipt, creation limits and Join draft mounted across screens. Check the examples with `node test/visual/run.mjs <name>`.
@@ -86,6 +98,12 @@ The [transport tests](src/api.test.ts) exercise `DELETE /api/profile-access` dir
 1. [LiveSettlementDialog](src/live-settlements.tsx) passes the selected IDs, revisions and room intent to the [preview and confirmation requests](src/expenses/api/settlements.ts). The [handler](worker/settlement-http.ts) validates the actor and selection. The [store](worker/settlement-store.ts) guards the write again in D1. See the [roster race](test/identity/settlement-roster-race.mjs).
 2. After a lost response, [reviewSettlement](src/expenses/settlement-review.ts) looks for all reviewed revisions in a single sealed round. The dialog verifies its detail before announcing success. Check [reconciliation](test/visual/api-settlement-conflicts.playwright.js) and [keyboard dismissal and in-flight locks](test/visual/api-financial-dismissal.playwright.js).
 3. For changes involving former members, follow [expense impact](domain/expense-impact.ts). For individual balances, follow the [calculation query](worker/calculation-store.ts), [per-viewer projection](domain/personal-balances.ts) and [client validation](src/expenses/api/calculations.ts).
+
+### Delete a room and resume a purge
+
+1. In [RoomDeletion](src/rooms/RoomDeletion.tsx), the local `resolveDeletion` helper sends a POST after confirmation. An ambiguous response leads to a [status GET](src/rooms/api/delete-room.ts). An available room needs a fresh confirmation. The dialog checks whether the result still belongs to the active operation before updating its cache or feedback. See [lost responses](test/visual/api-room-management-failures.playwright.js).
+2. [handleRoomDeletion](worker/rooms/delete-room.http.ts) checks the body and maps refusals to HTTP. The [store](worker/rooms/delete-room.store.ts) guards the update of `deleted_at` with organizer, room and session checks. This write commits before cleanup. A pending purge returns 202 and a completed purge returns 200. Status reads recheck the session so a revoked guest cannot mistake a missing row for success.
+3. A failed purge leaves a job for [scheduled cleanup](worker/room-cleanup.ts). The request and job use the same lease. Each D1 batch deletes a bounded slice and advances its stage only when that table is empty. An expired owner cannot advance a replacement's lease. Check [revocation and cleanup faults](test/identity/room-sync.test.ts), [partial purges](test/identity/calculator.mjs) and [job ordering](worker/scheduled.test.ts).
 
 ## Realtime and scheduled work
 
