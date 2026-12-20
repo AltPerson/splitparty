@@ -113,59 +113,12 @@ export function calculateRoundBalances(
 }
 
 /** The nonzero shares owed to the payer of one expense. */
-export function expenseObligations(expense: Expense): readonly Transfer[] {
-  return allocateExpenseShares(expense)
-    .filter(({ participantId, amount }) => participantId !== expense.payerId && amount > 0)
-    .map(({ participantId, amount }) => ({ fromParticipantId: participantId, toParticipantId: expense.payerId, amount }))
+export function expenseObligations(expense: Expense) {
+  return obligationsFromShares(expense.payerId, allocateExpenseShares(expense))
 }
 
-/** Net sealed expenses within each participant pair. */
-export function bilateralTransfers(
-  participantIds: readonly string[], expenses: readonly Expense[],
-): readonly Transfer[] {
-  const known = emptyBalances(participantIds)
-  const pairs = new Map<string, Map<string, bigint>>()
-  const requireParticipant = (id: string) => {
-    if (!known.has(id)) throw new Error(`Unknown participant: ${id}`)
-  }
-  function apply({ fromParticipantId: from, toParticipantId: to, amount }: Transfer) {
-    requireParticipant(from)
-    requireParticipant(to)
-    if (from === to) throw new Error('Transfers must be between distinct participants')
-    const change = positiveAmount(amount)
-    const [first, second] = from < to ? [from, to] : [to, from]
-    let peers = pairs.get(first)
-    if (!peers) pairs.set(first, peers = new Map())
-    peers.set(second, (peers.get(second) ?? 0n) + (from === first ? change : -change))
-  }
-  for (const expense of expenses) {
-    requireParticipant(expense.payerId)
-    expense.consumerIds.forEach(requireParticipant)
-    for (const obligation of expenseObligations(expense)) apply(obligation)
-  }
-
-  const transfers: Transfer[] = []
-  for (const first of [...pairs.keys()].sort()) {
-    const peers = pairs.get(first)!
-    for (const second of [...peers.keys()].sort()) {
-      const balance = peers.get(second)!
-      if (balance === 0n) continue
-      const amount = Number(balance > 0n ? balance : -balance)
-      if (!Number.isSafeInteger(amount)) throw new RangeError('Pair balance exceeds the safe integer range')
-      transfers.push(balance > 0n ? { fromParticipantId: first, toParticipantId: second, amount }
-        : { fromParticipantId: second, toParticipantId: first, amount })
-    }
-  }
-  return transfers
-}
-
-export function personalTransfers(transfers: readonly Transfer[], participantId: string) {
-  const outgoingTransfers = transfers.filter((transfer) => transfer.fromParticipantId === participantId)
-  const incomingTransfers = transfers.filter((transfer) => transfer.toParticipantId === participantId)
-  function total(rows: readonly Transfer[]) {
-    const amount = rows.reduce((sum, row) => sum + row.amount, 0)
-    if (!Number.isSafeInteger(amount)) throw new RangeError('Personal transfer total exceeds the safe integer range')
-    return amount
-  }
-  return { outgoingTransfers, incomingTransfers, outgoingTotal: total(outgoingTransfers), incomingTotal: total(incomingTransfers) }
+export function obligationsFromShares(payerId: string, shares: readonly ExpenseShare[]): readonly Transfer[] {
+  return shares
+    .filter(({ participantId, amount }) => participantId !== payerId && amount > 0)
+    .map(({ participantId, amount }) => ({ fromParticipantId: participantId, toParticipantId: payerId, amount }))
 }

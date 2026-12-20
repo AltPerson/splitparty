@@ -1,7 +1,7 @@
 import { expenseCreateProtocol, financialProtocol } from '../domain/financial-protocol'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
-import { expenseAllocation, expenseObligations } from '../domain/settlement'
+import { departedExpenseImpact } from '../domain/expense-impact'
 import { authenticatedSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
 import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, hashSecret, isRecord, readJson, requestGuard, validId } from './http-security'
@@ -121,53 +121,25 @@ async function mutateExpense(write: ExpenseWrite) {
   }
 
   const { input } = change
-  const { results: roster } = await expenseImpactRoster(db, room, session)
-  if (!roster.length) return apiError(404, 'room_not_found')
-  if (roster[0].roster_version !== intent.rosterVersion) return apiError(409, 'membership_changed')
-  const hasFormer = roster[0].profile_id !== null
-  const before = (hasFormer || confirmed) ? await expenses.readExpense(db, room, route.id, session) : null
+  const roster = await expenseImpactRoster(db, room, session)
+  if (!roster) return apiError(404, 'room_not_found')
+  if (roster.rosterVersion !== intent.rosterVersion) return apiError(409, 'membership_changed')
+  const before = (roster.departed.length || confirmed) ? await expenses.readExpense(db, room, route.id, session) : null
   if (before && before.creator_id !== actor) return apiError(403, 'expense_creator_required')
   const snapshot = before && expenses.expenseView(before)
-  const impact = []
-  if (hasFormer && snapshot && snapshot.revision === expectedRevision && snapshot.deletedAt === null && snapshot.settlementRoundId === null) {
-    const oldAllocation = expenseAllocation(snapshot)
-    const updatedExpense = input && { ...input, allocationPolicy: snapshot.allocationPolicy }
-    const newAllocation = updatedExpense && expenseAllocation(updatedExpense)
-    const oldTransfers = expenseObligations(snapshot)
-    const newTransfers = updatedExpense ? expenseObligations(updatedExpense) : []
-    for (const profile of roster) {
-      const id = profile.profile_id
-      if (id === null) continue
-      const oldShare = oldAllocation.shares.find(({ participantId }) => participantId === id)?.amount
-      const newShare = newAllocation ? newAllocation.shares.find(({ participantId }) => participantId === id)?.amount : undefined
-      const wasPayer = snapshot.payerId === id
-      const isPayer = input?.payerId === id
-      if ((isPayer && !wasPayer) || (newShare !== undefined && oldShare === undefined)) {
-        return apiError(400, 'invalid_participants')
+  const reviewable = snapshot && snapshot.revision === expectedRevision && snapshot.deletedAt === null &&
+    snapshot.settlementRoundId === null
+  if (reviewable) {
+    const result = departedExpenseImpact(snapshot, input, roster.departed)
+    if (result.kind === 'invalid_participants') return apiError(400, result.kind)
+    const { impact } = result
+    if (impact.length) {
+      const impactDigest = await hashSecret(JSON.stringify([session.hash, room, actor, route.id, request.method,
+        expectedRevision, intent, input ?? null, impact]))
+      if (confirmed !== impactDigest) {
+        return reply({ error: { code: 'departed_expense_impact', impact, rosterVersion: intent.rosterVersion, impactDigest } }, 409)
       }
-      const oldCost = wasPayer ? oldAllocation.payerNetCost : oldShare
-      const newCost = isPayer && newAllocation ? newAllocation.payerNetCost : newShare
-      const oldReceivable = wasPayer ? snapshot.amount - oldAllocation.payerNetCost : 0
-      const newReceivable = isPayer && input && newAllocation ? input.amount - newAllocation.payerNetCost : 0
-      const related = ({ fromParticipantId, toParticipantId }: (typeof oldTransfers)[number]) => fromParticipantId === id || toParticipantId === id
-      const beforePairs = oldTransfers.filter(related)
-      const afterPairs = newTransfers.filter(related)
-      if (wasPayer !== isPayer || (oldShare ?? 0) !== (newShare ?? 0) || (oldCost ?? 0) !== (newCost ?? 0) ||
-        JSON.stringify(beforePairs) !== JSON.stringify(afterPairs)) {
-        impact.push({ participantId: id, displayName: profile.display_name, before: oldCost ?? 0, after: newCost ?? 0,
-          receivingBefore: oldReceivable, receivingAfter: newReceivable, payerBefore: snapshot.payerId, payerAfter: input?.payerId ?? null,
-          beforePairs, afterPairs })
-      }
-    }
-  }
-  if (impact.length) {
-    const impactDigest = await hashSecret(JSON.stringify([session.hash, room, actor, route.id, request.method,
-      expectedRevision, intent, input ?? null, impact]))
-    if (confirmed !== impactDigest) {
-      return reply({ error: { code: 'departed_expense_impact', impact, rosterVersion: intent.rosterVersion, impactDigest } }, 409)
-    }
-  } else if (confirmed && snapshot?.revision === expectedRevision && snapshot.deletedAt === null && snapshot.settlementRoundId === null) {
-    return apiError(409, 'membership_changed')
+    } else if (confirmed) return apiError(409, 'membership_changed')
   }
   const result = await expenses.changeExpense(db, {
     room, expenseId: route.id, actor, expectedRevision, session, intent, ...change,

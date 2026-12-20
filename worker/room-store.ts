@@ -141,13 +141,18 @@ export function roomDetails(db: D1Database, id: string, session: Session, includ
 }
 
 // LEFT JOIN retains an authorized actor row even when nobody has departed.
-export function expenseImpactRoster(db: D1Database, id: string, session: Session) {
-  return db.prepare(`SELECT r.roster_version, former.id AS profile_id, former.display_name
+export async function expenseImpactRoster(db: D1Database, id: string, session: Session) {
+  const { results } = await db.prepare(`SELECT r.roster_version, former.id AS profile_id, former.display_name
     FROM ${memberships} LEFT JOIN participants AS former
       ON former.room_id=r.id AND former.membership_state<>'active'
     WHERE r.id=? AND ${ordinaryMember} ORDER BY former.created_at, former.id`)
     .bind(id, session.guestId, ...sessionBindings(session))
-    .all<{ roster_version: number; profile_id: string | null; display_name: string | null }>()
+    .all<{ roster_version: number } & ({ profile_id: string; display_name: string } | { profile_id: null; display_name: null })>()
+  if (!results.length) return null
+  return {
+    rosterVersion: results[0].roster_version,
+    departed: results.flatMap(row => row.profile_id === null ? [] : [{ id: row.profile_id, displayName: row.display_name }]),
+  }
 }
 
 export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"

@@ -1,4 +1,5 @@
-import { expenseObligations, requireAllocationPolicy } from '../domain/settlement'
+import { personalBalances } from '../domain/personal-balances'
+import { requireAllocationPolicy } from '../domain/settlement'
 import { activeRosterPreview, liveRoom, liveSession, membershipScope, openInvitingRoom, returnableMembership, sessionBindings } from './room-store'
 import type { Session } from './room-store'
 import type { RoomCurrency } from '../domain/room-currency'
@@ -50,29 +51,15 @@ export function calculationView(room: string, row: unknown) {
   if (state.sealed === null) return { ...calculationMetadata(room,state), hasFinalized:null, pairs:null }
   const rows = JSON.parse(state.sealed) as ExpenseRow[]
   const names = new Map<string,string>(state.names === null ? [] : JSON.parse(state.names))
-  type Item = {id:string;description:string; allocationPolicy:ReturnType<typeof requireAllocationPolicy>; direction:'outgoing'|'incoming'; amount:number}
-  const pairs = new Map<string,{balance:bigint;contributions:Item[]}>()
-  for (const expense of rows) {
-    const allocationPolicy = requireAllocationPolicy(expense.allocation_policy)
-    const consumerIds = JSON.parse(expense.consumer_ids) as string[]
-    if (![expense.payer_id,...consumerIds].every((id)=>names.has(id))) throw new Error('Unknown participant in sealed expense')
-    for (const share of expenseObligations({amount:expense.amount,payerId:expense.payer_id,consumerIds,allocationPolicy})) {
-      if (share.fromParticipantId!==state.viewer && share.toParticipantId!==state.viewer) continue
-      const outgoing = share.fromParticipantId===state.viewer
-      const peer = outgoing ? share.toParticipantId : share.fromParticipantId
-      const pair = pairs.get(peer) ?? {balance:0n,contributions:[]}
-      pair.balance += BigInt(share.amount) * (outgoing ? 1n : -1n)
-      pair.contributions.push({id:expense.id,description:expense.description,allocationPolicy,
-        direction:outgoing?'outgoing':'incoming',amount:share.amount})
-      pairs.set(peer,pair)
-    }
+  const expenses = rows.map(row => ({
+    id: row.id, description: row.description, amount: row.amount, payerId: row.payer_id,
+    consumerIds: JSON.parse(row.consumer_ids) as string[], allocationPolicy: requireAllocationPolicy(row.allocation_policy),
+  }))
+  return {
+    ...calculationMetadata(room, state),
+    hasFinalized: expenses.length > 0,
+    pairs: personalBalances(state.viewer, names, expenses),
   }
-  return { ...calculationMetadata(room,state), hasFinalized:rows.length>0,
-    pairs:[...pairs].sort(([a],[b])=>a.localeCompare(b)).map(([id,{balance,contributions}])=>{
-      const amount = Number(balance)
-      if (!Number.isSafeInteger(amount)) throw new RangeError('Pair balance exceeds the safe integer range')
-      return {peer:{id,name:names.get(id)!},outgoing:Math.max(0,amount),incoming:Math.max(0,-amount),contributions}
-    }) }
 }
 
 export async function readCalculation(db: D1Database, room: string, session: Session, known?: string | null) {
