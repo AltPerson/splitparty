@@ -25,7 +25,11 @@ export async function withCleanup(run, cleanup) {
 export async function phase(name, ms, task, signal) {
   const start = Date.now()
   const end = Promise.withResolvers()
-  const interrupt = () => end.reject(signal.reason)
+  const interrupt = () => {
+    // The enclosing suite can reject first. Keep the nested setup or readiness phase visible.
+    console.error('Interrupted during', name)
+    end.reject(signal.reason)
+  }
   signal?.throwIfAborted()
   signal?.addEventListener('abort', interrupt, { once: true })
   const timer = globalThis.setTimeout(() => end.reject(Error('deadline exceeded')), ms)
@@ -70,8 +74,9 @@ export function wrangler(args, { port } = {}) {
       return
     }
     // A matching ledger on a foreign port is not proof of ownership.
-    const info = await Promise.race([ready.promise, closed.then(() => {
-      throw startupError ?? Error('Worker exited before binding port ' + port)
+    const info = await Promise.race([ready.promise, closed.then(code => {
+      const reason = child.signalCode ?? 'exit ' + code
+      throw startupError ?? Error('Worker exited before binding port ' + port + ' (' + reason + ')')
     })])
     assert.equal(info.ip, '127.0.0.1')
     assert.equal(info.port, port, 'Worker bound an unexpected port')
