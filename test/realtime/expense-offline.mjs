@@ -31,6 +31,7 @@ async function check(runtime, scenario) {
   }
   const release = Promise.withResolvers()
   const sync = Promise.withResolvers()
+  const retryBody = Promise.withResolvers()
   try {
     await api('/api/session')
     const { room } = await api('/api/rooms', { name: 'Offline', displayName: 'Author' })
@@ -250,6 +251,7 @@ async function check(runtime, scenario) {
       await offline(false)
       await wait(350)
       assert.deepEqual(revisions(), [1])
+      if (scenario === 'nested') runtime.holdNextBody({ method: 'DELETE', path, status: 409 }, retryBody.promise)
       const reply = page.waitForResponse(r => r.url() === url && r.request().method() !== 'GET')
       await submit.click()
       const response = await reply
@@ -260,9 +262,17 @@ async function check(runtime, scenario) {
         assert.ok(await submit.isDisabled() && await button('Delete expense').isDisabled())
         await ack.click()
         assert.ok(await submit.isEnabled())
+      } else if (scenario === 'nested') {
+        const editor = page.getByRole('dialog', { name: 'Edit expense', exact: true })
+        const confirmation = page.getByRole('dialog', { name: 'Delete expense?', exact: true })
+        assert.ok(await editor.isVisible() && await confirmation.isVisible())
+        retryBody.resolve()
+        await confirmation.waitFor({ state: 'hidden' })
+        await editor.waitFor({ state: 'hidden' })
+        assert.equal(await dialog.count(), 0)
+        await page.locator('.notification[data-tone=info]').getByText('This expense has already been deleted.').waitFor()
       } else {
         await dialog.waitFor({ state: 'hidden' })
-        if (committed) await page.locator('.notification[data-tone=info]').getByText('This expense has already been deleted.').waitFor()
       }
       assert.deepEqual(revisions(), [1, 1])
       assert.deepEqual(await row(), removing ? deleted : changed)
@@ -272,6 +282,7 @@ async function check(runtime, scenario) {
   } finally {
     release.resolve()
     sync.resolve()
+    retryBody.resolve()
     await context.close()
   }
 }
