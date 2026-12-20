@@ -41,8 +41,8 @@ async (page) => {
   }
 
   for (const width of [320, 1440]) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
-    const anon = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
+    const context = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 900 }, reducedMotion: 'reduce' })
+    const anon = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 900 }, reducedMotion: 'reduce' })
     const releases = []
     const screenshot = async (tab, name) => {
       if (width !== 1440) return
@@ -190,7 +190,7 @@ async (page) => {
       })
       check(received.status() === 201, 'The Worker issues a short-lived private link')
       const { url: connectUrl } = await received.json()
-      const receiverContext = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
+      const receiverContext = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 900 }, reducedMotion: 'reduce' })
       try {
         const receiver = await receiverContext.newPage()
         const privatePreview = base + '/api/profile-access/preview'

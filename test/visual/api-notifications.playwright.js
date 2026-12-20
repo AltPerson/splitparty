@@ -101,7 +101,7 @@ async (page) => {
 
   for (const width of [390, 1440, 320, 440]) {
     const reduced = width === 1440
-    const context = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: reduced ? 'reduce' : 'no-preference' })
+    const context = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 844 }, reducedMotion: reduced ? 'reduce' : 'no-preference' })
     let warningContext
     try {
       await context.addInitScript(() => {
@@ -457,7 +457,7 @@ async (page) => {
         await copyConnect.press('Enter')
         await connect.locator('.copy-action-confirmation').waitFor()
         await checkCopyCooldown(tab, copyConnect, 'link', connectWrites)
-        const connectedContext = await browser.newContext({ viewport: { width: 440, height: 844 } })
+        const connectedContext = await browser.newContext({ locale: 'uk-UA', viewport: { width: 440, height: 844 } })
         try {
           const connected = await connectedContext.newPage()
           await connected.goto(connectHref)
@@ -476,7 +476,7 @@ async (page) => {
         await dialog(tab, 'Доступ до профілю').getByRole('button', { name: /^Перенести доступ/ }).click()
         const privateLink = dialog(tab, 'Перенесення доступу')
         const href = await privateLink.locator('.invite-preview code').textContent()
-        const receivingContext = await browser.newContext({ viewport: { width: 440, height: 844 } })
+        const receivingContext = await browser.newContext({ locale: 'uk-UA', viewport: { width: 440, height: 844 } })
         try {
           const receiver = await receivingContext.newPage()
           await receiver.goto(href)
@@ -529,7 +529,7 @@ async (page) => {
         await tab.evaluate(() => globalThis.releaseCopy())
         check(await privateLink.locator('[data-copied], .copy-action-error').count() === 0, 'Expired private credential ignores pending copy')
         await close(tab, privateLink)
-        warningContext = await browser.newContext({ viewport: { width, height: 844 } })
+        warningContext = await browser.newContext({ locale: 'uk-UA', viewport: { width, height: 844 } })
         tab = await warningContext.newPage()
         toast = tab.locator('.notification')
         await tab.goto(base + '/create')

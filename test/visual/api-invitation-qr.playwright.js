@@ -4,6 +4,10 @@ async (page, financeHeaders) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
+  const preview = globalThis.process.env.VITE_LANGUAGE_PREVIEW === '1'
+  // The footer popover is behind the modal. Exercise its handler while the invitation stays open.
+  const switchLanguage = (target, name) => target.getByRole('button', { name, exact: true, includeHidden: true })
+    .evaluate(button => button.click())
   const decoder = 'node_modules/jsqr/dist/jsQR.js'
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const role = (scope, kind, name) => scope.getByRole(kind, { name, exact: true })
@@ -117,12 +121,10 @@ async (page, financeHeaders) => {
     check(await role(member, 'button', 'Закрити кімнату').count() === 0, 'Member may share without closure permission')
     const inviteQR = role(invite, 'img', 'QR-код запрошення')
     let decodedInvite = await verifyShare(member, invite, invitationUrl, 'uk')
-    const english = role(member, 'button', 'English')
-    if (await english.count()) {
-      // The footer is behind a native dialog. Trigger its existing handler to exercise a rerender while open.
-      await english.evaluate((button) => button.click())
+    if (preview) {
+      await switchLanguage(member, 'English')
       decodedInvite = await verifyShare(member, role(member, 'dialog', 'Invite friends'), invitationUrl, 'en')
-      await role(member, 'button', 'Українська').evaluate((button) => button.click())
+      await switchLanguage(member, 'Українська')
       await invite.waitFor()
     }
     await invite.screenshot({ path: 'invitation-390.png', mask: [inviteQR, invite.locator('.invite-preview, .invite-code')] })
@@ -247,8 +249,8 @@ async (page, financeHeaders) => {
     const profileInvite = role(receiver, 'dialog', 'Одноразове запрошення')
     const profileUrl = await issueAfterRefusal(receiver, profileInvite, base + root + '/profile-invitation')
     let localizedProfile = await verifyShare(receiver, profileInvite, profileUrl, 'uk')
-    if (await role(receiver, 'button', 'English').count()) {
-      await role(receiver, 'button', 'English').evaluate((button) => button.click())
+    if (preview) {
+      await switchLanguage(receiver, 'English')
       localizedProfile = await verifyShare(receiver, role(receiver, 'dialog', 'One-time invitation'), profileUrl, 'en')
     }
     await receiver.keyboard.press('Escape')
@@ -262,6 +264,8 @@ async (page, financeHeaders) => {
     await claimant.addInitScript(() => globalThis.localStorage.setItem('splitparty-language', 'uk'))
     await claimant.goto(localizedProfile)
     const claim = role(claimant, 'button', 'Приєднатися як Іра')
+    await claim.waitFor()
+    check(await claimant.evaluate(() => globalThis.document.documentElement.lang) === 'uk', 'Profile link overrode recipient preference')
     await claim.click()
     await claimant.waitForURL(roomHref)
 
