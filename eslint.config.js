@@ -10,7 +10,7 @@ export default defineConfig(
   {
     files: [
       'src/main.tsx', 'src/live-routes.tsx', 'src/route-failure.tsx', 'src/live-expenses.tsx',
-      'src/room-entry.tsx', 'src/room-currency.tsx', 'src/ui.tsx',
+      'src/room-entry.tsx', 'src/room-currency.tsx', 'src/ui.tsx', 'src/copy-button.tsx',
       'src/{rooms,expenses,recovery,realtime,notifications}/**/*.{ts,tsx}',
     ],
     plugins: { 'react-hooks': reactHooks },

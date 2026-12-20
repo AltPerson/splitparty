@@ -23,7 +23,7 @@ export function CopyButton({ value, label, target, guest, expiresAt, primary, ic
     copying.current = false
     setPending(false)
     return () => {
-      version.current++
+      version.current += 1
       window.clearTimeout(timer.current)
       timer.current = undefined
     }
