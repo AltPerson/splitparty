@@ -139,9 +139,5 @@ it('detects cycles through a type re-export and a literal dynamic import', () =>
 it('keeps production modules in their runtime or the shared domain and detects new cycles', () => {
   const graph = productionGraph(root)
   expect(crossedBoundaries(graph)).toEqual([])
-  // #46 tracks these pairs. Remove the corresponding edges when each cycle is broken.
-  expect(cyclicEdges(graph)).toEqual(new Set([
-    'src/notifications.tsx value → src/ui.tsx',
-    'src/ui.tsx value → src/notifications.tsx',
-  ]))
+  expect(cyclicEdges(graph)).toEqual(new Set())
 })

@@ -3,7 +3,7 @@ import { useCopy, useLanguage } from './language'
 import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
 import { participantLabel, person, self } from './demo'
 import type { DemoPerson } from './demo'
-import { useNotificationDialog } from './notifications'
+import { useNotificationDialog } from './notification-dialog'
 
 export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: DemoPerson }) {
   const language = useLanguage()
@@ -220,15 +220,13 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
     {variant === 'route-loading' ? <>
       {emblem && <span className="entry-emblem"><Icon name={emblem} size={32} /></span>}
       <h2 id={titleId} tabIndex={-1}>{title}</h2>
-    </> : variant === 'expense' ? <>
-      <div className="sheet-header expense-sheet-intro sheet-swipe-zone" {...swipeHeader}>
-        <div>
-          <h2 id={titleId}>{title}</h2>
-          <p><Icon name="people" size={17} /> <span>{context}</span></p>
-        </div>
-        {dismissal}
+    </> : <div className={`sheet-header${variant === 'expense' ? ' expense-sheet-intro' : ''} sheet-swipe-zone`} {...swipeHeader}>
+      <div>
+        <h2 id={titleId}>{title}</h2>
+        {context && <p className={variant === 'expense' ? undefined : 'sheet-context'}>{context}</p>}
       </div>
-    </> : <div className="sheet-header sheet-swipe-zone" {...swipeHeader}><div><h2 id={titleId}>{title}</h2>{context && <p className="sheet-context">{context}</p>}</div>{dismissal}</div>}
+      {dismissal}
+    </div>}
     <div className="notification-slot" ref={notificationSlot} />
     {variant === 'room-detail' ? <div className="room-detail-content" role={scrollLabel ? 'region' : undefined}
       aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}>{children(close, closeAfter)}</div> : children(close, closeAfter)}

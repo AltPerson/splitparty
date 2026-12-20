@@ -72,8 +72,6 @@
   --action-hover: var(--sg-danger-surface);
   border-color: var(--sg-danger-text);
 }
-.sheet.sheet-compact { inset: 0; inline-size: min(calc(100% - 1.5rem), 23rem); max-block-size: calc(100dvh - 1.25rem); border-radius: 1.25rem; padding: .95rem; background: var(--sg-surface); }
-.sheet-compact h2 { font-size: 1.16rem; }
 
 @media (max-width: 22rem) {
   .gathering-art { inset-block-start: 1.55rem; }
@@ -81,7 +79,6 @@
 }
 @media (max-width: 39.99rem) {
   .sheet.sheet-expense { max-block-size: calc(100dvh - env(safe-area-inset-top) - 1rem); }
-  .sheet.sheet-compact { inset: auto 0 0; inline-size: 100%; border-radius: var(--sg-radius-sheet) var(--sg-radius-sheet) 0 0; padding-block-end: max(.85rem, env(safe-area-inset-bottom)); }
   .sheet.sheet-expense[open] { display: flex; flex-direction: column; }
   .sheet-expense > :is(.expense-sheet-intro, .expense-form) { flex: none; }
 }

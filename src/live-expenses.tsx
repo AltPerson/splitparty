@@ -708,7 +708,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   }
   const directDelete = confirmDelete === 'card'
   return <Sheet title={directDelete ? copy("Видалити витрату?", "Delete expense?") : initial ? copy("Редагувати витрату", "Edit expense") : copy("Додати витрату", "Add an expense")} variant={directDelete ? undefined : 'expense'}
-    context={directDelete ? undefined : room.name + ' · ' + participantCount(roster.length, language)} closingDisabled={busy} onClose={closeEditor}>
+    context={directDelete ? undefined : <><Icon name="people" size={17} /> <span>{room.name} · {participantCount(roster.length, language)}</span></>}
+    closingDisabled={busy} onClose={closeEditor}>
     {(cancel, closeAfter) => <>
       {directDelete ? deleteConfirmation(cancel, closeAfter) : <>
       {pendingCreate && (!busy || pendingAction === 'retry') ? <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
