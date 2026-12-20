@@ -1,6 +1,6 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders, roomFixture) => {
-  const { base, role, newTab, createSession, close } = roomFixture(page, financeHeaders)
+  const { base, role, newTab, createSession, waitForRequestStage, close } = roomFixture(page, financeHeaders)
   const rooms = base + '/api/rooms'
   const create = 'Створити кімнату'
   const attempts = []
@@ -17,7 +17,7 @@ async (page, financeHeaders, roomFixture) => {
     const held = Promise.withResolvers()
     await tab.route(rooms, route => held.resolve(route), { times: 1 })
     await submit.click()
-    const read = await held.promise
+    const read = await waitForRequestStage(held.promise, 'Missing create membership GET')
     if (read.request().method() !== 'GET') throw new Error('Create skipped preflight')
     const response = await read.fetch()
     if (!response.ok() || (await response.json()).rooms.length) throw new Error('Expected an empty membership list')

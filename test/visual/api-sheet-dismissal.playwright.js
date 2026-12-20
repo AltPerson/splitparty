@@ -1,7 +1,7 @@
 // Real keyboard activation during the exit animation, against disposable local rooms.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders, roomFixture) => {
-  const { base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, close } = roomFixture(page, financeHeaders)
+  const { base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, waitForRequestStage, close } = roomFixture(page, financeHeaders)
   const button = (scope, name) => role(scope, 'button', name)
   const nameField = dialog => role(dialog, 'textbox', 'Ім’я або нікнейм')
   const writes = []
@@ -48,7 +48,8 @@ async (page, financeHeaders, roomFixture) => {
     const creation = await hold(creator, '/api/rooms', { method: 'POST' })
     try {
       await participant.press('Enter')
-      check(await creation.received === 201, 'One create reached the Worker')
+      const status = await waitForRequestStage(creation.received, 'Missing create POST receipt')
+      check(status === 201, 'One create reached the Worker')
       await creator.keyboard.press('Escape')
       await participant.press('Enter')
       check(await draft.isVisible() && await button(draft, create).isDisabled() && await participant.getAttribute('readonly') !== null,
