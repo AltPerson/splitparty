@@ -2,10 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
 import { participantLabel } from './participant-label'
-import type { Profile } from './api'
 import { useNotificationDialog } from './notification-dialog'
 
-export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: Profile }) {
+export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: { displayName: string } }) {
   const language = useLanguage()
   const name = <bdi>{participantLabel(id, viewer, profile, language)}</bdi>
   if (language === 'en') return <>Paid by {id === viewer ? 'me' : name}</>
