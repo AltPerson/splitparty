@@ -1,3 +1,4 @@
+import { identityMode } from './mode.mjs'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import console from 'node:console'
@@ -20,6 +21,7 @@ import { testLifecycle } from './lifecycle.mjs'
 import { measureReferenceVisibility, measureAttemptBudget, measureRoomBudgets, replayUtcCohorts, testAdmission, testCapacity } from './capacity.mjs'
 import { testCalculator } from './calculator.mjs'
 
+const { mode, output } = identityMode(process.argv.slice(2))
 const storage = await mkdtemp(join(tmpdir(), 'splitparty-identity-'))
 const local = ['--local', '--persist-to', storage]
 const options = {
@@ -631,22 +633,21 @@ async function runBeta() {
 }
 
 try {
-  const budgetOutput = process.argv.find((arg) => arg.startsWith('--budget-output='))?.slice('--budget-output='.length)
-  const attemptOutput = process.argv.find((arg) => arg.startsWith('--attempt-output='))?.slice('--attempt-output='.length)
-  const referenceOutput = process.argv.find(arg => arg.startsWith('--reference-output='))?.slice('--reference-output='.length)
-  const lifecycleOnly = process.argv.includes('--lifecycle-only')
-  if (process.argv.includes('--guest-retention-only')) {
+  const budgetOutput = mode === '--budget-output' && output
+  const attemptOutput = mode === '--attempt-output' && output
+  const referenceOutput = mode === '--reference-output' && output
+  const lifecycleOnly = mode === '--lifecycle-only'
+  if (mode === '--guest-retention-only') {
     await migrate('apply', 60_000)
     await start('http', 8797, ['ALLOW_LOCAL_HTTP:true'])
     await testGuestRetention()
-  } else if (process.argv.includes('--credential-cleanup-only')) {
+  } else if (mode === '--credential-cleanup-only') {
     await migrate('apply', 60_000)
     await start('http', 8798, ['ALLOW_LOCAL_HTTP:true'])
     await testCredentialRetention()
-  } else if (process.argv.includes('--legacy-upgrade-only')) {
-    assert.equal(direct, false, '--direct cannot be combined with --legacy-upgrade-only')
+  } else if (mode === '--legacy-upgrade-only') {
     await testHistoricalUpgrade()
-  } else if (referenceOutput || budgetOutput || attemptOutput || lifecycleOnly || process.argv.includes('--capacity-only') || process.argv.includes('--calculator-only')) {
+  } else if (referenceOutput || budgetOutput || attemptOutput || lifecycleOnly || mode === '--capacity-only' || mode === '--calculator-only') {
     await migrate('apply', budgetOutput ? 180_000 : 60_000)
     if (referenceOutput) {
       await start('http',Number(process.env.SPLITPARTY_BENCHMARK_PORT ?? 8845),['ALLOW_LOCAL_HTTP:true'])
@@ -654,7 +655,7 @@ try {
     } else if (lifecycleOnly) {
       await start('http',8798,['ALLOW_LOCAL_HTTP:true'])
       await testLifecycle({create,expectResponse,send})
-    } else if (process.argv.includes('--calculator-only')) {
+    } else if (mode === '--calculator-only') {
       await start('http',8798,['ALLOW_LOCAL_HTTP:true'])
       await testCalculator({create,expectResponse,expectError,send})
     } else if (attemptOutput) {

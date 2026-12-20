@@ -27,7 +27,7 @@ If your host lacks these prerequisites, run `npm run typecheck`, `npm run lint` 
 
 ## Identity and local D1
 
-Run `node test/identity/run.mjs` with **one mode per invocation**. Check that its loopback ports are free. The [runner](identity/run.mjs) waits for its own Wrangler process to announce the expected address before checking migrations at `/__ready`. It can ignore a typo or select just one of two requested modes. Check which suites actually ran.
+Run `node test/identity/run.mjs` with **one mode per invocation**. Check that its loopback ports are free. The [runner](identity/run.mjs) waits for its own Wrangler process to announce the expected address before checking migrations at `/__ready`. [Mode selection](identity/mode.mjs) rejects unknown flags and competing modes before setup. Verify with `node test/identity/check-mode.mjs`.
 
 | Mode | Ports | What runs |
 | --- | --- | --- |
