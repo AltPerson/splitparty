@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { createMiniflare } from '../miniflare.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const require = createRequire(new URL('../../package.json', import.meta.url))
@@ -38,7 +39,7 @@ export async function createDirectRuntime(storage, signal) {
     }],
   })
   signal?.throwIfAborted()
-  const mf = new Miniflare(options())
+  const mf = signal ? createMiniflare(Miniflare, options()) : new Miniflare(options())
   const database = () => mf.getD1Database('DB', config.name)
   let appliedOnce = false
 

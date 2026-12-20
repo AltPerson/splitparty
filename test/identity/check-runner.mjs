@@ -91,6 +91,76 @@ test('a foreign listener receives no requests and a second runner cannot replace
   })
 })
 
+async function interruptRunner(storage, preload, ...args) {
+  const runner = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    'test/identity/run.mjs', ...args], {
+    env: { ...process.env, TMP: storage, TEMP: storage, TMPDIR: storage }, windowsHide: true,
+  })
+  let log = ''
+  runner.stdout.on('data', chunk => { log += chunk })
+  runner.stderr.on('data', chunk => { log += chunk })
+  const code = await new Promise((resolve, reject) => {
+    runner.once('error', reject)
+    runner.once('close', resolve)
+  })
+  assert.equal(code, 1, log)
+  return log
+}
+
+for (const point of ['first SQLite', 'readiness', 'setup migrations apply']) {
+  test('direct SIGTERM after ' + point + ' disposes Miniflare before removing D1', async () => {
+    const storage = await mkdtemp(join(tmpdir(), 'splitparty-direct-'))
+    const args = point === 'setup migrations apply' ? ['--calculator-only'] : []
+    // Windows cannot deliver a catchable SIGTERM. Exercise the same listeners in the child.
+    const preload = `
+      import { createRequire } from 'node:module'
+      import { readdirSync } from 'node:fs'
+      import { tmpdir } from 'node:os'
+      const sqlite = () => readdirSync(tmpdir(), { recursive: true }).filter(p => p.endsWith('.sqlite')).length
+      const { Miniflare } = createRequire(process.cwd() + '/package.json')('miniflare')
+      const dispose = Miniflare.prototype.dispose
+      Miniflare.prototype.dispose = async function () {
+        await dispose.call(this)
+        console.log('disposed before removing SQLite', sqlite())
+      }
+      process.once('SIGTERM', () => console.log('foreign listener preserved'))
+      function interrupt() {
+        console.log('interrupt with SQLite', sqlite())
+        if (process.platform === 'win32') process.emit('SIGTERM')
+        else process.kill(process.pid, 'SIGTERM')
+      }
+      if ('${point}' === 'first SQLite') {
+        const scan = setInterval(() => {
+          if (!sqlite()) return
+          clearInterval(scan)
+          interrupt()
+        }, 5)
+        scan.unref()
+      } else {
+        const log = console.log
+        console.log = (...args) => {
+          log(...args)
+          if (args.join(' ').startsWith('PASS ${point}')) {
+            console.log = log
+            interrupt()
+          }
+        }
+      }
+    `
+    try {
+      const log = await interruptRunner(storage, preload, '--direct', ...args)
+      assert.match(log, /interrupt with SQLite [1-9]/)
+      assert.match(log, /foreign listener preserved/)
+      assert.match(log, /Interrupted by SIGTERM/)
+      assert.match(log, /disposed before removing SQLite [1-9]/)
+      assert.match(log, /PASS identity teardown/)
+      assert.deepEqual(await readdir(storage), [])
+    } finally {
+      await rm(storage, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+}
+
 for (const fault of ['SIGTERM', 'deadline']) {
   test('legacy setup stops on ' + fault + ' before the second command or readiness', async () => {
     const storage = await mkdtemp(join(tmpdir(), 'splitparty-interrupt-'))
@@ -119,18 +189,7 @@ for (const fault of ['SIGTERM', 'deadline']) {
       syncBuiltinESMExports()
     `
     try {
-      const runner = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
-        'test/identity/run.mjs', '--legacy-upgrade-only'], {
-        env: { ...process.env, TMP: storage, TEMP: storage, TMPDIR: storage }, windowsHide: true,
-      })
-      let log = ''
-      runner.stdout.on('data', chunk => { log += chunk })
-      runner.stderr.on('data', chunk => { log += chunk })
-      const code = await new Promise((resolve, reject) => {
-        runner.once('error', reject)
-        runner.once('close', resolve)
-      })
-      assert.equal(code, 1, log)
+      const log = await interruptRunner(storage, preload, '--legacy-upgrade-only')
       assert.match(log, /^started \d+ d1 migrations/m)
       assert.match(log, /legacy setup migrations/)
       assert.match(log, fault === 'SIGTERM' ? /Interrupted by SIGTERM/ : /deadline exceeded/)
