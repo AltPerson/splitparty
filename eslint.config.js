@@ -9,11 +9,9 @@ export default defineConfig(
   tseslint.configs.recommended,
   {
     files: [
-      'src/main.tsx', 'src/participants.tsx', 'src/live-routes.tsx', 'src/route-failure.tsx',
-      'src/expenses.tsx', 'src/live-expenses.tsx', 'src/expenses/**/*.{ts,tsx}', 'src/live-calculations.tsx', 'src/rooms/**/*.{ts,tsx}', 'src/room-entry.tsx', 'src/join-preview.tsx', 'src/recovery.tsx',
-      'src/RecoveryPrompt.tsx', 'src/recovery-session-status.ts', 'src/use-access-options.ts',
-      'src/notification-dialog.ts', 'src/notifications.tsx', 'src/calculations.tsx', 'src/live-settlements.tsx',
-      'src/room-currency.tsx', 'src/use-room-sync.tsx', 'src/ui.tsx',
+      'src/main.tsx', 'src/live-routes.tsx', 'src/route-failure.tsx', 'src/live-expenses.tsx',
+      'src/room-entry.tsx', 'src/room-currency.tsx', 'src/ui.tsx',
+      'src/{rooms,expenses,recovery,realtime,notifications}/**/*.{ts,tsx}',
     ],
     plugins: { 'react-hooks': reactHooks },
     rules: {

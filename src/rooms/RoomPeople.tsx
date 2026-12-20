@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { RoomDetails, RoomOverview, RoomParticipant } from '../api'
 import { useCopy } from '../language'
-import { Participants } from '../participants'
+import { Participants } from './Participants'
 import { Sheet } from '../ui'
 import { AddRoomPerson, RenameFreeProfile, useProfileWrite } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'

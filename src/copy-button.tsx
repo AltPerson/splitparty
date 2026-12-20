@@ -1,6 +1,6 @@
 import { useCopy } from './language'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useNotifications } from './notifications'
+import { useNotifications } from './notifications/NotificationProvider'
 import { Icon } from './ui'
 import type { IconName } from './ui'
 

@@ -61,7 +61,7 @@ const roomEntries = new Set([
   'src/rooms/create/CreateRoom.tsx', 'src/rooms/create/RoomCreationLimits.tsx', 'src/rooms/create/use-creation-limits.ts',
   'src/rooms/join/JoinEntry.tsx', 'src/rooms/join/LinkEntry.tsx',
 ])
-const sharedUI = new Set(['src/ui.tsx', 'src/notification-dialog.ts', 'src/participant-label.ts', 'src/room-currency.tsx'])
+const sharedUI = new Set(['src/ui.tsx', 'src/notifications/notification-dialog.ts', 'src/participant-label.ts', 'src/room-currency.tsx'])
 
 function clientImportAllowed(from, to) {
   if (/^src\/(App|demo|main)\./.test(to)) return false
@@ -124,7 +124,9 @@ it('limits client imports across composition, sibling workflows and shared UI', 
     from + ' → src/rooms/api/create-room.test.ts',
   ])
   expect(clientImportAllowed('src/live-routes.tsx', 'src/rooms/join/JoinEntry.tsx')).toBe(true)
-  expect(clientImportAllowed('src/ui.tsx', 'src/notification-dialog.ts')).toBe(true)
+  expect(clientImportAllowed('src/ui.tsx', 'src/notifications/notification-dialog.ts')).toBe(true)
+  expect(clientImportAllowed('src/ui.tsx', 'src/notifications/NotificationProvider.tsx')).toBe(false)
+  expect(clientImportAllowed('src/rooms/RealRoom.tsx', 'src/expenses/Expenses.tsx')).toBe(false)
   for (const target of ['src/api.ts', 'src/rooms/room-access.ts', 'src/live-expenses.tsx']) {
     expect(clientImportAllowed('src/ui.tsx', target)).toBe(false)
   }

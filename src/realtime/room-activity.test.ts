@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { RoomDetails, RoomExpense, RoomOverview } from './api'
-import { enqueue, notificationMessage } from './notification-events'
-import type { Notice, NotificationEvent } from './notification-events'
+import type { RoomDetails, RoomExpense, RoomOverview } from '../api'
+import { enqueue, notificationMessage } from '../notifications/notification-events'
+import type { Notice, NotificationEvent } from '../notifications/notification-events'
 import { roomActivity } from './room-activity'
 
 const person = (id: string, claimed = true, membershipState: RoomDetails['participants'][number]['membershipState'] = 'active') =>

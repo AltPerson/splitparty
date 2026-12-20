@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
 import { participantLabel } from './participant-label'
-import { useNotificationDialog } from './notification-dialog'
+import { useNotificationDialog } from './notifications/notification-dialog'
 
 export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: { displayName: string } }) {
   const language = useLanguage()

@@ -7,8 +7,8 @@ export async function verifyPickerCommitOrder(browser, origin) {
     stdin: { resolveDir: source, loader: 'tsx', contents: `
       import { useState } from 'react'
       import { createRoot } from 'react-dom/client'
-      import { ExpenseForm } from './src/expenses'
-      import { NotificationProvider } from './src/notifications'
+      import { ExpenseForm } from './src/expenses/Expenses'
+      import { NotificationProvider } from './src/notifications/NotificationProvider'
 
       const viewer = { id: 'me', displayName: 'Me', claimed: true }
       const other = { id: 'other', displayName: 'Other', claimed: true }

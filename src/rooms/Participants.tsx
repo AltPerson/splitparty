@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import type { RoomDetails, RoomParticipant } from './api'
-import { useCopy, useLanguage } from './language'
-import { participantLabel } from './participant-label'
+import type { RoomDetails, RoomParticipant } from '../api'
+import { useCopy, useLanguage } from '../language'
+import { participantLabel } from '../participant-label'
 
 export function Participants({ data, actions }: {
   data: RoomDetails
