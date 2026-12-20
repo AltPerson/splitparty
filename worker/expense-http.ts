@@ -10,6 +10,7 @@ import type { FinancialProtocol } from './financial-intent'
 import { expenseImpactRoster, roomAccess } from './room-store'
 import type { FinancialMembership, MemberIntent, Membership, Session } from './room-store'
 import { createExpense } from './expenses/create-expense.store'
+import { activeExpenseSnapshot } from './active-expense-snapshot'
 import * as expenses from './expense-store'
 import { roomDetailsView } from './rooms/room-views'
 
@@ -57,7 +58,7 @@ async function expenseReceipt(write: ExpenseWrite, expense: ReturnType<typeof ex
   if (request.headers.get('X-SplitParty-Overview') !== '1') return reply({ expense }, status, protocol)
   // The mutation has committed. Losing the subsequent read must never turn it into an uncertain write.
   try {
-    const state = await expenses.activeExpenseSnapshot(db, route.room, session)
+    const state = await activeExpenseSnapshot(db, route.room, session)
     if (state) return reply({ expense, overview: { ...state, details: roomDetailsView(state.details) } }, status, protocol)
   } catch { /* The client can retry the authorized read. */ }
   return reply({ expense, overview: null }, status, protocol)
@@ -218,7 +219,11 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
         }
         const known = url.searchParams.get('knownFinalized')
         if (known !== null && !/^\d{1,3}$/.test(known)) return apiError(400, 'invalid_body')
-        const result = await expenses.activeExpenseSnapshot(db, route.room, session, known === null ? undefined : Number(known), url.searchParams.get('pairedHistory') === '1', personalHint)
+        const result = await activeExpenseSnapshot(db, route.room, session, {
+          knownFinalized: known === null ? undefined : Number(known),
+          pairedHistory: url.searchParams.get('pairedHistory') === '1',
+          personalHint,
+        })
         return result ? reply({ ...result, details: roomDetailsView(result.details) }) : apiError(404, 'room_not_found')
       }
       if (url.searchParams.get('include') === 'room') {

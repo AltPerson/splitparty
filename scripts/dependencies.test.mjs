@@ -143,8 +143,5 @@ it('keeps production modules in their runtime or the shared domain and detects n
   expect(cyclicEdges(graph)).toEqual(new Set([
     'src/notifications.tsx value → src/ui.tsx',
     'src/ui.tsx value → src/notifications.tsx',
-    'worker/expense-store.ts type → worker/settlement-store.ts',
-    'worker/expense-store.ts value → worker/settlement-store.ts',
-    'worker/settlement-store.ts type → worker/expense-store.ts',
   ]))
 })

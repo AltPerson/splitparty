@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
+import { activeExpenseSnapshot } from '../../worker/active-expense-snapshot'
 import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
@@ -750,13 +751,64 @@ it('backfills a retained edited and deleted expense on upgrade', async () => {
 it('keeps existing room expenses in UAH and rejects changing the room currency', async () => {
   const f = await makeFixture(37)
   try {
-    const expense = await f.legacyExpense()
-    expect(expense?.amount).toBe(f.input.amount)
+    const { id } = f.legacyExpense()
+    const amount = () => f.sqlite.prepare('SELECT amount FROM expenses WHERE id=?').get(id)
+    expect(amount()).toMatchObject({ amount: f.input.amount })
     f.sqlite.exec(readFileSync('migrations/0038_room_currency.sql', 'utf8'))
     expect(f.sqlite.prepare('SELECT currency FROM rooms WHERE id=?').get(f.room.id)).toMatchObject({ currency: 'UAH' })
     expect(() => f.sqlite.prepare("UPDATE rooms SET currency='EUR' WHERE id=?").run(f.room.id)).toThrow(/room_currency_immutable/)
-    expect(f.sqlite.prepare('SELECT amount FROM expenses WHERE id=?').get(expense!.id)).toMatchObject({ amount: f.input.amount })
+    expect(amount()).toMatchObject({ amount: f.input.amount })
   } finally { f.sqlite.close() }
+})
+
+it.each([
+  { statements: 3, history: false, personal: false },
+  { statements: 4, history: false, personal: true },
+  { statements: 5, history: true, personal: false },
+  { statements: 6, history: true, personal: true },
+])('reads an active snapshot in one $statements-statement transaction', async ({ statements, history, personal }) => {
+  const f = fixture
+  const item = await f.addExpense()
+  const batch = vi.spyOn(f.db, 'batch')
+  try {
+    const result = await activeExpenseSnapshot(f.db, f.room.id, f.memberSession, {
+      knownFinalized: history ? 0 : undefined, pairedHistory: history, personalHint: personal ? null : undefined,
+    })
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch.mock.calls[0][0]).toHaveLength(statements)
+    expect(result).toMatchObject({ finalizedCount: 0, expenses: [{ id: item.id }] })
+    if (personal) expect(result?.personal).toBeDefined()
+    else expect(result).not.toHaveProperty('personal')
+    if (history) expect(result).toMatchObject({ rounds: null, finalized: null })
+    else {
+      expect(result).not.toHaveProperty('rounds')
+      expect(result).not.toHaveProperty('finalized')
+    }
+  } finally { batch.mockRestore() }
+})
+
+it('rejects a truncated snapshot instead of accepting it as a shorter batch', async () => {
+  const f = fixture
+  const runBatch = f.db.batch.bind(f.db)
+  const batch = vi.spyOn(f.db, 'batch').mockImplementationOnce(async statements => {
+    const groups = await runBatch(statements)
+    expect(groups).toHaveLength(6)
+    return groups.slice(0, -1)
+  })
+  try {
+    await expect(activeExpenseSnapshot(f.db, f.room.id, f.memberSession, {
+      pairedHistory: true, personalHint: null,
+    })).rejects.toThrow('Incomplete active expense snapshot')
+  } finally { batch.mockRestore() }
+})
+
+it('distinguishes unchanged history from a requested empty history', async () => {
+  const f = fixture
+  const read = (known: number, paired: boolean) => activeExpenseSnapshot(f.db, f.room.id, f.memberSession, { knownFinalized: known, pairedHistory: paired })
+  expect(await read(0, false)).toMatchObject({ rounds: [], finalized: null })
+  expect(await read(1, true)).toMatchObject({ rounds: [], finalized: [] })
+  expect(await read(1, false)).toMatchObject({ rounds: [], finalized: [] })
+  expect(await activeExpenseSnapshot(f.db, f.room.id, f.outsider)).toBeNull()
 })
 
 it('restricts single-step expense reuse to the authorized current viewer and a complete roster', async () => {
