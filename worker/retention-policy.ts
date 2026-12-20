@@ -12,7 +12,7 @@ const cutover = '(SELECT started_at FROM guest_retention_cutover WHERE id = 1)'
 export const oldSession = (row: string) => `${row}.absolute_expires_at - ${row}.created_at > ${sessionAbsoluteSeconds}`
 // Old credentials get at most two days from the additive cutover, without
 // resurrecting sessions that already reached either stored deadline.
-export const sessionAbsoluteExpiry = (row: string) => `CASE WHEN ${oldSession(row)}
+const sessionAbsoluteExpiry = (row: string) => `CASE WHEN ${oldSession(row)}
   THEN MIN(${row}.absolute_expires_at, ${cutover} + ${sessionIdleSeconds}) ELSE ${row}.absolute_expires_at END`
 
 export const sessionExpiry = (row: string) => `MIN(${row}.idle_expires_at, (${sessionAbsoluteExpiry(row)}))`

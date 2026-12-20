@@ -1,6 +1,5 @@
 export const roomSyncProtocol = 'splitparty.room.v1'
 export const roomSyncGuestProtocolPrefix = 'guest.'
-export const roomSyncPing = 'ping'
 export const roomSyncPong = 'pong'
 export const roomSyncCloseCodes = { access: 4001, room: 4004, capacity: 4008, retry: 1013 } as const
 
