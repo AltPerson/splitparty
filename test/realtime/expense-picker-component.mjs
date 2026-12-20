@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { require, source } from './runtime.mjs'
+import { closeResources, require, source } from './runtime.mjs'
 
 export async function verifyPickerCommitOrder(browser, origin) {
   const { build } = require('esbuild')
