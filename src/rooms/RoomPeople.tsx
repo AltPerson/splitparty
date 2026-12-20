@@ -1,12 +1,25 @@
+import type { ReactNode } from 'react'
 import type { RoomDetails } from '../api'
+import { useCopy } from '../language'
 import { Participants } from '../participants'
+import { Sheet } from '../ui'
+import { AddRoomPerson, RenameFreeProfile, useProfileWrite } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'
-import { RenameFreeProfile } from './FreeProfiles'
 import { ProfileInvitationButton } from './ProfileInvitationButton'
 
 type Refresh = () => Promise<RoomDetails>
 
-export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDetails; guest: string; refresh: Refresh; finalized: boolean }) {
+export function RoomPeople({ data, guest, refresh, canAdd, onClose, children }: {
+  data: RoomDetails
+  guest: string
+  refresh: Refresh
+  canAdd: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const copy = useCopy()
+  const addition = useProfileWrite(refresh)
+  const finalized = data.finalizedCount > 0
   const { room, participants } = data
   type Participant = RoomDetails['participants'][number]
 
@@ -46,6 +59,13 @@ export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDeta
   const roster = participants.map(person => ({
     id: person.id, name: person.displayName, claimed: person.claimed, role: role(person),
   }))
-  return <Participants highlightViewer viewer={room.participantId} roster={roster}
-    actions={room.closedAt === null ? actions : undefined} />
+  return <Sheet title={copy('Люди', 'People')} closingDisabled={addition.busy} onClose={onClose}>
+    {() => <div className="form-stack">
+      {room.closedAt === null && !finalized && <AddRoomPerson guest={guest} data={data} refresh={refresh}
+        available={canAdd} operation={addition} />}
+      <Participants highlightViewer viewer={room.participantId} roster={roster}
+        actions={room.closedAt === null ? actions : undefined} />
+      {children}
+    </div>}
+  </Sheet>
 }

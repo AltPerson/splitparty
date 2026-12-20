@@ -17,8 +17,6 @@ import type { ReportFailure } from '../route-failure'
 import { Icon, LoadingPrompt, RealHeader, RoomSkeleton, Sheet, useLoadingPromptDelay } from '../ui'
 import { useMounted } from '../use-mounted'
 import { RoomSyncNotice, useRoomSync } from '../use-room-sync'
-import { AddRoomPerson } from './FreeProfiles'
-import type { RoomAction } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'
 import { financePath, recordRoomActivity } from './navigation'
 import { roomChildQueries } from './overview/load-room-overview'
@@ -150,8 +148,6 @@ function RoomShell({
   const roomName = useRoomName({ guest, room, refresh, refreshAfterWrite, roomReadVersion })
   const profileAccessButton = useRef<HTMLButtonElement>(null)
   const [dialog, setDialog] = useState<RoomDialog | null>(null)
-  const [pendingRoomAction, setPendingRoomAction] = useState<RoomAction>()
-  const dialogBusy = Boolean(pendingRoomAction)
   const [peopleStatus, setPeopleStatus] = useState<'loading' | 'retrying' | 'error' | 'ready'>('loading')
   const readingPeople = useRef(false)
   const active = room.closedAt === null
@@ -234,19 +230,15 @@ function RoomShell({
         refreshRoom={refresh} showHistory={overview.showHistory} refreshHistory={overview.refreshHistory}
         personal={{ data: data.personal, busy: fetching, error: queryError, show: overview.showPersonal }}
         refreshOnWake={refreshOnWake} />
-      {dialog === 'people' && <Sheet title={copy("Люди", "People")} closingDisabled={dialogBusy} onClose={() => setDialog(null)}>
-        {() => <div className="form-stack">
-          {rosterOpen && <AddRoomPerson guest={guest} data={data} refresh={refreshAfterWrite}
-            available={canAddProfile && peopleStatus === 'ready'} onBusy={setPendingRoomAction} />}
-          <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite} finalized={finalized} />
-          {peopleStatus === 'loading' && <p role="status">{copy("Оновлюємо список…", "Refreshing the list…")}</p>}
-          {(peopleStatus === 'error' || peopleStatus === 'retrying') && <>
-            {peopleStatus === 'error' && <p role="alert">{copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")}</p>}
-            <button className="button soft" type="button" disabled={peopleStatus === 'retrying'}
-              aria-busy={peopleStatus === 'retrying' || undefined} onClick={() => void refreshPeople('retrying')}>{copy("Оновити список", "Refresh list")}</button>
-          </>}
-        </div>}
-      </Sheet>}
+      {dialog === 'people' && <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite}
+        canAdd={canAddProfile && peopleStatus === 'ready'} onClose={() => setDialog(null)}>
+        {peopleStatus === 'loading' && <p role="status">{copy("Оновлюємо список…", "Refreshing the list…")}</p>}
+        {(peopleStatus === 'error' || peopleStatus === 'retrying') && <>
+          {peopleStatus === 'error' && <p role="alert">{copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")}</p>}
+          <button className="button soft" type="button" disabled={peopleStatus === 'retrying'}
+            aria-busy={peopleStatus === 'retrying' || undefined} onClick={() => void refreshPeople('retrying')}>{copy("Оновити список", "Refresh list")}</button>
+        </>}
+      </RoomPeople>}
       {dialog === 'invite' && canInvite && <Sheet title={copy("Запросити друзів", "Invite friends")} onClose={() => setDialog(null)}>
         {() => <RoomInvitation guest={guest} roomId={room.id} />}
       </Sheet>}
