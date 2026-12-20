@@ -10,9 +10,9 @@ export async function verifyPickerCommitOrder(browser, origin) {
       import { ExpenseForm } from './src/expenses'
       import { NotificationProvider } from './src/notifications'
 
-      const viewer = { id: 'me', name: 'Me', claimed: true, role: 'У кімнаті' }
-      const other = { id: 'other', name: 'Other', claimed: true, role: 'У кімнаті' }
-      const added = { id: 'added', name: 'New profile', claimed: false, role: 'Вільний профіль' }
+      const viewer = { id: 'me', displayName: 'Me', claimed: true }
+      const other = { id: 'other', displayName: 'Other', claimed: true }
+      const added = { id: 'added', displayName: 'New profile', claimed: false }
 
       function Fixture() {
         const [roster, setRoster] = useState([viewer, other])
