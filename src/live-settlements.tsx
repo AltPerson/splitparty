@@ -1,3 +1,5 @@
+import { groupHistory, reviewSettlement, selectionOf } from './expenses/settlement-review'
+import { useFinancialDialog } from './expenses/use-financial-dialog'
 import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound, sameSettlementSelection } from './expenses/api/settlements'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy } from './language'
@@ -17,25 +19,11 @@ import { readWhileOnline } from './read-while-online'
 export type SettlementAttempt = { expenses?: readonly RoomExpense[] }
 type Reconciliation = { message: string; expenses: readonly RoomExpense[]; rounds: SettlementRound[] }
 
-const selectionOf = (expenses: readonly RoomExpense[]) =>
-  expenses.map(({ id, revision }) => ({ expenseId: id, expectedRevision: revision }))
 const pending = ({ deletedAt, settlementRoundId }: RoomExpense) => deletedAt === null && settlementRoundId === null
 const selectionConflict = (error: unknown) => error instanceof ApiError &&
   ['settlement_selection_conflict', 'settlement_expense_not_found'].includes(error.code)
 const accessLost = (error: unknown) => error instanceof ApiError &&
   ([401, 403].includes(error.status) || ['identity_changed', 'room_not_found', 'room_closed', 'beta_finalized'].includes(error.code))
-
-function groupHistory(expenses: readonly RoomExpense[], rounds: readonly SettlementRound[]) {
-  const groups = new Map(rounds.map((round) => [round.id, { round, expenses: [] as RoomExpense[] }]))
-  for (const expense of expenses) {
-    if (expense.deletedAt !== null || expense.settlementRoundId === null) continue
-    const group = groups.get(expense.settlementRoundId)
-    if (!group) return
-    group.expenses.push(expense)
-  }
-  const history = [...groups.values()]
-  if (history.every(({ round, expenses }) => expenses.length === round.expenseCount)) return history
-}
 
 export function LiveSettlementHistory({ expenses, rounds, roster, room, unavailable, loading, retry }: {
   expenses: RoomExpense[]; rounds: SettlementRound[]; roster: ParticipantView[]; room: Membership
@@ -83,12 +71,10 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
   const [accessFailure, setAccessFailure] = useState('')
   const [attempt, setAttempt] = useState(recovery)
   const [result, setResult] = useState<Reconciliation>()
-  const [pendingAction, setPendingAction] = useState<'finalize' | 'review' | 'roster' | 'preview' | 'refresh'>()
-  const busy = Boolean(pendingAction)
-  const closingAfterWrite = useRef(false)
   const [error, setError] = useState('')
+  const { pendingAction, busy, run, isLocked, holdUntilClose } =
+    useFinancialDialog<'finalize' | 'review' | 'roster' | 'preview' | 'refresh'>(() => setError(''))
   const [invalidated, setInvalidated] = useState(false)
-  const lock = useRef(false)
   const mounted = useMounted()
   const selection = selectionOf(snapshot ?? [])
   const rosterMissing = snapshot?.some(({ payerId, consumerIds }) => !hasExpenseParticipants(roster, payerId, consumerIds))
@@ -130,20 +116,6 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
   const canFinalize = room.isOrganizer && Boolean(snapshot?.length) && !attempt && !busy && !blocked && !roomUnavailable &&
     !obsolete && !rosterMissing && preview.isSuccess && preview.isFetchedAfterMount && !preview.isFetching
 
-  async function run(kind: NonNullable<typeof pendingAction>, action: () => Promise<void>) {
-    if (lock.current) return
-    lock.current = true
-    setPendingAction(kind)
-    setError('')
-    try { await action() }
-    finally {
-      if (!closingAfterWrite.current) {
-        lock.current = false
-        setPendingAction(undefined)
-      }
-    }
-  }
-
   function refreshSelection() {
     if (blocked || !needsRefresh) return
     void run('refresh', async () => {
@@ -173,46 +145,37 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
   async function reconcile(uncertain: SettlementAttempt) {
     setResult(undefined)
     try {
-      const { expenses: displayedPending, finalized, rounds, details } = await readWhileOnline(refreshHistory)
+      const { expenses: pending, finalized, rounds, details } = await readWhileOnline(refreshHistory)
       if (!mounted.current) return
-      const currentPending = details.room.closedAt === null ? displayedPending : []
-      const current = [...displayedPending, ...finalized]
-      const history = groupHistory(current, rounds)
-      if (!history) throw new ApiError(200, 'invalid_response')
-      let message: string = copy("Переглянь поточні витрати та збережені підрахунки перед новою спробою.", "Review current expenses and saved settlements before trying again.")
-      let relevant = current.filter(({ deletedAt }) => deletedAt === null)
-      let relevantRounds = rounds
-      if (uncertain.expenses) {
-        const original = selectionOf(uncertain.expenses)
-        const ids = new Set(original.map(({ expenseId }) => expenseId))
-        relevant = current.filter(({ id }) => ids.has(id))
-        const linkedRounds = new Set(relevant.map(({ settlementRoundId }) => settlementRoundId))
-        relevantRounds = rounds.filter(({ id }) => linkedRounds.has(id))
-        const matchingRound = history.find(({ expenses }) => sameSettlementSelection(original, selectionOf(expenses)))
-        if (matchingRound) {
-          const { id, sequence } = matchingRound.round
-          const detail = await readWhileOnline(disconnect => queryClient.fetchQuery({
-            queryKey: settlementRoundKey(guest, room.id, id),
-            retry: false,
-            queryFn: ({ signal }) => {
-              const active = AbortSignal.any([signal, disconnect])
-              return guestSession.scoped(guest, actor => readSettlementRound(actor, room.id, id, active), active)
-            },
-            staleTime: Infinity,
-          }))
-          if (!mounted.current) return
-          if (!sameSettlementSelection(original, detail.selection)) throw new ApiError(200, 'invalid_response')
-          message = copy(
-            `Усі вибрані витрати збережено разом у підрахунку №${sequence}. Чи створено його саме цим запитом, невідомо.`,
-            `All selected expenses were saved in settlement #${sequence}. We couldn’t verify whether this request created it.`,
-          )
-        } else if (sameSettlementSelection(original, selectionOf(currentPending.filter(({ id }) => ids.has(id))))) {
-          message = copy("Вибрані витрати ще очікують підрахунку.", "The selected expenses are still waiting to be settled.")
-        } else {
-          message = copy("Серед вибраних витрат є пораховані, змінені або видалені.", "Some selected expenses have been settled, changed, or deleted.")
-        }
+      const review = reviewSettlement({
+        original: uncertain.expenses, pending, finalized, rounds, closed: details.room.closedAt !== null,
+      })
+      let message: string
+      if (review.kind === 'sealed') {
+        const { id, sequence } = review.round
+        const detail = await readWhileOnline(disconnect => queryClient.fetchQuery({
+          queryKey: settlementRoundKey(guest, room.id, id),
+          retry: false,
+          queryFn: ({ signal }) => {
+            const active = AbortSignal.any([signal, disconnect])
+            return guestSession.scoped(guest, actor => readSettlementRound(actor, room.id, id, active), active)
+          },
+          staleTime: Infinity,
+        }))
+        if (!mounted.current) return
+        if (!sameSettlementSelection(review.selection, detail.selection)) throw new ApiError(200, 'invalid_response')
+        message = copy(
+          `Усі вибрані витрати збережено разом у підрахунку №${sequence}. Чи створено його саме цим запитом, невідомо.`,
+          `All selected expenses were saved in settlement #${sequence}. We couldn’t verify whether this request created it.`,
+        )
+      } else if (review.kind === 'pending') {
+        message = copy("Вибрані витрати ще очікують підрахунку.", "The selected expenses are still waiting to be settled.")
+      } else if (review.kind === 'changed') {
+        message = copy("Серед вибраних витрат є пораховані, змінені або видалені.", "Some selected expenses have been settled, changed, or deleted.")
+      } else {
+        message = copy("Переглянь поточні витрати та збережені підрахунки перед новою спробою.", "Review current expenses and saved settlements before trying again.")
       }
-      setResult({ message, expenses: relevant, rounds: relevantRounds })
+      setResult({ message, expenses: review.expenses, rounds: review.rounds })
     } catch {
       if (!mounted.current) return
       setError(copy("Не вдалося визначити результат підрахунку. Онови стан перед новою спробою.", "Could not determine the settlement result. Refresh before trying again."))
@@ -246,7 +209,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
         return
       }
       if (!mounted.current) return
-      closingAfterWrite.current = true
+      holdUntilClose()
       onAttempt()
       const notify = await onSaved(snapshot, finish)
       if (mounted.current) closeAfter(notify)
@@ -269,7 +232,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
             </li>)}
           </ul>
           <button className="button primary" type="button" disabled={busy} onClick={() => {
-            if (lock.current) return
+            if (isLocked()) return
             onAttempt()
             close()
           }}>{copy("Переглянув стан", "I’ve reviewed the status")}</button>
