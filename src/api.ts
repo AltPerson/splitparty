@@ -1,6 +1,6 @@
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { calculationCacheKey, expenseCreateProtocol, financialProtocol, financialProtocolHeader, isFinancialPath } from '../domain/financial-protocol'
-import { participantName, roomLabel } from '../domain/room-names'
+import { roomLabel } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit } from '../domain/room-capacity'
 import { profileInvitationPrefix } from '../domain/invitation-preview'
 import { calculateRoundBalances, isAllocationPolicy } from '../domain/settlement'
@@ -150,7 +150,8 @@ function retryAt(header: string | null) {
 export async function request<T>(
   path: `/api/${string}`,
   accepts: (data: unknown) => data is T,
-  { signal, method = 'GET', body, guest, credentialId, operationId, timeoutMs = 15_000, intent, includeOverview, includeMembership, activity }: {
+  { signal, method = 'GET', body, guest, credentialId, operationId, timeoutMs = 15_000, intent, includeOverview, includeMembership, activity, errorDetails }: {
+    errorDetails?: (status: number, error: Record<string, unknown>) => Pick<ApiError, 'nameConflict' | 'impact'>
     signal?: AbortSignal; method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: object; guest?: string
     credentialId?: string
     operationId?: string
@@ -203,19 +204,10 @@ export async function request<T>(
   if (!response.ok) {
     const error = record(data) && record(data.error) ? data.error : undefined
     const code = typeof error?.code === 'string' ? error.code : 'http_error'
-    const conflict = response.status === 409 && path === '/api/invitations/join' && code === 'name_taken' &&
-      body && 'displayName' in body && validNameConflict(error?.profile, body.displayName) ? error?.profile : undefined
-    const impact = code === 'departed_expense_impact' && timestamp(error?.rosterVersion) &&
-      typeof error?.impactDigest === 'string' && /^[a-f0-9]{64}$/.test(error.impactDigest) &&
-      Array.isArray(error?.impact) && error.impact.length > 0 && error.impact.every((item: unknown): item is DepartedImpact =>
-        record(item) && isId(item.participantId) && typeof item.displayName === 'string' && isId(item.payerBefore) &&
-        (item.payerAfter === null || isId(item.payerAfter)) &&
-        [item.before, item.after, item.receivingBefore, item.receivingAfter].every(timestamp) &&
-        [item.beforePairs, item.afterPairs].every((list) => Array.isArray(list) && list.every(transfer)))
-      ? { entries: error.impact, rosterVersion: error.rosterVersion, digest: error.impactDigest } : undefined
+    const details = error && errorDetails?.(response.status, error)
     const deadline = retryAt(response.headers.get('Retry-After')) ??
       (readScope && response.status === 429 ? Date.now() + 60_000 : undefined)
-    const failure = new ApiError(response.status, code, deadline, conflict, impact)
+    const failure = new ApiError(response.status, code, deadline, details?.nameConflict, details?.impact)
     if (readScope && response.status === 429) {
       const previous = pendingRoomReadLimit(readScope)
       if (previous && (previous.retryAt ?? 0) > (deadline ?? 0)) throw previous
@@ -249,13 +241,6 @@ export function isRoomDetails(value: unknown, roomId: string): value is RoomDeta
 
 export function displayName(value: unknown): value is string {
   return typeof value === 'string' && roomLabel(value) === value
-}
-function validNameConflict(value: unknown, submitted: unknown): value is NameConflict {
-  return record(value) && displayName(value.displayName) &&
-    participantName(value.displayName)?.normalized === participantName(submitted)?.normalized &&
-    (value.claimed === true && exactKeys(value, 'displayName', 'claimed') ||
-      value.claimed === false && isId(value.id) && (exactKeys(value, 'displayName', 'claimed', 'id') ||
-        exactKeys(value, 'displayName', 'claimed', 'id', 'rosterVersion') && timestamp(value.rosterVersion)))
 }
 export function optionalParticipantPreview(count: unknown, names: unknown): boolean {
   return names === undefined || (timestamp(count) && Array.isArray(names) &&
@@ -334,11 +319,23 @@ type ExpenseMutation<T> = {
   acceptsReceipt: (value: unknown) => value is { expense: T }
 } & ({ method: 'POST'; operationId: string } | { method: 'PATCH' | 'DELETE'; id: string })
 
+function expenseErrorDetails(_status: number, error: Record<string, unknown>) {
+  const impact = error.code === 'departed_expense_impact' && timestamp(error.rosterVersion) &&
+    typeof error.impactDigest === 'string' && /^[a-f0-9]{64}$/.test(error.impactDigest) &&
+    Array.isArray(error.impact) && error.impact.length > 0 && error.impact.every((item: unknown): item is DepartedImpact =>
+      record(item) && isId(item.participantId) && typeof item.displayName === 'string' && isId(item.payerBefore) &&
+      (item.payerAfter === null || isId(item.payerAfter)) &&
+      [item.before, item.after, item.receivingBefore, item.receivingAfter].every(timestamp) &&
+      [item.beforePairs, item.afterPairs].every((list) => Array.isArray(list) && list.every(transfer)))
+    ? { entries: error.impact, rosterVersion: error.rosterVersion, digest: error.impactDigest } : undefined
+  return { impact }
+}
+
 export async function expenseMutation<T>(
   { roomId, acceptsReceipt, ...options }: ExpenseMutation<T>,
 ): Promise<{ expense: T; overview?: RoomOverview | null }> {
   const path = options.method === 'POST' ? expensesPath(roomId) : expensePath(roomId, options.id)
-  const receipt = await request(path, acceptsReceipt, options)
+  const receipt = await request(path, acceptsReceipt, { ...options, errorDetails: expenseErrorDetails })
   if (!('overview' in receipt)) return { expense: receipt.expense }
   return { ...receipt, overview: activeSnapshot(receipt.overview, roomId) ? asOverview(receipt.overview) : null }
 }

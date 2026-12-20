@@ -170,11 +170,26 @@ function isJoinReceipt(value: unknown): value is JoinReceipt {
   return record(value) && isId(value.roomId) && isId(value.participantId)
 }
 
+function validNameConflict(value: unknown, submitted: unknown): value is NonNullable<ApiError['nameConflict']> {
+  return record(value) && displayName(value.displayName) &&
+    participantName(value.displayName)?.normalized === participantName(submitted)?.normalized &&
+    (value.claimed === true && exactKeys(value, 'displayName', 'claimed') ||
+      value.claimed === false && isId(value.id) && (exactKeys(value, 'displayName', 'claimed', 'id') ||
+        exactKeys(value, 'displayName', 'claimed', 'id', 'rosterVersion') && isNonNegativeInteger(value.rosterVersion)))
+}
+
 export function joinRoom(guest: string, credential: InvitationCredential, identity: JoinIdentity) {
   function matchesJoin(value: unknown): value is JoinReceipt {
     return isJoinReceipt(value) && ('displayName' in identity || value.participantId === identity.participantId)
   }
-  return request('/api/invitations/join', matchesJoin, { guest, method: 'POST', body: { ...credential, ...identity } })
+  return request('/api/invitations/join', matchesJoin, {
+    guest, method: 'POST', body: { ...credential, ...identity },
+    errorDetails(status, error) {
+      const nameConflict = status === 409 && error.code === 'name_taken' && 'displayName' in identity &&
+        validNameConflict(error.profile, identity.displayName) ? error.profile : undefined
+      return { nameConflict }
+    },
+  })
 }
 
 export function restoreMembership(guest: string, credential: ReturnTarget, versions: {

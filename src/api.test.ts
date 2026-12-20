@@ -19,6 +19,23 @@ const second = 'c3bb0848-fa31-4f67-abc4-40aac333c3f7'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('same-origin API', () => {
+  it('offers departed-participant confirmation only for complete impact data', async () => {
+    const entry = {
+      participantId: first, displayName: 'Max', payerBefore: second, payerAfter: null,
+      before: 10, after: 0, receivingBefore: 0, receivingAfter: 0, beforePairs: [], afterPairs: [],
+    }
+    const error = { code: 'departed_expense_impact', rosterVersion: 2, impactDigest: 'a'.repeat(64), impact: [entry] }
+    const refused = (impact: unknown) => Response.json({ error: { ...error, impact } }, { status: 409 })
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(refused([entry]))
+      .mockResolvedValueOnce(refused([{ ...entry, afterPairs: [{ amount: -1 }] }])))
+    const remove = () => api.deleteExpense(first, second, first, 1)
+    await expect(remove()).rejects.toMatchObject({
+      code: error.code, impact: { entries: [entry], rosterVersion: 2, digest: error.impactDigest },
+    })
+    await expect(remove()).rejects.toMatchObject({ code: error.code, impact: undefined })
+  })
+
   it('adds exactly one language to real invitation URLs without changing their credential', () => {
     const origin = 'https://splitparty.test'
     const token = 'aB_-'.repeat(10) + 'Cde'
