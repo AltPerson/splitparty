@@ -3,16 +3,13 @@
 import assert from 'node:assert/strict'
 import console from 'node:console'
 import process from 'node:process'
-import { startRuntime, require } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
 const oldSource = process.env.SPLITPARTY_V4_SOURCE
 
-async function check(mode) {
+async function check(browser, runtime, mode) {
   const rollback = mode === 'rollback' || mode === 'double-loss'
   const noStorage = mode === 'roster-no-storage'
-  const runtime = await startRuntime()
   const { origin } = runtime
   const context = await browser.newContext({locale:'en-US',reducedMotion:'reduce'})
   try {
@@ -35,8 +32,6 @@ async function check(mode) {
     } else await post(root+'/participants',{displayName:'Peer'})
     const page = await context.newPage()
     page.setDefaultTimeout(15000)
-    const errors = []
-    page.on('pageerror',e=>errors.push(e.message))
     const button = name => page.getByRole('button',{name,exact:true})
     const dialog = page.getByRole('dialog')
     const save = async name => {
@@ -122,7 +117,6 @@ async function check(mode) {
       assert.equal(await button('Retry save').count(),0)
       assert.equal(await retained(),false)
       assert.equal(writes.length,2)
-      assert.deepEqual(errors,[])
       await button('Start a new purchase').click()
       await button('Save expense').waitFor()
       assert.equal(writes.length,2)
@@ -138,7 +132,6 @@ async function check(mode) {
       await page.waitForFunction(()=>!Object.keys(globalThis.sessionStorage).some(key=>key.startsWith('splitparty:expense-create-')))
       assert.equal(writes.length,1)
       assert.equal(await recover.count(),0)
-      assert.deepEqual(errors,[])
       console.log('PASS confirmed access loss clears the purchase')
       return
     }
@@ -225,20 +218,16 @@ async function check(mode) {
       assert.equal(writes.length,4)
     }
     assert.equal(await recover.count(),0)
-    assert.deepEqual(errors,[])
     console.log('PASS reload',mode)
   } finally {
     await context.close()
-    await runtime.close()
   }
 }
 
-try {
-  const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage']
-  if (oldSource) cases.push('rollback','double-loss')
-  else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
-  for (const mode of cases) {
-    try { await check(mode) }
-    catch (error) { console.error('FAIL reload',mode,error); process.exitCode=1 }
-  }
-} finally { await browser.close() }
+const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage']
+if (oldSource) cases.push('rollback','double-loss')
+else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
+await runBrowser(async (browser, runtime, mode) => {
+  try { await check(browser, runtime, mode) }
+  catch (error) { console.error('FAIL reload', mode, error); process.exitCode = 1 }
+}, { fixtures: cases })

@@ -1,9 +1,11 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
+import process from 'node:process'
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { resolve, join, extname, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { setTimeout, clearTimeout } from 'node:timers'
 import { createServer } from 'node:http'
 import { Buffer } from 'node:buffer'
 
@@ -17,7 +19,25 @@ export function financeHeaders(method, path) {
     : { [financialProtocolHeader]: financialProtocol }
 }
 
-export async function startRuntime(assets = join(source, 'dist/client')) {
+// A failed or stalled close must not prevent release of another resource.
+export async function closeResources(resources, primary) {
+  const results = await Promise.allSettled(Object.entries(resources).map(async ([name, close]) => {
+    let timer
+    try {
+      await Promise.race([close(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${name} close timed out`)), 5000)
+      })])
+    } finally {
+      clearTimeout(timer)
+    }
+  }))
+  const errors = results.filter(result => result.status === 'rejected').map(result => result.reason)
+  if (primary) errors.unshift(primary)
+  if (errors.length === 1) throw errors[0]
+  if (errors.length) throw new AggregateError(errors, 'Realtime cleanup failed', { cause: errors[0] })
+}
+
+export async function startRuntime(assets = join(source, 'dist/client'), signal) {
   const { Miniflare, convertV4MiniflareOptions } = require('miniflare')
   const { build } = require('esbuild')
   const bundle = async root => (await build({ entryPoints: [join(root, 'test/realtime/worker.ts')], bundle: true,
@@ -26,25 +46,33 @@ export async function startRuntime(assets = join(source, 'dist/client')) {
     compatibilityDate: '2026-11-23', compatibilityFlags: ['nodejs_als'], d1Databases: { DB: 'realtime' },
     durableObjects: { ROOM_SYNC: { className: 'TestRoomSync', useSQLite: true } },
     bindings: { ALLOW_LOCAL_HTTP: 'true', ROOM_DAILY_CREATION_LIMIT: '5' } }] })
-  const mf = new Miniflare(options(await bundle(source)))
-  try {
-    return await startProxy(mf, assets, async root => mf.setOptions(options(await bundle(root))))
-  } catch (error) {
-    try {
-      await mf.dispose()
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'Realtime startup and disposal failed', { cause: cleanup })
+  const config = options(await bundle(source))
+  signal?.throwIfAborted()
+  // Miniflare's own signal hooks synchronously exit the process. When the runner
+  // owns interruption, keep the exit hook and detach only listeners installed
+  // by this synchronous constructor, never other callers' handlers.
+  const signals = signal ? ['SIGINT', 'SIGTERM', 'SIGHUP'] : []
+  const previous = signals.map(name => process.listeners(name))
+  const mf = new Miniflare(config)
+  for (const [index, name] of signals.entries()) {
+    for (const listener of process.listeners(name)) {
+      if (!previous[index].includes(listener)) process.off(name, listener)
     }
-    throw error
+  }
+  try {
+    return await startProxy(mf, assets, signal, async root => mf.setOptions(options(await bundle(root))))
+  } catch (error) {
+    await closeResources({ Miniflare: () => mf.dispose() }, error)
   }
 }
 
-async function startProxy(mf, assets, switchWorker) {
+async function startProxy(mf, assets, signal, switchWorker) {
   const { unstable_splitSqlQuery } = require('wrangler')
   const { WebSocket, WebSocketServer } = require('ws')
   const db = await mf.getD1Database('DB', 'realtime')
   const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
   for (const file of migrations) {
+    signal?.throwIfAborted()
     await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
   }
   const requests = []
@@ -86,6 +114,13 @@ async function startProxy(mf, assets, switchWorker) {
     } catch (error) { reply.writeHead(500).end(String(error)) }
   })
   const wsServer = new WebSocketServer({ noServer: true, handleProtocols: () => 'splitparty.room.v1' })
+  // HTTP closeAllConnections excludes upgraded sockets and incomplete WS handshakes.
+  const sockets = new Set()
+  const upstreams = new Set()
+  server.on('connection', socket => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
   const workerOrigin = (await mf.ready).origin
   server.on('upgrade', (request, socket, head) => {
     const target = new URL(request.url, workerOrigin)
@@ -97,6 +132,8 @@ async function startProxy(mf, assets, switchWorker) {
       // Translate only the valid loopback origin; an attacker Origin stays invalid.
       origin: request.headers.origin === origin ? workerOrigin : request.headers.origin,
     } })
+    upstreams.add(upstream)
+    upstream.once('close', () => upstreams.delete(upstream))
     let client
     const queued = []
     upstream.on('message', (data, binary) => {
@@ -151,10 +188,16 @@ async function startProxy(mf, assets, switchWorker) {
       assets = join(root, 'dist/client')
     },
     control: async (room, action) => (await mf.dispatchFetch(`${origin}/__sync/${room}/${action}`)).json(),
-    async close() {
-      for (const socket of wsServer.clients) socket.terminate()
-      server.closeIdleConnections()
-      await new Promise(resolve => server.close(resolve))
-      await mf.dispose()
-    } }
+    close: () => closeResources({
+      proxy: () => new Promise((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve())
+        for (const socket of sockets) socket.destroy()
+      }),
+      WebSocket: () => new Promise((resolve, reject) => {
+        wsServer.close(error => error ? reject(error) : resolve())
+        for (const upstream of upstreams) upstream.terminate()
+        for (const client of wsServer.clients) client.terminate()
+      }),
+      Miniflare: () => mf.dispose(),
+    }) }
 }

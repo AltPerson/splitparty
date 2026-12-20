@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { startRuntime, require } from './runtime.mjs'
+import { closeResources, startRuntime, require } from './runtime.mjs'
 
 const { WebSocket } = require('ws')
 const runtime = await startRuntime()
@@ -72,6 +72,7 @@ async function connect(room, actor, ignoreClose = false) {
   return client
 }
 
+let failure
 try {
   const capacity = await room()
   const capacityClients = []
@@ -132,12 +133,16 @@ try {
   report.limitation = 'Peers that deliberately ignore Close remain physically retained after the observation window. Their slots stay occupied; terminal peers receive no broadcast, renewal or alarm work. No hosted force-close deadline is claimed.'
   report.result = 'PASS'
 } catch (error) {
+  failure = error
   report.result = 'FAIL'
   report.error = error instanceof Error ? error.message : String(error)
-  process.exitCode = 1
 } finally {
-  if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
-  console.log(JSON.stringify(report, null, 2))
-  for (const client of clients) client.ws.terminate()
-  await runtime.close()
+  await closeResources({
+    report: () => {
+      if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
+      console.log(JSON.stringify(report, null, 2))
+    },
+    clients: () => { for (const client of clients) client.ws.terminate() },
+    runtime: () => runtime.close(),
+  }, failure)
 }

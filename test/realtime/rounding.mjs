@@ -3,51 +3,48 @@ import assert from 'node:assert/strict'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { financeHeaders, require, startRuntime } from './runtime.mjs'
+import { financeHeaders } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
-  ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {})
-const runtime = await startRuntime()
 const payerCostLabel = /Моя витрата|Витрата платника|My cost|Payer’s cost/
 
-const guests = new Map()
-async function call(context, path, method = 'GET', data, intent = {}) {
-  const response = await context.request.fetch(runtime.origin + path, { method,
-    headers: { Origin: runtime.origin, ...financeHeaders(method, path),
-      ...(guests.has(context) && { 'X-Expected-Guest-Id': guests.get(context) }), ...intent },
-    ...(data === undefined ? {} : { data }),
-  })
-  assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
-  const result = await response.json()
-  if (path === '/api/session') guests.set(context, result.guestId)
-  return result
-}
+await runBrowser(async (browser, runtime) => {
+  const guests = new Map()
+  async function call(context, path, method = 'GET', data, intent = {}) {
+    const response = await context.request.fetch(runtime.origin + path, { method,
+      headers: { Origin: runtime.origin, ...financeHeaders(method, path),
+        ...(guests.has(context) && { 'X-Expected-Guest-Id': guests.get(context) }), ...intent },
+      ...(data === undefined ? {} : { data }),
+    })
+    assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
+    const result = await response.json()
+    if (path === '/api/session') guests.set(context, result.guestId)
+    return result
+  }
 
-async function noPayerCost(scope) {
-  assert.equal(await scope.getByText(payerCostLabel).count(), 0)
-}
+  async function noPayerCost(scope) {
+    assert.equal(await scope.getByText(payerCostLabel).count(), 0)
+  }
 
-async function note(scope, text) {
-  const row = scope.locator('.expense-rounding-note')
-  await row.getByText(text).waitFor()
-  await row.locator('.rounding-coffee').waitFor()
-  const edges = await row.evaluate(element => {
-    const read = node => node.ownerDocument.defaultView.getComputedStyle(node)
-    return {
-      divider: read(element).borderBlockStartWidth,
-      margin: read(element).marginBlockStart,
-      padding: read(element).paddingBlockStart,
-      outerBorder: read(element.parentElement).borderBlockStartWidth,
-    }
-  })
-  assert.equal(edges.divider, '0px')
-  assert.ok(Number.parseFloat(edges.margin) > 0 || Number.parseFloat(edges.padding) > 0)
-  await noPayerCost(scope)
-  return edges
-}
+  async function note(scope, text) {
+    const row = scope.locator('.expense-rounding-note')
+    await row.getByText(text).waitFor()
+    await row.locator('.rounding-coffee').waitFor()
+    const edges = await row.evaluate(element => {
+      const read = node => node.ownerDocument.defaultView.getComputedStyle(node)
+      return {
+        divider: read(element).borderBlockStartWidth,
+        margin: read(element).marginBlockStart,
+        padding: read(element).paddingBlockStart,
+        outerBorder: read(element.parentElement).borderBlockStartWidth,
+      }
+    })
+    assert.equal(edges.divider, '0px')
+    assert.ok(Number.parseFloat(edges.margin) > 0 || Number.parseFloat(edges.padding) > 0)
+    await noPayerCost(scope)
+    return edges
+  }
 
-try {
   const owner = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'uk-UA', reducedMotion: 'reduce' })
   const peer = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' })
   const third = await browser.newContext({ locale: 'uk-UA', viewport: { width: 390, height: 844 } })
@@ -254,7 +251,4 @@ try {
   await checkCardFit(many)
   assert.ok(await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth))
   console.log('PASS UA mobile and EN desktop: shares, draft, transfer preview, history and three senders')
-} finally {
-  await browser.close()
-  await runtime.close()
-}
+})

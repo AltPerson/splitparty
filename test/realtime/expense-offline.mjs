@@ -3,18 +3,13 @@ import assert from 'node:assert/strict'
 import console from 'node:console'
 import process from 'node:process'
 import { setTimeout as wait } from 'node:timers/promises'
-import { require, startRuntime } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 import { financeHeaders } from '../visual/finance.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
-
-async function check(runtime, scenario) {
+async function check(browser, runtime, scenario) {
   const { origin, db } = runtime
   const context = await browser.newContext({ locale: 'en-US', reducedMotion: 'reduce' })
   const page = await context.newPage()
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(10_000)
   const api = async (path, data, method = 'POST') => {
     const headers = await financeHeaders(page, origin, path, method)
@@ -277,7 +272,6 @@ async function check(runtime, scenario) {
       assert.deepEqual(revisions(), [1, 1])
       assert.deepEqual(await row(), removing ? deleted : changed)
     }
-    assert.deepEqual(errors, [])
     console.log('PASS', scenario)
   } finally {
     release.resolve()
@@ -287,19 +281,14 @@ async function check(runtime, scenario) {
   }
 }
 
-async function run(scenarios) {
-  const runtime = await startRuntime()
-  try {
-    for (const scenario of scenarios) {
-      try { await check(runtime, scenario) }
-      catch (error) { console.error('FAIL', scenario, error); process.exitCode = 1 }
-    }
-  } finally { await runtime.close() }
-}
-
-try {
-  await run(['false-offline', 'false-offline-retry', 'false-offline-confirmed'])
-  await run(['remount', 'server', 'protocol', 'invalid', 'retry-read'])
-  await run(['deleted', 'edit-deleted', 'review', 'confirmed', 'confirmed-delete'])
-  await run(['timeout', 'card', 'nested', 'matching'])
-} finally { await browser.close() }
+await runBrowser(async (browser, runtime, scenarios) => {
+  for (const scenario of scenarios) {
+    try { await check(browser, runtime, scenario) }
+    catch (error) { console.error('FAIL', scenario, error); process.exitCode = 1 }
+  }
+}, { fixtures: [
+  ['false-offline', 'false-offline-retry', 'false-offline-confirmed'],
+  ['remount', 'server', 'protocol', 'invalid', 'retry-read'],
+  ['deleted', 'edit-deleted', 'review', 'confirmed', 'confirmed-delete'],
+  ['timeout', 'card', 'nested', 'matching'],
+] })

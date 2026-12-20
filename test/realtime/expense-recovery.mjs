@@ -1,17 +1,11 @@
 // Build with VITE_LANGUAGE_PREVIEW=1. Uses the same disposable Worker/D1/DO as browser.mjs.
 import assert from 'node:assert/strict'
 import console from 'node:console'
-import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
-import { startRuntime, require } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
-const runtime = await startRuntime()
-const { origin, db } = runtime
-const errors = []
-
-async function testRecovery(scenario) {
+async function testRecovery(browser, runtime, scenario) {
+  const { origin, db } = runtime
   const memoryOnly = scenario === 'memory only'
   assert.ok(memoryOnly || scenario === 'reload at capacity', `Unknown recovery scenario: ${scenario}`)
   const locale = memoryOnly ? 'en-US' : 'uk-UA'
@@ -19,7 +13,6 @@ async function testRecovery(scenario) {
     viewport: memoryOnly ? { width:1280, height:800 } : { width:390, height:844 } })
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
-  page.on('pageerror', error => errors.push(error.message))
   const post = async (path,data) => {
     const result = await context.request.post(origin+path,{headers:{Origin:origin},data})
     assert.equal(result.status(),201)
@@ -193,7 +186,7 @@ async function testRecovery(scenario) {
     : 'PASS UK reload at capacity, one save and notification')
 }
 
-async function testLeave() {
+async function testLeave(browser, { origin }) {
   const owner = await browser.newContext()
   const guest = await browser.newContext({ locale:'en-US', reducedMotion:'reduce' })
   const post = async (context,path,data) => {
@@ -241,12 +234,8 @@ async function testLeave() {
   console.log('PASS only a confirmed departure clears the pending purchase')
 }
 
-try {
-  await testRecovery('reload at capacity')
-  await testRecovery('memory only')
-  await testLeave()
-  assert.deepEqual(errors,[])
-} finally {
-  await browser.close()
-  await runtime.close()
-}
+await runBrowser(async (browser, runtime) => {
+  await testRecovery(browser, runtime, 'reload at capacity')
+  await testRecovery(browser, runtime, 'memory only')
+  await testLeave(browser, runtime)
+})

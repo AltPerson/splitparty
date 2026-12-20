@@ -3,12 +3,8 @@ import assert from 'node:assert/strict'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { financeHeaders, require, startRuntime } from './runtime.mjs'
-
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
-  ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {})
-const runtime = await startRuntime(process.env.BASELINE_ASSETS)
+import { financeHeaders } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
 const luminance = (color) => color.match(/\d+/g).slice(0, 3).map(Number)
   .map((channel) => channel / 255)
@@ -77,20 +73,20 @@ async function checkLimitFit(page, state) {
   if (process.env.SHOTS) await heading.screenshot({path: process.env.SHOTS + '/' + state + '.png'})
 }
 
-const guests = new Map()
-async function call(context, path, method = 'GET', data, intent = {}) {
-  const response = await context.request.fetch(runtime.origin + path, { method,
-    headers: { Origin: runtime.origin, ...financeHeaders(method, path),
-      ...(guests.has(context) && { 'X-Expected-Guest-Id': guests.get(context) }), ...intent },
-    ...(data === undefined ? {} : { data }),
-  })
-  assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
-  const result = await response.json()
-  if (path === '/api/session') guests.set(context, result.guestId)
-  return result
-}
+await runBrowser(async (browser, runtime) => {
+  const guests = new Map()
+  async function call(context, path, method = 'GET', data, intent = {}) {
+    const response = await context.request.fetch(runtime.origin + path, { method,
+      headers: { Origin: runtime.origin, ...financeHeaders(method, path),
+        ...(guests.has(context) && { 'X-Expected-Guest-Id': guests.get(context) }), ...intent },
+      ...(data === undefined ? {} : { data }),
+    })
+    assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
+    const result = await response.json()
+    if (path === '/api/session') guests.set(context, result.guestId)
+    return result
+  }
 
-try {
   const owner = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'uk-UA', reducedMotion: 'reduce' })
   const peer = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' })
   const third = await browser.newContext()
@@ -258,7 +254,4 @@ try {
     await archived.getByRole('button',{name:'My balances'}).waitFor()
     assert.equal(await archived.locator('.room-invite-action, .room-limits').count(), 0)
   }
-} finally {
-  await browser.close()
-  await runtime.close()
-}
+}, { assets: process.env.BASELINE_ASSETS })

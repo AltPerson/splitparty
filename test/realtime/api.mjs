@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { financeHeaders, startRuntime, require } from './runtime.mjs'
+import { closeResources, financeHeaders, startRuntime, require } from './runtime.mjs'
 
 const { WebSocket } = require('ws')
 const runtime = await startRuntime()
@@ -407,6 +407,7 @@ async function fullAcceptance() {
 
 }
 
+let failure
 try {
   if (process.env.SPLITPARTY_FIVE_ROOMS === '1') await fiveRoomCost()
   else await fullAcceptance()
@@ -416,12 +417,14 @@ try {
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {
+  failure = error
   report.result = 'FAIL'
   report.error = error instanceof Error ? error.message : String(error)
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
   console.error(JSON.stringify(report, null, 2))
-  throw error
 } finally {
-  for (const connection of sockets) if (connection.ws.readyState !== 3) connection.ws.terminate()
-  await runtime.close()
+  await closeResources({
+    clients: () => { for (const connection of sockets) if (connection.ws.readyState !== 3) connection.ws.terminate() },
+    runtime: () => runtime.close(),
+  }, failure)
 }

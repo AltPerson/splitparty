@@ -3,18 +3,7 @@ import assert from 'node:assert/strict'
 import console from 'node:console'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { require, startRuntime } from './runtime.mjs'
-
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const browser = await chromium.launch({ channel: process.env.SPLITPARTY_BROWSER_CHANNEL })
-const runtime = await startRuntime(process.argv[2] ? resolve(process.argv[2]) : undefined)
-const { origin, db } = runtime
-
-async function call(context, path, data, method = 'POST') {
-  const response = await context.request.fetch(origin + path, { method, headers: { Origin: origin }, data })
-  assert.ok(response.ok(), path + ' ' + response.status())
-  return response.json()
-}
+import { runBrowser } from './browser-runner.mjs'
 
 // Playwright's tap can scroll a clipped element into view even in an overflow:hidden sheet.
 async function assertReachable(locator, label) {
@@ -26,7 +15,14 @@ async function assertReachable(locator, label) {
   assert.ok(reachable, label + ' must have a visible, tappable target before auto-scrolling')
 }
 
-async function check(mode) {
+async function check(browser, runtime, mode) {
+  const { origin, db } = runtime
+  async function call(context, path, data, method = 'POST') {
+    const response = await context.request.fetch(origin + path, { method, headers: { Origin: origin }, data })
+    assert.ok(response.ok(), path + ' ' + response.status())
+    return response.json()
+  }
+
   const en = mode === 'consumers'
   const owner = await browser.newContext({ locale: en ? 'en-US' : 'uk-UA', viewport: { width: 320, height: 568 },
     isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
@@ -120,9 +116,6 @@ async function check(mode) {
   console.log('PASS 320×568', mode, 'open and reopened, one saved expense')
 }
 
-try {
-  for (const mode of ['payer', 'consumers']) await check(mode)
-} finally {
-  await browser.close()
-  await runtime.close()
-}
+await runBrowser(async (browser, runtime) => {
+  for (const mode of ['payer', 'consumers']) await check(browser, runtime, mode)
+}, { assets: process.argv[2] ? resolve(process.argv[2]) : undefined })

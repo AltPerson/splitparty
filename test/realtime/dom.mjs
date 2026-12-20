@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { financeHeaders, startRuntime, source, require } from './runtime.mjs'
+import { closeResources, financeHeaders, startRuntime, source, require } from './runtime.mjs'
 
 const { JSDOM, CookieJar, VirtualConsole } = require(process.env.SPLITPARTY_DOM_PACKAGE ?? 'jsdom')
 const { build } = require('esbuild')
@@ -126,6 +126,7 @@ function fill(tab, label, value) {
   element.dispatchEvent(new tab.w.Event('input', { bubbles: true }))
 }
 
+let failure
 try {
   const landing = mount('/')
   await until(() => landing.text().includes('5/5'), 'initial global quota')
@@ -259,10 +260,12 @@ try {
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {
+  failure = error
   console.error('DOM check failed', { errors: errors.length, checksCompleted: checks.length,
     contexts: contexts.map(tab => ({ sockets: tab.sockets.map(socket => socket.readyState), requests: tab.requests.length })) })
-  throw error
 } finally {
-  for (const tab of contexts) { tab.release(); tab.close() }
-  await runtime.close()
+  await closeResources({
+    clients: () => { for (const tab of contexts) { tab.release(); tab.close() } },
+    runtime: () => runtime.close(),
+  }, failure)
 }

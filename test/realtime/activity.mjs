@@ -5,15 +5,12 @@ import { resolve } from 'node:path'
 import { URL } from 'node:url'
 import process from 'node:process'
 import console from 'node:console'
-import { financeHeaders, require, startRuntime } from './runtime.mjs'
+import { financeHeaders } from './runtime.mjs'
+import { runBrowser } from './browser-runner.mjs'
 
-const { chromium } = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
 const baselineAssets = process.argv[2]
 const baseline = Boolean(baselineAssets) && process.argv[3] !== 'previous-profile'
 const hasProfileEditNotices = !baselineAssets
-const browser = await chromium.launch(process.env.SPLITPARTY_BROWSER_CHANNEL
-  ? { channel: process.env.SPLITPARTY_BROWSER_CHANNEL } : {})
-let runtime
 
 async function until(predicate, label) {
   const deadline = Date.now() + 10_000
@@ -21,24 +18,23 @@ async function until(predicate, label) {
   throw new Error('Timed out: ' + label)
 }
 
-async function call(actor, path, method = 'GET', data, headers = {}) {
-  const response = await actor.context.request.fetch(runtime.origin + path, {
-    method, headers: { Origin: runtime.origin, ...financeHeaders(method, path),
-      ...(actor.guest ? { 'X-Expected-Guest-Id': actor.guest } : {}), ...headers },
-    ...(data === undefined ? {} : { data }),
-  })
-  assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
-  return response.json()
-}
+await runBrowser(async (browser, runtime) => {
+  async function call(actor, path, method = 'GET', data, headers = {}) {
+    const response = await actor.context.request.fetch(runtime.origin + path, {
+      method, headers: { Origin: runtime.origin, ...financeHeaders(method, path),
+        ...(actor.guest ? { 'X-Expected-Guest-Id': actor.guest } : {}), ...headers },
+      ...(data === undefined ? {} : { data }),
+    })
+    assert.ok(response.ok(), method + ' ' + path + ': ' + response.status() + ' ' + await response.text())
+    return response.json()
+  }
 
-async function actor() {
-  const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
-  result.guest = (await call(result, '/api/session', 'POST')).guestId
-  return result
-}
+  async function actor() {
+    const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
+    result.guest = (await call(result, '/api/session', 'POST')).guestId
+    return result
+  }
 
-try {
-  runtime = await startRuntime(baselineAssets ? resolve(baselineAssets) : undefined)
   const owner = await actor(), peer = await actor(), newcomer = await actor()
   const created = await call(owner, '/api/rooms', 'POST', { name: 'Live activity fixture', displayName: 'Owner' })
   const path = '/api/rooms/' + created.room.id
@@ -275,7 +271,4 @@ try {
     await expectNotice('Фінальний підрахунок збережено.')
   })
   console.log(JSON.stringify({baseline:Boolean(baseline),costs},null,2))
-} finally {
-  await browser.close()
-  await runtime?.close()
-}
+}, { assets: baselineAssets ? resolve(baselineAssets) : undefined })
