@@ -1,7 +1,13 @@
 #root:has(.workspace-room) { block-size: 100dvh; }
 .room-topbar { --topbar-width: var(--room-width); flex: none; background: var(--sg-bg); border-color: transparent; }
-.workspace-room, .room-footer { inline-size: min(100%, var(--room-width)); }
-.workspace-room { display: flex; flex: 0 1 auto; flex-direction: column; min-block-size: 0; padding-block-start: .9rem; }
+.workspace-room {
+  inline-size: min(100%, var(--room-width));
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  padding-block-start: .9rem;
+}
 .workspace-live-room { padding-block-end: env(safe-area-inset-bottom); overflow-y: auto; overflow-anchor: none; }
 #root:has(> .workspace-live-room):has(> .language-footer) { block-size: 100dvh; }
 #root:has(> .workspace-live-room) > .language-footer {
@@ -24,18 +30,6 @@
   opacity: .83;
   background-image: url('./assets/art/gathering.webp');
   mask-image: linear-gradient(to right, transparent, #000 38%);
-}
-.confetti-art { background-image: url('./assets/art/confetti.webp'); }
-
-.room-footer { position: relative; isolation: isolate; flex: none; overflow: hidden; padding-block-start: 1.1rem; }
-.room-footer .confetti-art {
-  position: absolute;
-  inset: auto 0 .25rem auto;
-  inline-size: min(28%, 9rem);
-  block-size: 2.35rem;
-  z-index: -1;
-  opacity: .54;
-  background-position: right bottom;
 }
 
 .sheet.sheet-expense { background: var(--sg-bg); }
@@ -414,7 +408,6 @@
 }
 .expense-group-action .add-expense { --action-bg: var(--sg-surface); --action-hover: var(--sg-surface-peach); border-color: var(--sg-control-border); }
 .expense-group-action .add-expense > svg { color: var(--sg-outgoing-ink); }
-.pending-empty { padding: .55rem 0; font-size: .9rem; }
 
 .room-destinations { display: grid; gap: .62rem; margin-block: .9rem .7rem; }
 .room-destination { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-items: start; gap: .58rem; text-align: start; padding: .5rem .65rem; border-radius: var(--sg-radius-card); box-shadow: var(--sg-shadow-card); }
@@ -429,7 +422,6 @@
   .expense-group-action .button { min-block-size: 2.75rem; }
   .room-destinations { gap: .3rem; margin-block: .45rem .25rem; }
   .room-destination { padding-block: .22rem; }
-  .room-footer { padding-block: .25rem max(.25rem, env(safe-area-inset-bottom)); }
 }
 
 @media (max-height: 30rem) {
