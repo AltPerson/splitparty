@@ -341,9 +341,9 @@ function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; rost
 type Purchase = { kind: 'create'; draft: DraftValues } | { kind: 'retry'; attempt: ExpenseAttempt }
 type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown') => void
 
-function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, refreshEditor, setError }: {
+function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setError }: {
   guest: string; openedRoom: RoomDetails['room']; room: RoomDetails['room']; saveAttempt: SaveAttempt
-  refreshEditor: () => Promise<RoomOverview>; setError: (message: string) => void
+  setError: (message: string) => void
 }) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
@@ -368,23 +368,22 @@ function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, refreshEdito
     saveAttempt(keepWarning ? 'unknown' : undefined)
   }
 
-  async function handleFailure(kind: Purchase['kind'], failure: unknown) {
+  function handleFailure(kind: Purchase['kind'], failure: unknown) {
     const outcome = attemptAfterFailure(failure, kind)
     if (outcome === 'keep' || outcome === 'upgrade') {
       setUpgradeRequired(outcome === 'upgrade')
       setError(outcome === 'upgrade'
         ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
         : apiMessage(failure))
-      return true
+      return 'handled'
     }
     saveAttempt(outcome === 'warn' ? 'unknown' : undefined)
     if (outcome === 'warn' && !isAmbiguousWrite(failure)) {
       setError(copy('Склад кімнати змінився. Попередня покупка могла зберегтися. Перевір список витрат.',
         'Room membership changed. The purchase may already be saved. Check the expense list.'))
-      await Promise.allSettled([refreshEditor()])
-      return true
+      return 'refreshRoster'
     }
-    return false
+    return 'continue'
   }
 
   return { prepare, confirmed, handleFailure, upgradeRequired }
@@ -517,7 +516,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   const { reviewingAddition, addPerson } = useExpenseParticipants({
     guest, data, refreshRoom, openedRoom, intentAtReview, pendingMissing, unavailable, mounted,
   })
-  const purchase = usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, refreshEditor, setError })
+  const purchase = usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setError })
 
   const lookupFeedback = pendingMissing && !unavailable && (lookupFailed
     ? <div className="form-stack"><p className="field-error" role="alert">{copy("Не вдалося перевірити стан витрати.", "Could not check expense status.")}</p>
@@ -642,7 +641,12 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
     const deleting = request.kind === 'delete'
     const changingExisting = request.kind === 'edit' || deleting
     if (!changingExisting) {
-      if (await purchase.handleFailure(request.kind, failure)) return
+      const next = purchase.handleFailure(request.kind, failure)
+      if (next === 'handled') return
+      if (next === 'refreshRoster') {
+        await Promise.allSettled([refreshEditor()])
+        return
+      }
     } else if (apiError?.impact) {
       setImpact({ data: apiError.impact, change: request, finish: impact?.finish ?? closeAfter })
       return
