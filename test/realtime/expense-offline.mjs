@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import console from 'node:console'
 import process from 'node:process'
 import { setTimeout as wait } from 'node:timers/promises'
+import { closeResources } from './runtime.mjs'
 import { runBrowser } from './browser-runner.mjs'
 import { financeHeaders } from '../visual/finance.mjs'
 
@@ -27,6 +28,7 @@ async function check(browser, runtime, scenario) {
   const release = Promise.withResolvers()
   const sync = Promise.withResolvers()
   const retryBody = Promise.withResolvers()
+  let failure
   try {
     await api('/api/session')
     const { room } = await api('/api/rooms', { name: 'Offline', displayName: 'Author' })
@@ -273,11 +275,13 @@ async function check(browser, runtime, scenario) {
       assert.deepEqual(await row(), removing ? deleted : changed)
     }
     console.log('PASS', scenario)
+  } catch (error) {
+    failure = error
   } finally {
     release.resolve()
     sync.resolve()
     retryBody.resolve()
-    await context.close()
+    await closeResources({ context: () => context.close() }, failure)
   }
 }
 

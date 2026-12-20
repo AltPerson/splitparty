@@ -69,11 +69,20 @@ export async function startRuntime(assets = join(source, 'dist/client'), signal)
 async function startProxy(mf, assets, signal, switchWorker) {
   const { unstable_splitSqlQuery } = require('wrangler')
   const { WebSocket, WebSocketServer } = require('ws')
-  const db = await mf.getD1Database('DB', 'realtime')
+  // A pending D1 call may never settle. Do not wait for another migration to notice interruption.
+  async function startup(task) {
+    if (!signal) return task
+    const interrupted = Promise.withResolvers()
+    const abort = () => interrupted.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try { return await Promise.race([task, interrupted.promise]) }
+    finally { signal.removeEventListener('abort', abort) }
+  }
+  const db = await startup(mf.getD1Database('DB', 'realtime'))
   const migrations = readdirSync(join(source, 'migrations')).filter(file => file.endsWith('.sql')).sort()
   for (const file of migrations) {
     signal?.throwIfAborted()
-    await db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql)))
+    await startup(db.batch(unstable_splitSqlQuery(readFileSync(join(source, 'migrations', file), 'utf8')).map(sql => db.prepare(sql))))
   }
   const requests = []
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -121,7 +130,7 @@ async function startProxy(mf, assets, signal, switchWorker) {
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
   })
-  const workerOrigin = (await mf.ready).origin
+  const workerOrigin = (await startup(mf.ready)).origin
   server.on('upgrade', (request, socket, head) => {
     const target = new URL(request.url, workerOrigin)
     target.protocol = target.protocol.replace('http', 'ws')

@@ -31,6 +31,7 @@ export async function verifyPickerCommitOrder(browser, origin) {
     loader: { '.webp': 'dataurl', '.svg': 'dataurl' },
   })
   const page = await browser.newPage({ reducedMotion: 'reduce' })
+  let failure
   try {
     const fixture = origin + '/__test-expense-picker'
     await page.route(fixture, route => route.fulfill({
@@ -66,7 +67,9 @@ export async function verifyPickerCommitOrder(browser, origin) {
         consumerIds: payer ? ['me', 'other'] : ['me', 'other', 'added'],
       })
     }
+  } catch (error) {
+    failure = error
   } finally {
-    await page.close()
+    await closeResources({ page: () => page.close() }, failure)
   }
 }

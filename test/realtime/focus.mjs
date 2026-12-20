@@ -81,6 +81,8 @@ async function exercise(browser, runtime, peer) {
   await page.goto(origin)
   const available = count => page.locator('.creation-limit-counts').filter({ hasText: count + '/5' }).waitFor()
   await available(5)
+  const limits = page.locator('.creation-limit-counts')
+  await limits.filter({ hasText: '1/1' }).waitFor()
   await page.waitForFunction(() => document.hasFocus())
   await page.evaluate(() => {
     window.events = []
@@ -97,6 +99,7 @@ async function exercise(browser, runtime, peer) {
   const before = requests.length
   await page.bringToFront()
   await available(4)
+  await limits.getByRole('button').waitFor()
   assert.deepEqual(await page.evaluate(() => window.events), [['blur', 'visible'], ['focus', 'visible']])
   for (const path of ['/api/rooms/availability', '/api/rooms/allowance']) {
     assert.ok(requests.slice(before).some(r => r.path === path && r.status === 200), path)

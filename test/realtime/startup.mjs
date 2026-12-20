@@ -23,6 +23,19 @@ test('failed D1 startup disposes the runtime and preserves the error', async t =
   }
 })
 
+test('interrupt disposes a partial runtime even while D1 startup is stalled', { timeout: 15000 }, async t => {
+  const { Miniflare } = require('miniflare')
+  const stop = new globalThis.AbortController()
+  t.mock.method(Miniflare.prototype, 'getD1Database', async function () {
+    await this.ready
+    stop.abort()
+    await new Promise(() => {})
+  })
+  const dispose = t.mock.method(Miniflare.prototype, 'dispose')
+  await assert.rejects(startRuntime(undefined, stop.signal), error => error === stop.signal.reason)
+  assert.equal(dispose.mock.callCount(), 1)
+})
+
 test('second context, existing pages and popups fail on JS errors without disclosing them', async () => {
   await assert.rejects(runBrowser(async (browser, runtime) => {
     const existing = await browser.newContext()

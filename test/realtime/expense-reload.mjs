@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import console from 'node:console'
 import process from 'node:process'
+import { closeResources } from './runtime.mjs'
 import { runBrowser } from './browser-runner.mjs'
 
 const oldSource = process.env.SPLITPARTY_V4_SOURCE
@@ -12,6 +13,7 @@ async function check(browser, runtime, mode) {
   const noStorage = mode === 'roster-no-storage'
   const { origin } = runtime
   const context = await browser.newContext({locale:'en-US',reducedMotion:'reduce'})
+  let failure
   try {
     const post = async (path,data) => {
       const response = await context.request.post(origin+path,{headers:{Origin:origin},data})
@@ -219,8 +221,10 @@ async function check(browser, runtime, mode) {
     }
     assert.equal(await recover.count(),0)
     console.log('PASS reload',mode)
+  } catch (error) {
+    failure = error
   } finally {
-    await context.close()
+    await closeResources({ context: () => context.close() }, failure)
   }
 }
 
