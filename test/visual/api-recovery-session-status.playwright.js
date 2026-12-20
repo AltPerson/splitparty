@@ -37,9 +37,15 @@ async (page) => {
     })).json()
     // Leave room to exercise every backoff under the virtual clock. Real expiry is covered by the QR scenario.
     await source.clock.install({ time: new Date(Date.now() - 60_000) })
-    await source.goto(base + '/rooms/' + room.id)
-    await role(source, 'heading', 'Сеанс перенесення').waitFor()
     const isOverview = request => request.method() === 'GET' && request.url().startsWith(base + '/api/rooms/' + room.id + '/expenses?include=active')
+    // Finish the initial subscription read before advancing virtual time through the QR backoff.
+    // Otherwise its own timeout and retry look like an extra wake-triggered overview request.
+    const subscribed = source.waitForResponse(response => isOverview(response.request()) &&
+      new globalThis.URL(response.url()).searchParams.has('since') && response.ok())
+    await source.goto(base + '/rooms/' + room.id)
+    const snapshot = await subscribed
+    check(await snapshot.finished() === null, 'Initial subscription read completes')
+    await role(source, 'heading', 'Сеанс перенесення').waitFor()
     let overviewReads = 0
     source.on('request', (request) => {
       if (isOverview(request)) overviewReads++
