@@ -76,6 +76,7 @@ export async function testCalculator({create,expectResponse,expectError,send}) {
   assert.equal(pendingChange.change.id,purchase.id)
   assert.equal(pendingChange.personal.pendingInvolvement,true)
   assert.equal(pendingChange.personal.pairs,null)
+  assert.deepEqual((await json(path+'/calculations',200,member)).pairs,[])
   await expectError(activePersonal,404,'room_not_found',options(outsider))
   await expectError(activePersonal,401,'session_required',options())
   const roundData={selection:selection(purchase),confirmed:true}
@@ -113,6 +114,8 @@ export async function testCalculator({create,expectResponse,expectError,send}) {
   await expectError(activePersonal,409,'identity_changed',options(member,'GET',undefined,{'X-Expected-Guest-Id':owner.guestId}))
   assert.equal(result.revision,1)
   assert.equal(result.pairs[0].outgoing,101)
+  assert.equal(result.pairs[0].incoming,0)
+  assert.deepEqual(result.pairs[0].contributions.map(item => item.id),[purchase.id])
   assert.deepEqual(Object.keys(result.pairs[0]).sort(),['contributions','incoming','outgoing','peer'])
   await expectError(path+'/payments',410,'financial_feature_retired',options(owner,'POST',{}))
   await expectError(path+'/payment-history',410,'financial_feature_retired',options(owner))

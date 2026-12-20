@@ -18,13 +18,10 @@ import './expenses-visual.css'
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
-const DemoApp = lazy(() => import('./App').then(({ App }) => ({ default: App })))
 const PrivacyNotice = lazy(() => import('./privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
 const TermsNotice = lazy(() => import('./terms').then(({ TermsNotice }) => ({ default: TermsNotice })))
 const GuideNotice = lazy(() => import('./guide').then(({ GuideNotice }) => ({ default: GuideNotice })))
 const footerNotices = { guide: GuideNotice, privacy: PrivacyNotice, terms: TermsNotice }
-const demoModes = new Set(['home', 'preview', 'walkthrough', 'welcome', 'join', 'participants', 'expenses',
-  'debts', 'settlements', 'recovery', 'loading', 'error', 'empty', 'closed', 'receivable', 'examples'])
 type View = Pick<Location, 'pathname' | 'hash'>
 type FooterNotice = keyof typeof footerNotices
 
@@ -38,7 +35,6 @@ function destination({ pathname, hash }: View) {
   if (pathname === '/') {
     const fragment = hash.slice(1)
     if (isFooterNotice(fragment)) return { kind: 'notice', notice: fragment } as const
-    if (demoModes.has(fragment.split('/')[0])) return { kind: 'demo' } as const
   }
   return { kind: 'live' } as const
 }
@@ -159,7 +155,7 @@ function Application() {
     }
     // Back, Forward and native fragment links have no programmatic handoff.
     if (current.current) resetFeedback()
-    if (navigation !== 'POP' && target.kind !== 'demo') {
+    if (navigation !== 'POP') {
       window.scrollTo(0, 0)
       document.querySelector('.room-landing')?.scrollTo(0, 0)
     }
@@ -167,7 +163,7 @@ function Application() {
     const publish = handoff.current
     handoff.current = undefined
     publish?.()
-  }, [entry, activeNotice, view, showNotice, resetFeedback, navigation, target.kind])
+  }, [entry, activeNotice, view, showNotice, resetFeedback, navigation])
   useLayoutEffect(() => {
     if (!problem) return
     const removeObsolete = () => {
@@ -225,12 +221,6 @@ function Application() {
       <FooterLanguage><Icon name="globe" size={19} /></FooterLanguage>
     </div>
   </footer>
-  if (target.kind === 'demo') return <>
-    <Suspense fallback={null}><DemoApp
-      onNavigationFailure={(message) => notifyAfterNavigation('/#home', 'routeProblem', undefined, message)} /></Suspense>
-    {footer}
-    {notice}
-  </>
   return <><QueryClientProvider client={queryClient}>
     {/* Private entry discards the previous guest's dialogs, even if preview returns to the same guest. */}
     <LiveRoutes key={target.kind} recovering={target.kind === 'recovery'} reportFailure={reportFailure}

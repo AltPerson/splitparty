@@ -7,7 +7,7 @@ import { newParticipantName } from '../domain/room-names'
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import type { OfferedProfile } from './api'
 import type { InvitationPreview, JoinIdentity } from './rooms/api/join-room'
-import { art } from './demo'
+import welcome from './assets/art/room-welcome.webp'
 import { Icon } from './ui'
 
 export function JoinPreviewLayout({ room, children }: {
@@ -16,7 +16,7 @@ export function JoinPreviewLayout({ room, children }: {
 }) {
   const copy = useCopy()
   return <div className="form-stack join-preview">
-    <img className="entry-modal-hero" src={art.welcome} width="1152" height="648" alt="" />
+    <img className="entry-modal-hero" src={welcome} width="1152" height="648" alt="" />
     {room && <div className="join-room-title">
       <h2><bdi>{room.name}</bdi></h2>
       {room.finalized !== undefined && <span className="room-badge">{room.finalized ? copy("Пораховано", "Settled") : copy("Відкрита", "Open")}</span>}

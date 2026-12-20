@@ -270,23 +270,35 @@ async (page, financeHeaders) => {
     // Map a synthetic long HTTPS origin entirely to the local built app.
     const longOrigin = 'https://' + ['a'.repeat(61), 'b'.repeat(61), 'c'.repeat(61), 'd'.repeat(61), 'test'].join('.') + ':8443'
     const long = await tab(320)
-    await long.route(longOrigin + '/**', async (route) => {
-      const url = new globalThis.URL(route.request().url())
-      await route.fulfill({ response: await route.fetch({ url: base + url.pathname + url.search }) })
+    await request(long, '/api/session', 201, 'POST')
+    const seeded = await request(long, '/api/rooms', 201, 'POST', { name: 'QR', displayName: 'Іра' })
+    const roomPath = '/rooms/' + seeded.room.id
+    const sharePath = '/api' + roomPath + '/invitation'
+    const issued = await request(long, sharePath, 200)
+    const invitationUrlForOrigin = issued.invitationUrl.replace(base, longOrigin)
+    await long.route(longOrigin + '/**', async route => {
+      const { pathname, search } = new globalThis.URL(route.request().url())
+      // Replay only the verified invitation on reopen, with the browser offline.
+      if (pathname === sharePath) return route.fulfill({ json: { ...issued, invitationUrl: invitationUrlForOrigin } })
+      const response = await long.request.get(base + pathname + search, {
+        headers: { 'X-SplitParty-Finance': 'expense-allocation-v4' },
+      })
+      await route.fulfill({ response })
     })
-    await long.goto(longOrigin + '/#empty/expenses')
+    await long.goto(longOrigin + roomPath)
     async function openLongShare() {
       await role(long, 'button', 'Запросити друзів').click()
     }
     await openLongShare()
     const longDialog = role(long, 'dialog', 'Запросити друзів')
     const longURL = await longDialog.locator('.invite-preview code').innerText()
-    check(longURL.startsWith(longOrigin) && longURL.length > 270, 'Demo renders a long, synthetic origin')
+    check(longURL === invitationUrlForOrigin.replace('/join#', '/join?lang=uk#') && longURL.startsWith(longOrigin) && longURL.length > 270, 'Room renders a long, synthetic origin')
     const longQR = role(longDialog, 'img', 'QR-код запрошення')
     await decode(long, longQR, longURL)
     await long.keyboard.press('Escape')
     await longDialog.waitFor({ state: 'hidden' })
-    await long.unroute(longOrigin + '/**')
+    await long.route(longOrigin + '/**', route => new globalThis.URL(route.request().url()).pathname === sharePath
+      ? route.fallback() : route.abort())
     await long.context().setOffline(true)
     await openLongShare()
     await decode(long, longQR, longURL)

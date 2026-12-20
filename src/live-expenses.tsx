@@ -9,11 +9,12 @@ import { readWhileOnline } from './read-while-online'
 import { newParticipantName } from '../domain/room-names'
 import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit, retainedRoomProfileLimit } from '../domain/room-capacity'
 import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from './api'
-import type { ExpenseTombstone, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview, RoomExpense } from './api'
-import { art, participantLabel } from './demo'
+import type { ExpenseFields, ExpenseTombstone, HistorySnapshot, RefreshOverview, RoomDetails, RoomOverview, RoomExpense } from './api'
+import emptyExpenses from './assets/art/empty-expenses.svg'
+import { participantLabel } from './participant-label'
 import { participantCount } from './participant-count'
 import { useRoomMoney } from './room-currency'
-import type { DemoPerson, ExpenseValues as DraftValues } from './demo'
+import type { ParticipantView } from './participant-label'
 import { ExpenseBreakdown, ExpenseForm, Expenses, hasExpenseParticipants } from './expenses'
 import { createExpense } from './expenses/api/create-expense'
 import { expenseKey, expensesKey, guestSession, queryClient, roomKey } from './guest-session'
@@ -32,16 +33,12 @@ type RefreshRoom = RefreshOverview
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
 type Finish = (event: NotificationEvent) => (() => void) | undefined
 type CloseAfter = (notify: () => void) => void
-type ExpenseChange = { kind: 'edit'; draft: DraftValues } | { kind: 'delete' }
+type ExpenseChange = { kind: 'edit'; draft: ExpenseFields } | { kind: 'delete' }
 type ReviewedChange = ExpenseChange & { confirmation?: NonNullable<ApiError['impact']> }
 type ExpenseWrite = Purchase | ReviewedChange
 type RefreshWarning = 'expenseSaveReadFailed' | 'expenseDeleteReadFailed' | 'roundReadFailed'
 
-function presentExpense(expense: RoomExpense) {
-  return { ...expense, round: expense.settlementRoundId ?? undefined }
-}
-
-function presentPerson({ id, displayName, claimed, membershipState }: RoomDetails['participants'][number]): DemoPerson {
+function presentPerson({ id, displayName, claimed, membershipState }: RoomDetails['participants'][number]): ParticipantView {
   const departed = membershipState === 'left' || membershipState === 'kicked'
   return { id, name: displayName, claimed, departed, role: departed ? 'Вже не в кімнаті' : claimed ? 'У кімнаті' : 'Вільний профіль' }
 }
@@ -102,7 +99,6 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const additionsExhausted = usage !== undefined && usage.additions >= expenseAdditionLimit
   const createLimit = hasHistory ? 'beta_finalized' : additionsExhausted ? 'beta_add_limit' :
     occupied >= occupiedExpenseLimit ? 'expense_limit_reached' : undefined
-  const visible = expenses.map(presentExpense)
   const closed = room.closedAt !== null
   const error = roomError
   const pendingEditor = editor === 'new' ? undefined : editor
@@ -255,13 +251,13 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
           <button className="button soft" type="button" aria-busy={refreshing || undefined} disabled={refreshing || fetching}
             onClick={() => void refresh()}>{copy("Спробувати ще раз", "Try again")}</button>}
       </div></section> :
-        <Expenses empty={occupied === 0} closed={closed || finalCalculated} expenses={closed ? [] : visible} roster={roster} viewer={room.participantId}
-          emptyState={<Empty image={art.emptyExpenses} title={finalCalculated ? copy('Фінальний підрахунок збережено', 'Final settlement saved') :
+        <Expenses closed={closed || finalCalculated} expenses={closed ? [] : expenses} roster={roster} viewer={room.participantId}
+          emptyState={<Empty image={emptyExpenses} title={finalCalculated ? copy('Фінальний підрахунок збережено', 'Final settlement saved') :
             closed ? copy('Витрати в архіві', 'Expenses archived') : occupied ? copy('Немає витрат до підрахунку', 'No expenses to settle') : copy('Поки немає витрат', 'No expenses yet')}>
             <p className="muted">{closed || finalCalculated ? copy('Переглянь історію витрат і свої розрахунки.', 'View your expense history and balances.') :
               occupied ? copy('Попередні витрати можна переглянути нижче.', 'View earlier expenses below.') : copy('Додай першу спільну витрату.', 'Add your first shared expense.')}</p>
           </Empty>}
-          allForCalculation calculateBlocked={Boolean(settlementAttempt)}
+          calculateBlocked={Boolean(settlementAttempt)}
           calculateLabel={room.isOrganizer ? copy('Порахувати всі', 'Settle all') : copy('Переглянути підрахунок', 'Review settlement')}
           headingAction={limitsButton()}
           canEdit={(expense) => expense.createdByParticipantId === room.participantId}
@@ -325,7 +321,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   </>
 }
 
-function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; roster: DemoPerson[]; viewer: string }) {
+function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; roster: ParticipantView[]; viewer: string }) {
   const money = useRoomMoney()
   const copy = useCopy()
   const language = useLanguage()
@@ -338,7 +334,7 @@ function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; rost
   </div>
 }
 
-type Purchase = { kind: 'create'; draft: DraftValues } | { kind: 'retry'; attempt: ExpenseAttempt }
+type Purchase = { kind: 'create'; draft: ExpenseFields } | { kind: 'retry'; attempt: ExpenseAttempt }
 type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown') => void
 
 function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setError }: {
@@ -472,7 +468,7 @@ function useExpenseParticipants({ guest, data, refreshRoom, openedRoom, intentAt
 
 function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom, refreshExpenses,
   pendingCreate, memoryOnly, saveAttempt, finishSave }: {
-  guest: string; data: RoomOverview; roster: DemoPerson[]; initial?: RoomExpense; latest?: RoomExpense
+  guest: string; data: RoomOverview; roster: ParticipantView[]; initial?: RoomExpense; latest?: RoomExpense
   openForDelete: boolean
   createLimit?: string; overviewError: unknown
   removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
@@ -708,7 +704,8 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
   }
   const directDelete = confirmDelete === 'card'
   return <Sheet title={directDelete ? copy("Видалити витрату?", "Delete expense?") : initial ? copy("Редагувати витрату", "Edit expense") : copy("Додати витрату", "Add an expense")} variant={directDelete ? undefined : 'expense'}
-    context={directDelete ? undefined : room.name + ' · ' + participantCount(roster.length, language)} closingDisabled={busy} onClose={closeEditor}>
+    context={directDelete ? undefined : <><Icon name="people" size={17} /> <span>{room.name} · {participantCount(roster.length, language)}</span></>}
+    closingDisabled={busy} onClose={closeEditor}>
     {(cancel, closeAfter) => <>
       {directDelete ? deleteConfirmation(cancel, closeAfter) : <>
       {pendingCreate && (!busy || pendingAction === 'retry') ? <section className="surface panel form-stack" aria-label={copy("Перевірка витрати", "Review expense")}>
@@ -732,7 +729,7 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
           if (createBlocked || unavailable) cancel()
         }}>{copy('Почати нову покупку', 'Start a new purchase')}</button>
       </section> : <>
-      <ExpenseForm real expense={initial} reviewedExpense={reviewedExpense} roster={roster} viewer={room.participantId}
+      <ExpenseForm expense={initial} reviewedExpense={reviewedExpense} roster={roster} viewer={room.participantId}
         verifiedRoster={!unavailable && !overviewError && !data.expenseLoadError && data.syncRevision !== undefined &&
           room.membershipVersion !== undefined && room.rosterVersion !== undefined}
         profileLimitReached={data.participants.length >= retainedRoomProfileLimit} readOnly={busy || pendingMissing || (!initial && data.finalizedCount > 0) || Boolean(unavailable)}

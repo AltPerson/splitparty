@@ -1,13 +1,14 @@
 import { useCopy, useLanguage } from './language'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode, RefObject } from 'react'
+import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { guestSession, queryClient } from './guest-session'
 import { advance, duration, enqueue, notificationCopy, notificationMessage } from './notification-events'
 import type { Notice, NotificationEvent } from './notification-events'
 import { Icon } from './ui'
+import { DialogRegistration } from './notification-dialog'
+import type { DialogHost } from './notification-dialog'
 
-type DialogHost = { element: HTMLDialogElement; slot: HTMLElement }
 type Scope = (guest?: string | null) => () => boolean
 type Begin = (guest?: string | null, contextIsCurrent?: () => boolean) =>
   (event: NotificationEvent, details?: Notice['details']) => (() => void) | undefined
@@ -15,27 +16,12 @@ const notifications = createContext<{
   begin: Begin
   scope: Scope
   invalidate: () => void
-  mount: (host: DialogHost) => () => void
 } | null>(null)
 
 export function useNotifications() {
   const context = useContext(notifications)
   if (!context) throw new Error('Missing notification provider')
   return context
-}
-
-export function useNotificationDialog(dialog: RefObject<HTMLDialogElement | null>, slot: RefObject<HTMLDivElement | null>, open = true) {
-  const { mount } = useNotifications()
-  useLayoutEffect(() => {
-    const element = dialog.current
-    if (!open || !element?.open || !slot.current) return
-    const remove = mount({ element, slot: slot.current })
-    element.addEventListener('close', remove, { once: true })
-    return () => {
-      element.removeEventListener('close', remove)
-      remove()
-    }
-  }, [dialog, slot, mount, open])
 }
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
@@ -88,12 +74,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setDialogs((stack) => [...stack, host])
     return () => setDialogs((stack) => stack.filter((entry) => entry !== host))
   }, [])
-  const context = useMemo(() => ({ begin, scope, invalidate, mount }), [begin, scope, invalidate, mount])
+  const context = useMemo(() => ({ begin, scope, invalidate }), [begin, scope, invalidate])
   const { active } = delivery
   const host = dialogs.filter(({ element }) => element.open && element.isConnected).at(-1)
   return <notifications.Provider value={context}>
     <NotificationDelivery item={active?.valid() ? active : undefined} host={host} dismiss={dismiss} />
-    {children}
+    <DialogRegistration.Provider value={mount}>{children}</DialogRegistration.Provider>
   </notifications.Provider>
 }
 

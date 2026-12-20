@@ -2,11 +2,16 @@
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders) => {
   const origin = new globalThis.URL(page.url()).origin
-  const check = (truth, message) => { if (!truth) throw new Error(message) }
+  function check(truth, message) {
+    if (truth) return
+    const error = new Error(message)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
   check(new globalThis.URL(origin).hostname === '127.0.0.1', 'Use a dedicated local Worker')
   const browser = page.context().browser()
-  const owner = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
-  const member = await browser.newContext({ viewport: { width: 320, height: 780 }, reducedMotion: 'reduce' })
+  const owner = await browser.newContext({ locale: 'uk-UA', viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const member = await browser.newContext({ locale: 'uk-UA', viewport: { width: 320, height: 780 }, reducedMotion: 'reduce' })
   const api = async (context, path, status, method = 'GET', data) => {
     const response = await context.request.fetch(origin + path, {
       method, data, headers: await financeHeaders(context, origin, path, method),
@@ -15,6 +20,48 @@ async (page, financeHeaders) => {
     return response.json()
   }
   const button = (tab, name) => tab.getByRole('button', { name, exact: true })
+
+  async function settleAll(tab) {
+    await tab.getByRole('button', { name: /^Порахувати всі/ }).click()
+    const confirm = tab.getByRole('dialog', { name: 'Порахувати всі витрати?' })
+    await button(confirm, 'Підтвердити розрахунок').click()
+    await confirm.waitFor({ state: 'hidden' })
+  }
+
+  async function checkShares(dialog, expected) {
+    const details = dialog.locator('.pair-explanation')
+    await details.locator('summary').press('Enter')
+    const rows = details.locator('.explanation-expense')
+    await rows.first().waitFor()
+    check(await rows.count() === expected.length, 'Only nonzero contributions appear in the explanation')
+    for (const [description, payer, amount] of expected) {
+      const row = rows.filter({ has: dialog.page().getByText(description, { exact: true }) })
+      check(await row.getByText('Платник — ' + payer, { exact: true }).isVisible(), 'Wrong payer for ' + description)
+      check(await row.locator('.explanation-share').getByText(amount, { exact: true }).isVisible(),
+        'Wrong original share for ' + description)
+    }
+  }
+
+  async function checkOffset(tab) {
+    const { room } = await api(tab, '/api/rooms', 201, 'POST', { name: 'Взаємозалік', displayName: 'Іра' })
+    const path = '/api/rooms/' + room.id
+    const { id: peer } = await api(tab, path + '/participants', 201, 'POST', { displayName: 'Оля' })
+    const me = room.participantId
+    const buy = (description, amount, payerId, consumerIds) =>
+      api(tab, path + '/expenses', 201, 'POST', { description, amount, payerId, consumerIds })
+    // The payer covers the odd kopeck on each shared purchase.
+    await buy('Піца', 30001, peer, [me, peer])
+    await buy('Десерт', 2000, me, [peer])
+    await buy('Одна копійка', 1, peer, [me, peer])
+    await tab.goto(origin + '/rooms/' + room.id)
+    await settleAll(tab)
+    await button(tab, 'Мої розрахунки').click()
+    const dialog = tab.getByRole('dialog', { name: 'Мої розрахунки' })
+    await dialog.locator('.transfer-section-outgoing .transfer-total').filter({ hasText: /^130\s*₴$/ }).waitFor()
+    await dialog.locator('.transfer-section-incoming .transfer-total').filter({ hasText: /^0\s*₴$/ }).waitFor()
+    await checkShares(dialog, [['Піца', 'Оля', '150 ₴'], ['Десерт', 'Я', '20 ₴']])
+  }
+
   try {
     await Promise.all([api(owner, '/api/session', 201, 'POST'), api(member, '/api/session', 201, 'POST')])
     const { room, joinCode } = await api(owner, '/api/rooms', 201, 'POST', { name: 'Розрахунок у Карпатах', displayName: 'Оля' })
@@ -43,10 +90,7 @@ async (page, financeHeaders) => {
     await preview.getByRole('heading',{name:'Квитки'}).waitFor()
     check(await button(preview,'Підтвердити розрахунок').count()===0,'Member previews all expenses without a confirm action')
     await tab.keyboard.press('Escape')
-    await ownerTab.getByRole('button',{name:/^Порахувати всі/}).click()
-    const confirm=ownerTab.getByRole('dialog',{name:'Порахувати всі витрати?'})
-    await button(confirm,'Підтвердити розрахунок').click()
-    await confirm.waitFor({state:'hidden'})
+    await settleAll(ownerTab)
     await tab.getByRole('button',{name:'Вже пораховані · 2'}).waitFor()
     for (const [viewer, direction] of [[tab,'outgoing'], [ownerTab,'incoming']]) {
       await viewer.bringToFront()
@@ -56,6 +100,8 @@ async (page, financeHeaders) => {
       check(snapshot.hasFinalized && snapshot.pairs.length === 1, 'Both expenses contribute to the single final result')
       const dialog = viewer.getByRole('dialog', { name: 'Мої розрахунки' })
       await dialog.locator('.transfer-section-' + direction + ' .transfer-total').filter({ hasText: /^500\s*₴$/ }).waitFor()
+      const payer = viewer === tab ? 'Оля' : 'Я'
+      await checkShares(dialog, [['Квитки', payer, '300 ₴'], ['Обід', payer, '200 ₴']])
       check(await dialog.getByRole('checkbox').count() === 0, 'A payment checkbox remained')
       check(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'Calculation dialog overflow')
       await viewer.keyboard.press('Escape')
@@ -71,6 +117,7 @@ async (page, financeHeaders) => {
     await button(deletion,'Готово').click()
     await ownerTab.getByRole('button',{name:'Твій ліміт вичерпано'}).waitFor()
     await api(member, path + '/calculations', 404)
+    await checkOffset(await member.newPage())
     return { workerRequests }
   } finally {
     await Promise.all([owner.close(), member.close()])

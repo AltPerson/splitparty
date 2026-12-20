@@ -1,8 +1,8 @@
-import { Link, useLocation, useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { formatRoomCode, normalizeRoomCode } from '../domain/room-codes'
-import { art } from './demo'
+import welcome from './assets/art/room-welcome.webp'
 import { participantCount } from './participant-count'
 import { Icon } from './ui'
 import { ShareQr } from './share-qr'
@@ -13,9 +13,8 @@ import { localizedInvitationUrl } from './api'
 type EntryFailure = ({ error: string } | { apiError: unknown }) & { retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
 
-export function Landing({ findRoom, demo = false, memberships, creationUnavailable, creationLimits, canCreate = true }: {
+export function Landing({ findRoom, memberships, creationUnavailable, creationLimits, canCreate = true }: {
   findRoom: (code: string, signal: AbortSignal) => EntryAttempt | Promise<EntryAttempt>
-  demo?: boolean
   memberships?: ReactNode
   creationUnavailable?: { label: string; description: string }
   creationLimits?: ReactNode
@@ -33,7 +32,6 @@ export function Landing({ findRoom, demo = false, memberships, creationUnavailab
   const [retryAt, setRetryAt] = useState(0)
   const creationReasonId = useId()
   const navigate = useNavigate()
-  const { search } = useLocation()
 
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
@@ -56,12 +54,11 @@ export function Landing({ findRoom, demo = false, memberships, creationUnavailab
     const request = new AbortController()
     pending.current = request
     try {
-      if (demo) await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
       if (request.signal.aborted) return
       const result = await findRoom(code, request.signal)
       if (request.signal.aborted) return
       if ('href' in result) {
-        void navigate(demo ? { search, hash: result.href } : result.href)
+        void navigate(result.href)
       } else {
         setFailure(result)
         setRetryAt(result.retryAt ?? 0)
@@ -73,7 +70,7 @@ export function Landing({ findRoom, demo = false, memberships, creationUnavailab
   }
 
   return <main className="workspace entry room-landing" id="main" tabIndex={-1}>
-    <img src={art.welcome} width="1152" height="648" alt="" />
+    <img src={welcome} width="1152" height="648" alt="" />
     <header className="landing-intro">
       <h1 tabIndex={-1}>{copy('Спільні витрати', 'Shared expenses')}{' '}
         <span>{copy('з друзями', 'with friends')}</span>
@@ -89,8 +86,8 @@ export function Landing({ findRoom, demo = false, memberships, creationUnavailab
             <Icon name="lock" size={16} /> {creationUnavailable.label}
           </button>
           <p className="sr-only" id={creationReasonId} role="status">{creationUnavailable.description}</p>
-        </> : <Link className="button primary" to={demo ? { search, hash: '#walkthrough/start' } : '/create'}
-          aria-haspopup={demo ? undefined : 'dialog'}>{copy('Створити кімнату', 'Create a room')}</Link>}
+        </> : <Link className="button primary" to="/create"
+          aria-haspopup="dialog">{copy('Створити кімнату', 'Create a room')}</Link>}
         <div className="entry-divider">{copy('або', 'or')}</div>
       </>}
       <form className="form-stack" onSubmit={submit}>
@@ -98,14 +95,13 @@ export function Landing({ findRoom, demo = false, memberships, creationUnavailab
           {copy('Є код кімнати?', 'Have a room code?')}
           <input ref={input} name="code" placeholder={copy('Наприклад, K7M4-P9TX', 'For example, K7M4-P9TX')} maxLength={32}
             autoCapitalize="characters" autoComplete="off" spellCheck={false} readOnly={loading}
-            aria-describedby={[error && 'room-code-error', demo && 'demo-room-code'].filter(Boolean).join(' ') || undefined}
+            aria-describedby={error ? 'room-code-error' : undefined}
             onChange={() => { if (!retryAt) setFailure(undefined) }} />
         </label>
         {error && <p id="room-code-error" className="field-error" role="alert">{error}</p>}
         <button className="button soft" type="submit" disabled={loading || Boolean(retryAt)}
           aria-busy={loading || undefined}>{copy('Приєднатися до кімнати', 'Join a room')}</button>
       </form>
-      {demo && <small className="demo-caption" id="demo-room-code">{copy('Демо · код працює лише в цій вкладці.', 'Demo · the code works in this tab only.')}</small>}
     </section>
   </main>
 }
@@ -122,13 +118,12 @@ export function RoomParticipantIcons({ count, names }: { count: number; names?: 
   </span>
 }
 
-export function InvitationContent({ code, href, guest, demo = false }: { code: string; href: string; guest?: string; demo?: boolean }) {
+export function InvitationContent({ code, href, guest }: { code: string; href: string; guest: string }) {
   const copy = useCopy()
   const language = useLanguage()
   const canonical = normalizeRoomCode(code)
   const formatted = canonical ? formatRoomCode(canonical) : code
-  const { search } = useLocation()
-  const url = demo ? new URL(href, window.location.href).href : localizedInvitationUrl(href, language)
+  const url = localizedInvitationUrl(href, language)
 
   return <div className="form-stack">
     <ShareQr url={url} />
@@ -138,7 +133,5 @@ export function InvitationContent({ code, href, guest, demo = false }: { code: s
       <CopyButton value={formatted} label={copy("Скопіювати код", "Copy code")} target="код" guest={guest} primary />
       <CopyButton value={url} label={copy("Скопіювати посилання", "Copy link")} target="посилання" guest={guest} />
     </div>
-    {demo && <Link className="button navigation-action" to={{ search, hash: href }}><Icon name="link" /> {copy("Відкрити демо-запрошення", "Open demo invitation")} <Icon name="chevron" size={16} /></Link>}
-    {demo && <p className="muted">{copy("Це демо працює лише в цій вкладці.", "This demo works in this tab only.")}</p>}
   </div>
 }

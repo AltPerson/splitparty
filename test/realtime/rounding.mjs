@@ -50,7 +50,7 @@ async function note(scope, text) {
 try {
   const owner = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'uk-UA', reducedMotion: 'reduce' })
   const peer = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US', reducedMotion: 'reduce' })
-  const third = await browser.newContext()
+  const third = await browser.newContext({ locale: 'uk-UA', viewport: { width: 390, height: 844 } })
   await Promise.all([owner,peer,third].map(context => call(context,'/api/session','POST')))
   const created = await call(owner,'/api/rooms','POST',{name:'Rounding fixture',displayName:'Owner'})
   const path = '/api/rooms/' + created.room.id
@@ -179,10 +179,22 @@ try {
     await noPayerCost(history)
   }
 
-  await a.goto(runtime.origin+'/#expenses')
-  await a.locator('.expense-card').first().waitFor()
-  await noPayerCost(a)
-  const market = card(a,'Продукти з ринку')
+  const marketRoom = await call(third, '/api/rooms', 'POST', { name: 'Market', displayName: 'Third' })
+  const marketPath = '/api/rooms/' + marketRoom.room.id
+  const consumers = [marketRoom.room.participantId]
+  for (const displayName of ['Payer', 'Second', 'Last']) {
+    const { id } = await call(third, marketPath + '/participants', 'POST', { displayName })
+    consumers.push(id)
+  }
+  const { room: current } = await call(third, marketPath)
+  await call(third, marketPath + '/expenses', 'POST', {
+    description: 'Продукти з ринку', payerId: consumers[1], consumerIds: consumers, amount: 85000,
+  }, { 'X-Membership-Version': String(current.membershipVersion), 'X-Roster-Version': String(current.rosterVersion) })
+  const marketPage = await third.newPage()
+  await marketPage.goto(runtime.origin + '/rooms/' + current.id)
+  await marketPage.locator('.expense-card').first().waitFor()
+  await noPayerCost(marketPage)
+  const market = card(marketPage,'Продукти з ринку')
   assert.match(await market.locator('.expense-split').innerText(),/разом із платником/)
   assert.equal(await money(market.locator('.expense-flow-recipient .money')),'637,50₴')
   assert.equal(await market.locator('.expense-flow-senders li').count(),3)
@@ -241,7 +253,7 @@ try {
   assert.equal(await p.locator('html').evaluate(el => globalThis.getComputedStyle(el).fontSize),'32px')
   await checkCardFit(many)
   assert.ok(await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth))
-  console.log('PASS UA mobile and EN desktop: shares, draft, transfer preview, history and demo')
+  console.log('PASS UA mobile and EN desktop: shares, draft, transfer preview, history and three senders')
 } finally {
   await browser.close()
   await runtime.close()

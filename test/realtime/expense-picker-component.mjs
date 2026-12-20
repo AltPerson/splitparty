@@ -19,7 +19,7 @@ export async function verifyPickerCommitOrder(browser, origin) {
         const [saved, setSaved] = useState()
         return <>
           <button id="commit-roster" onClick={() => setRoster([viewer, other, added])}>Commit roster</button>
-          <ExpenseForm real verifiedRoster roster={roster} viewer={viewer.id}
+          <ExpenseForm verifiedRoster roster={roster} viewer={viewer.id}
             onAddPerson={async () => added} onSave={setSaved} />
           <output data-testid="saved">{JSON.stringify(saved)}</output>
         </>

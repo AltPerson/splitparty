@@ -1,7 +1,6 @@
 import { useNavigate } from 'react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { InvitationPage } from '../../../domain/invitation-preview'
 import { ApiError, isAmbiguousWrite } from '../../api'
 import { listRooms } from '../api/room-lists'
 import type { OfferedProfile, RoomDetails } from '../../api'
@@ -12,15 +11,17 @@ import { RoomParticipantIcons } from '../../room-entry'
 import { RouteFailure } from '../../route-failure'
 import type { ReportFailure } from '../../route-failure'
 import { Sheet } from '../../ui'
-import { appendInvitationPage, joinRoom, loadInvitationPage, previewInvitation, restoreMembership } from '../api/join-room'
-import type { InvitationPreview, JoinIdentity, ReturnTarget } from '../api/join-room'
+import { joinRoom, previewInvitation, restoreMembership } from '../api/join-room'
+import type { JoinIdentity, ReturnTarget } from '../api/join-room'
 import { refreshMembershipLists } from '../memberships'
 import { roomPath } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
+import { useInvitationRoster } from './useInvitationRoster'
+import type { JoinDraft } from './useInvitationRoster'
 
-export type JoinDraft = { credential: ReturnTarget; preview: InvitationPreview; guest: string }
+export type { JoinDraft } from './useInvitationRoster'
+
 type JoinChoice = JoinIdentity | 'restore'
-type RosterGroup = InvitationPage['group']
 
 export async function openInvitation(credential: ReturnTarget, signal: AbortSignal) {
   const guest = await guestSession.ensure()
@@ -44,87 +45,24 @@ export function JoinRoom({ draft, background, reportFailure }: {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const { credential, guest } = draft
-  const [preview, setPreview] = useState(draft.preview)
-  const [available, setAvailable] = useState(true)
   const [choice, setChoice] = useState('')
   const [offered, setOffered] = useState<OfferedProfile>()
   const [message, setMessage] = useState<ReactNode>('')
-  const [readError, setReadError] = useState<unknown>()
-  const [readRetryAt, setReadRetryAt] = useState(0)
-  const [reading, setReading] = useState<RosterGroup | 'refresh'>()
   const [writing, setWriting] = useState(false)
-  // Conflict recovery can refresh the preview while a second write is still blocked.
-  const pendingRead = useRef<AbortController | null>(null)
   const pendingWrite = useRef(false)
+  const roster = useInvitationRoster(draft, reportFailure, resetChoice, reportChange)
+  const { preview, available, reading, readError, readRetryAt, readPreview } = roster
   const reconciliation = useEntryReconciliation(room => room.id === preview.room.id)
 
-  useEffect(() => () => {
-    pendingRead.current?.abort()
-  }, [])
-
-  useEffect(() => {
-    if (!readRetryAt) return
-    const timer = window.setTimeout(() => setReadRetryAt(0), Math.max(0, readRetryAt - Date.now()))
-    return () => window.clearTimeout(timer)
-  }, [readRetryAt])
-
-  function clearRoster() {
-    setAvailable(false)
+  function resetChoice() {
     setChoice(previous => previous === 'new' ? previous : '')
     setOffered(undefined)
-    setPreview(current => ({ ...current, claimedDisplayNames: [], unclaimedParticipants: [] }))
   }
 
-  function showChangedRoster(reason: 'profile_unavailable' | 'preview_changed') {
-    clearRoster()
+  function reportChange(reason: 'profile_unavailable' | 'preview_changed') {
     setMessage(reason === 'profile_unavailable'
       ? copy('Цей профіль уже зайнято. Перевір доступні профілі.', 'This profile is already taken. Check the available profiles.')
       : copy('Список людей змінився. Перевір свій вибір.', 'The participant list has changed. Check your selection.'))
-  }
-
-  async function refreshPreview(signal: AbortSignal) {
-    const fresh = await guestSession.scoped(guest, actor => previewInvitation(actor, credential, signal), signal)
-    if (fresh.room.id !== draft.preview.room.id) throw new ApiError(200, 'invalid_response')
-    setPreview(fresh)
-    setAvailable(true)
-  }
-
-  async function readPreview(group?: RosterGroup) {
-    if (pendingRead.current || readRetryAt > Date.now()) return
-    const request = new AbortController()
-    pendingRead.current = request
-    const { signal } = request
-    setReading(group ?? 'refresh')
-    setReadError(undefined)
-    try {
-      if (!group || 'roomId' in credential) {
-        await refreshPreview(signal)
-        return
-      }
-      try {
-        const page = await guestSession.scoped(guest, actor =>
-          loadInvitationPage({ guest: actor, credential, preview, group, signal }), signal)
-        setPreview(appendInvitationPage(preview, page))
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.code !== 'preview_changed') throw error
-        showChangedRoster(error.code)
-        await refreshPreview(signal)
-      }
-    } catch (error) {
-      if (signal.aborted) return
-      if (error instanceof ApiError) {
-        if (error.code === 'invitation_not_found' || error.code === 'profile_invitation_required') {
-          reportFailure({ reason: { error } })
-          return
-        }
-        if (error.status === 404 || error.status === 401 || error.code === 'identity_changed') clearRoster()
-        if (error.status === 429) setReadRetryAt(error.retryAt ?? Date.now() + 60_000)
-      }
-      setReadError(error)
-    } finally {
-      pendingRead.current = null
-      if (!signal.aborted) setReading(undefined)
-    }
   }
 
   function writeMembership(actor: string, identity: JoinChoice) {
@@ -138,7 +76,7 @@ export function JoinRoom({ draft, background, reportFailure }: {
   }
 
   async function handleJoin(identity: JoinChoice) {
-    if (pendingWrite.current || pendingRead.current || !available || reconciliation.blocked || readRetryAt > Date.now()) return
+    if (pendingWrite.current || !roster.canSubmit() || reconciliation.blocked) return
     pendingWrite.current = true
     setWriting(true)
     setMessage('')
@@ -182,13 +120,14 @@ export function JoinRoom({ draft, background, reportFailure }: {
     if (!(error instanceof ApiError)) return
     if (error.code === 'already_joined' || isAmbiguousWrite(error)) await reconciliation.reconcile(guest)
     if (error.code === 'profile_unavailable' || error.code === 'preview_changed') {
-      showChangedRoster(error.code)
+      roster.clearRoster()
+      reportChange(error.code)
+      await readPreview()
+    } else if (['membership_changed', 'roster_full', 'profile_creation_finalized', 'invitation_or_profile_not_found'].includes(error.code)) {
       await readPreview()
     }
-    if (['membership_changed', 'roster_full', 'profile_creation_finalized', 'invitation_or_profile_not_found'].includes(error.code)) {
-      await readPreview()
-    }
-    if (error.status === 404) clearRoster()
+    // A 404 retires the selection even if the intervening preview succeeded.
+    if (error.status === 404) roster.clearRoster()
     if (error.code === 'name_taken') showNameConflict(error.nameConflict)
   }
 
@@ -208,9 +147,7 @@ export function JoinRoom({ draft, background, reportFailure }: {
   }
 
   const blocked = writing || reconciliation.blocked || Boolean(readRetryAt)
-  const retryable = readError instanceof ApiError &&
-    (readError.status === 0 || readError.status === 429 || readError.status >= 500 || readError.code === 'invalid_response')
-  const showRefresh = !available && (retryable || reading === 'refresh' && !writing)
+  const showRefresh = !available && (roster.retryable || reading === 'refresh' && !writing)
   const feedback = <>
     {message && <p className="field-error" role="alert">{message}</p>}
     {readError != null && <p className="field-error" role="alert">{apiMessage(readError)}</p>}

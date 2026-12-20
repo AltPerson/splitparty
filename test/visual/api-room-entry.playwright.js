@@ -117,6 +117,15 @@ async (page) => {
     check(invitation.origin === issuedInvitation.origin && invitation.pathname === issuedInvitation.pathname
       && invitation.search === '?lang=uk' && invitation.hash === issuedInvitation.hash,
       'Displayed invitation adds the Ukrainian locale and preserves the exact issued fragment')
+    await owner.evaluate(() => {
+      Object.defineProperty(globalThis.navigator.clipboard, 'writeText', {
+        configurable: true, value: () => Promise.reject(new Error('Clipboard denied')),
+      })
+    })
+    await role(owner, 'button', 'Скопіювати код').click()
+    await dialog.getByRole('status').filter({ hasText: 'Виділи код і скопіюй вручну' }).waitFor()
+    check(await dialog.locator('.invite-code code').innerText() === code, 'Denied copy keeps the code selectable')
+    await owner.evaluate(() => { delete globalThis.navigator.clipboard.writeText })
     await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
     await role(owner, 'button', 'Скопіювати код').click()
     await dialog.getByRole('status').filter({ hasText: 'Код скопійовано' }).waitFor()
@@ -128,6 +137,26 @@ async (page) => {
     await owner.evaluate(() => globalThis.navigator.clipboard.writeText(''))
 
     await checkInvitationRefresh(owner, dialog, base + roomApi + '/invitation', link)
+
+    // Both write failures refresh successfully. Only the 404 then retires the fresh roster.
+    for (const [status, reason] of [[409, 'profile_unavailable'], [404, 'invitation_or_profile_not_found']]) {
+      const visitor = await makeTab()
+      await visitor.goto(base)
+      await enterCode(visitor, code)
+      const profile = role(visitor, 'radio', 'Софія Вільний')
+      await profile.check()
+      let attempts = 0
+      await visitor.route(base + '/api/invitations/join', route => {
+        attempts++
+        return route.fulfill({ status, json: { error: { code: reason } } })
+      })
+      const refreshed = visitor.waitForResponse(base + '/api/invitations/preview')
+      await role(visitor, 'button', 'Приєднатися як Софія').click()
+      check((await refreshed).status() === 200, 'Fresh roster succeeds after conflict')
+      await visitor.locator('dialog[open] button[aria-label="Закрити вікно"]:enabled').waitFor()
+      check(attempts === 1 && await profile.count() === (status === 409 ? 1 : 0), 'Roster follows write failure precedence')
+      check(await role(visitor, 'button', 'Оновити запрошення').count() === 0, 'Successful refresh offers no retry')
+    }
 
     await guest.goto(base)
     await enterCode(guest, 'invalid')
@@ -273,12 +302,7 @@ async (page) => {
     await heading(linkGuest, 'Чужа кімната')
     check((await get(linkGuest, '/api' + foreignPath)).status() === 200, 'Deletion of an earlier room does not block a different invitation')
 
-    let demoRequests = 0
-    outsider.on('request', (request) => { if (new globalThis.URL(request.url()).pathname.startsWith('/api/')) demoRequests++ })
-    await outsider.goto(base + '/#expenses')
-    await heading(outsider, 'Вихідні в Карпатах')
-    check(demoRequests === 0, 'Explicit demo route makes no Worker requests')
-    return { realWorker: true, sameRoster: true, codeAndLink: true, identityRestoration: true, isolation: true, ownedAndForeign: true, multipleForeignRooms: true, retryAfter: true, demoIsolation: true }
+    return { realWorker: true, sameRoster: true, codeAndLink: true, identityRestoration: true, isolation: true, ownedAndForeign: true, multipleForeignRooms: true, retryAfter: true }
   } finally {
     await Promise.all(contexts.map((context) => context.close()))
   }

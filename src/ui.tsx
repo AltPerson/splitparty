@@ -1,16 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
-import { participantLabel, person, self } from './demo'
-import type { DemoPerson } from './demo'
-import { useNotificationDialog } from './notifications'
+import { participantLabel } from './participant-label'
+import type { ParticipantView } from './participant-label'
+import { useNotificationDialog } from './notification-dialog'
 
-export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: DemoPerson }) {
+export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: ParticipantView }) {
   const language = useLanguage()
   const name = <bdi>{participantLabel(id, viewer, profile, language)}</bdi>
   if (language === 'en') return <>Paid by {id === viewer ? 'me' : name}</>
-  if (id === viewer && profile?.paidVerb) return <>{name} {profile.paidVerb.toLocaleLowerCase('uk')}</>
-  return <>{profile?.paidVerb ?? 'Хто оплатив:'} {name}</>
+  return <>Хто оплатив: {name}</>
 }
 
 const paths = {
@@ -61,9 +60,9 @@ export function PurchaseIcon() {
   return <span className="item-icon tone-sage"><Icon name="basket" /></span>
 }
 
-export function Person({ id, viewer = self, participant }: { id: string; viewer?: string; participant?: DemoPerson }) {
+export function Person({ id, viewer, participant }: { id: string; viewer: string; participant: ParticipantView }) {
   const language = useLanguage()
-  return <span className="person" dir="auto">{participantLabel(id, viewer, participant ?? person(id), language)}</span>
+  return <span className="person" dir="auto">{participantLabel(id, viewer, participant, language)}</span>
 }
 
 export function Empty({ image, title, children }: { image: string; title: string; children?: ReactNode }) {
@@ -99,7 +98,7 @@ function preventNativeSwipe(event: TouchEvent) {
 export function Sheet({ title, children, onClose, onDismiss, variant, context, scrollLabel, closingDisabled = false, emblem, blurBackdrop, footer }: {
   title: string; children: (close: () => void, closeAfter: (notify: () => void) => void) => ReactNode; onClose: () => void
   onDismiss?: () => void
-  variant?: 'expense' | 'compact' | 'room-menu' | 'picker' | 'room-detail' | 'route-loading'; context?: ReactNode; closingDisabled?: boolean
+  variant?: 'expense' | 'compact' | 'picker' | 'room-detail' | 'route-loading'; context?: ReactNode; closingDisabled?: boolean
   emblem?: IconName
   blurBackdrop?: boolean
   scrollLabel?: string
@@ -220,15 +219,13 @@ export function Sheet({ title, children, onClose, onDismiss, variant, context, s
     {variant === 'route-loading' ? <>
       {emblem && <span className="entry-emblem"><Icon name={emblem} size={32} /></span>}
       <h2 id={titleId} tabIndex={-1}>{title}</h2>
-    </> : variant === 'expense' ? <>
-      <div className="sheet-header expense-sheet-intro sheet-swipe-zone" {...swipeHeader}>
-        <div>
-          <h2 id={titleId}>{title}</h2>
-          <p><Icon name="people" size={17} /> <span>{context}</span></p>
-        </div>
-        {dismissal}
+    </> : <div className={`sheet-header${variant === 'expense' ? ' expense-sheet-intro' : ''} sheet-swipe-zone`} {...swipeHeader}>
+      <div>
+        <h2 id={titleId}>{title}</h2>
+        {context && <p className={variant === 'expense' ? undefined : 'sheet-context'}>{context}</p>}
       </div>
-    </> : <div className="sheet-header sheet-swipe-zone" {...swipeHeader}><div><h2 id={titleId}>{title}</h2>{context && <p className="sheet-context">{context}</p>}</div>{dismissal}</div>}
+      {dismissal}
+    </div>}
     <div className="notification-slot" ref={notificationSlot} />
     {variant === 'room-detail' ? <div className="room-detail-content" role={scrollLabel ? 'region' : undefined}
       aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}>{children(close, closeAfter)}</div> : children(close, closeAfter)}

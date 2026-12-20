@@ -3,7 +3,12 @@
 async (page) => {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
-  const check = (value, message) => { if (!value) throw new Error(message) }
+  function check(value, message) {
+    if (value) return
+    const error = new Error(message)
+    Error.captureStackTrace(error, check)
+    throw error
+  }
   const role = (scope, kind, name) => scope.getByRole(kind, { name, exact: true })
   const button = (scope, name) => role(scope, 'button', name)
   const dialog = (tab, name) => role(tab, 'dialog', name)
@@ -191,7 +196,7 @@ async (page) => {
         await invite.locator('.share-qr svg').waitFor()
         await copyLink.press('Enter')
         await tab.evaluate(() => {
-          globalThis.history.pushState(null, '', '/#empty')
+          globalThis.history.pushState(null, '', '/')
           globalThis.dispatchEvent(new globalThis.PopStateEvent('popstate'))
         })
         await invite.waitFor({ state: 'detached' })

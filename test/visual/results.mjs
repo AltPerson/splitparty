@@ -1,13 +1,13 @@
 // Only reviewed fields and fixed labels may leave a scenario. Traffic can contain
 // room paths and queries, and even a short exception message can contain a name.
 const fields = new Set(`
-  pointer keyboard touch primaryPressed cardSurface editTarget payerMarker focusAndBulk keyboardDisclosures
+  pointer keyboard touch primaryPressed dangerPressed cardSurface editTarget payerMarker focusAndBulk keyboardDisclosures
   pendingScroll historyScroll stickyHeader focusRestoration legacyLink reachableActions keyboardAndFocus
-  demoPreviews completedJourney screenshots scrolling participantsWindow insetFieldFocus routeFocus dialogFocus
+  screenshots scrolling participantsWindow insetFieldFocus routeFocus dialogFocus
   accessibilityTree directPreview retry memberRedirect cancelWithoutJoining codeAndToken claimedAndFreePagination
   liveProfileCap normalizedDuplicate claimRace draftRetained staleContinuation staleProfileClaim staleConflictOffer
   realWorker sameRoster codeAndLink identityRestoration isolation ownedAndForeign multipleForeignRooms retryAfter
-  demoIsolation preflight createRequestLost createResponseLost joinResponseLost cancelledReturn wrongRoomOnRestore
+  preflight createRequestLost createResponseLost joinResponseLost cancelledReturn wrongRoomOnRestore
   lateSuccess sessionRead directRoomSession createDraft invitationPreviewJoinRestore accessOptionsAndIssue
   receiverPreviewAndRedeem activeReceiverConnectAndTransfer changedOrUnverifiedReceiverFallback json429 nonJson429
   fallbackDelay noReplay recovery builtCsp ambiguousRecovery concurrentRedemption recoveryBusyControls

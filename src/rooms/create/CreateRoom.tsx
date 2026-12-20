@@ -1,6 +1,5 @@
 import { useNavigate } from 'react-router'
 import { useEffect, useRef } from 'react'
-import { newRoomLabel } from '../../../domain/room-names'
 import { ApiError, isAmbiguousWrite } from '../../api'
 import type { Membership } from '../../api'
 import { allowanceKey, guestSession, identityChanged, queryClient, roomsKey } from '../../guest-session'
@@ -119,7 +118,6 @@ export function CreateRoom({
   }
 
   return <CreateRoomForm
-    parseRoomName={newRoomLabel}
     onCreate={handleCreate}
     onClose={() => void navigate('/', { replace: true })}
     blocked={blocked}

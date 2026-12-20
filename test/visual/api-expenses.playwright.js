@@ -125,8 +125,10 @@ async (page, financeHeaders) => {
     check((await json(a, list, 200)).expenses.length === 0, 'Next from the amount did not create an expense')
     await addPerson(b, payer, 'Оля')
     check(await role(payer, 'radio', 'Оля').isChecked(), 'Server-created person is selected in payer picker')
+    check(await payer.getByRole('radio', { checked: true }).count() === 1, 'Only one payer is selected')
     await button(payer, 'Готово').press('Enter')
     await payer.waitFor({ state: 'hidden' })
+    await button(draft, 'Змінити платника').and(b.locator(':focus')).waitFor()
     check(await text(draft, 'Назва витрати').inputValue() === 'Незбережена чернетка' &&
       await text(draft, 'Сума').inputValue() === '12,03', 'Nested dialogs preserve the expense draft')
     await close(b, draft)
