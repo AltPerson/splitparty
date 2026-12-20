@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { retainedRoomProfileLimit } from '../../domain/room-capacity'
-import { newParticipantName, participantName } from '../../domain/room-names'
-import { ApiError, isAmbiguousWrite } from '../api'
+import { newParticipantName } from '../../domain/room-names'
+import { isAmbiguousWrite } from '../api'
 import type { Membership, RoomDetails } from '../api'
 import { guestSession } from '../guest-session'
 import { useApiCopy, useCopy, useLanguage } from '../language'
 import { ParticipantNameField } from '../participant-name-field'
 import { Icon, Sheet } from '../ui'
-import { addParticipant, renameProfile } from './api/free-profiles'
+import { renameProfile } from './api/free-profiles'
+import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from './participant-addition'
 
 type Refresh = () => Promise<RoomDetails>
 type ProfileWrite = {
@@ -19,22 +20,13 @@ type ProfileWrite = {
 type RosterCheck =
   | { outcome: 'confirmed'; onConfirmed: () => void }
   | { outcome: 'uncertain'; describe: (details: RoomDetails) => string }
-export type RoomAction = 'write' | 'check'
+type ProfileAction = 'write' | 'check'
 
-export function uncertainParticipantAddition(details: RoomDetails, normalizedName: string, language: 'uk' | 'en' = 'uk') {
-  if (details.participants.some(({ displayName }) => participantName(displayName)?.normalized === normalizedName)) {
-    return language === 'en' ? 'A profile with that name is already in the list. We could not confirm who added it.' :
-      'Профіль із таким ім’ям уже є в списку. Хто його додав, підтвердити не вдалося.'
-  }
-  if (language === 'en') return details.room.closedAt === null ? 'There is no profile with that name. You can try again.' : 'The room is closed.'
-  return details.room.closedAt === null ? 'Профілю з таким ім’ям немає в списку. Можеш спробувати ще раз.' : 'Кімнату закрито.'
-}
-
-function useProfileWrite(refresh: Refresh, onBusy?: (action?: RoomAction) => void) {
+export function useProfileWrite(refresh: Refresh) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
   const lock = useRef(false)
-  const [pending, setPending] = useState<RoomAction>()
+  const [pending, setPending] = useState<ProfileAction>()
   const busy = Boolean(pending)
   const [check, setCheck] = useState<RosterCheck>()
   const [message, setMessage] = useState('')
@@ -47,8 +39,6 @@ function useProfileWrite(refresh: Refresh, onBusy?: (action?: RoomAction) => voi
   }
 
   async function reconcile(result: RosterCheck) {
-    // A retry retains the outcome and repeats only the roster read.
-    setCheck(result)
     try {
       const latest = await refresh()
       if (result.outcome === 'confirmed') {
@@ -59,21 +49,21 @@ function useProfileWrite(refresh: Refresh, onBusy?: (action?: RoomAction) => voi
       setCheck(undefined)
       setError('')
     } catch (failure) {
+      // Only a failed refresh needs a saved outcome for a read-only retry.
+      setCheck(result)
       setError(copy("Не вдалося перевірити стан кімнати. ", "Could not check the room status. ") + apiMessage(failure))
     }
   }
 
-  async function attempt(kind: RoomAction, action: () => Promise<void>) {
+  async function attempt(kind: ProfileAction, action: () => Promise<void>) {
     if (lock.current) return
     lock.current = true
     setPending(kind)
-    onBusy?.(kind)
     try {
       await action()
     } finally {
       lock.current = false
       setPending(undefined)
-      onBusy?.()
     }
   }
 
@@ -163,9 +153,12 @@ export function RenameFreeProfile({ guest, room, subject, refresh }: {
   </>
 }
 
-export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
+export function AddRoomPerson({ guest, data, refresh, operation, available }: {
   available: boolean
-  guest: string; data: RoomDetails; refresh: Refresh; onBusy: (action?: RoomAction) => void
+  guest: string
+  data: RoomDetails
+  refresh: Refresh
+  operation: ReturnType<typeof useProfileWrite>
 }) {
   const language = useLanguage()
   const copy = useCopy()
@@ -174,7 +167,6 @@ export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
   const [expanded, setExpanded] = useState(false)
   const [added, setAdded] = useState(false)
   const cooldown = useRef<number | undefined>(undefined)
-  const operation = useProfileWrite(refresh, onBusy)
   const open = room.closedAt === null
   const hasSpace = data.participants.length < retainedRoomProfileLimit
 
@@ -196,11 +188,9 @@ export function AddRoomPerson({ guest, data, refresh, onBusy, available }: {
     operation.submit({
       async write() {
         try {
-          await guestSession.scoped(guest, actor => addParticipant(actor, {
-            roomId: room.id, displayName: profile.display, membershipVersion: room.membershipVersion,
-          }))
+          await addRoomParticipant(guest, room, profile.display)
         } catch (error) {
-          if (error instanceof ApiError && ['roster_full', 'profile_creation_finalized'].includes(error.code)) {
+          if (isProfileCreationBlocked(error)) {
             await Promise.allSettled([refresh()])
           }
           throw error

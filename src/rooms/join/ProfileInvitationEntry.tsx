@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError, invitationTokenPattern, isAmbiguousWrite } from '../../api'
-import { guestSession, identityChanged, queryClient, roomsKey } from '../../guest-session'
+import { guestSession, identityChanged } from '../../guest-session'
 import { JoinPreviewLayout, JoinProfileChip, JoinRoster } from '../../join-preview'
 import { useApiCopy, useCopy } from '../../language'
 import { canRetryRead, RouteFailure } from '../../route-failure'
@@ -10,6 +10,7 @@ import type { ReportFailure } from '../../route-failure'
 import { Sheet } from '../../ui'
 import { previewProfileInvitation, redeemProfileInvitation } from '../api/join-room'
 import type { ProfileInvitationPreview } from '../api/join-room'
+import { refreshMembershipLists } from '../memberships'
 import { roomPath } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
 
@@ -70,10 +71,14 @@ export function ProfileInvitationEntry({ token, currentGuest, background, report
       if (!matchesInvitation(receipt)) throw new ApiError(200, 'invalid_response')
 
       // Leaving the route suppresses navigation but the guest's rooms still changed.
-      void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
+      refreshMembershipLists(guest)
       if (sameRoute() && sameGuest()) void navigate(roomPath(receipt.roomId), { replace: true })
     } catch (failure) {
-      if (!sameRoute() || !sameGuest()) return
+      if (!sameGuest()) return
+      if (!sameRoute()) {
+        if (isAmbiguousWrite(failure)) refreshMembershipLists(guest)
+        return
+      }
       if (isAmbiguousWrite(failure)) await reconciliation.reconcile(guest)
       else setError(failure)
     } finally {

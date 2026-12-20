@@ -1,12 +1,26 @@
-import type { RoomDetails } from '../api'
+import type { ReactNode } from 'react'
+import type { RoomDetails, RoomOverview } from '../api'
+import { useCopy } from '../language'
 import { Participants } from '../participants'
+import { Sheet } from '../ui'
+import { AddRoomPerson, RenameFreeProfile, useProfileWrite } from './FreeProfiles'
 import { MembershipControl } from './MembershipControl'
-import { RenameFreeProfile } from './FreeProfiles'
 import { ProfileInvitationButton } from './ProfileInvitationButton'
 
 type Refresh = () => Promise<RoomDetails>
 
-export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDetails; guest: string; refresh: Refresh; finalized: boolean }) {
+export function RoomPeople({ data, guest, refresh, onMembershipChange, canAdd, onClose, children }: {
+  data: RoomOverview
+  guest: string
+  refresh: Refresh
+  onMembershipChange: () => void
+  canAdd: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const copy = useCopy()
+  const addition = useProfileWrite(refresh)
+  const finalized = data.finalizedCount > 0
   const { room, participants } = data
   type Participant = RoomDetails['participants'][number]
 
@@ -31,21 +45,27 @@ export function RoomPeople({ data, guest, refresh, finalized }: { data: RoomDeta
       room.membershipVersion === undefined || room.rosterVersion === undefined) return null
 
     const subject = { subjectId: id, subjectVersion: person.membershipVersion, name: person.displayName }
-    const refreshRoster = () => void refresh().catch(() => undefined)
     if (!person.claimed) return <div className="profile-actions">
       {finalized && <ProfileInvitationButton guest={guest} roomId={room.id} profile={person} />}
       <RenameFreeProfile guest={guest} room={room} subject={person} refresh={refresh} />
-      {person.canRemove && <MembershipControl guest={guest} room={room} finished={refreshRoster}
+      {person.canRemove && <MembershipControl guest={guest} room={room} finished={onMembershipChange}
         subject={{ ...subject, action: 'remove-profile' }} />}
     </div>
 
     const action = memberAction(person)
-    return action && <MembershipControl guest={guest} room={room} finished={refreshRoster} subject={{ ...subject, action }} />
+    return action && <MembershipControl guest={guest} room={room} finished={onMembershipChange} subject={{ ...subject, action }} />
   }
 
   const roster = participants.map(person => ({
     id: person.id, name: person.displayName, claimed: person.claimed, role: role(person),
   }))
-  return <Participants highlightViewer viewer={room.participantId} roster={roster}
-    actions={room.closedAt === null ? actions : undefined} />
+  return <Sheet title={copy('Люди', 'People')} closingDisabled={addition.busy} onClose={onClose}>
+    {() => <div className="form-stack">
+      {room.closedAt === null && !finalized && <AddRoomPerson guest={guest} data={data} refresh={refresh}
+        available={canAdd} operation={addition} />}
+      <Participants highlightViewer viewer={room.participantId} roster={roster}
+        actions={room.closedAt === null ? actions : undefined} />
+      {children}
+    </div>}
+  </Sheet>
 }

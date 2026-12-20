@@ -231,10 +231,7 @@ export async function request<T>(
   return data
 }
 
-const validRoomViewer = ({ room, participants }: RoomDetails) =>
-  participants.some(({ id, claimed }) => id === room.participantId && claimed)
-
-export const isRoomDetails = (value: unknown): value is RoomDetails =>
+const hasRoomDetailsShape = (value: unknown): value is RoomDetails =>
   record(value) && isMembership(value.room) && (value.finalizedCount === undefined || timestamp(value.finalizedCount))
   && (value.hasPending === undefined || typeof value.hasPending === 'boolean') && Array.isArray(value.participants)
   && value.participants.every((item: unknown) => record(item) && typeof item.claimed === 'boolean'
@@ -243,6 +240,12 @@ export const isRoomDetails = (value: unknown): value is RoomDetails =>
     && (item.membershipVersion === undefined || timestamp(item.membershipVersion))
     && [item.returnGranted, item.canRevokeReturn, item.canRemove].every((flag) => flag === undefined || typeof flag === 'boolean')
     && profile(item))
+
+export function isRoomDetails(value: unknown, roomId: string): value is RoomDetails {
+  return hasRoomDetailsShape(value) && value.room.id === roomId &&
+    value.participants.some(({ id, claimed, membershipState }) =>
+      id === value.room.participantId && claimed && (membershipState === undefined || membershipState === 'active'))
+}
 
 export function displayName(value: unknown): value is string {
   return typeof value === 'string' && roomLabel(value) === value
@@ -307,7 +310,7 @@ function checkAndRememberPolicies(expenses: readonly RoomExpense[]) {
 }
 
 export function activeSnapshot(value: unknown, roomId: string): value is ActiveSnapshot {
-  return record(value) && isRoomDetails(value.details) && value.details.room.id === roomId && validRoomViewer(value.details)
+  return record(value) && isRoomDetails(value.details, roomId)
     && (value.syncRevision === undefined || timestamp(value.syncRevision))
     && timestamp(value.finalizedCount) && roomExpenses(value.expenses,roomId)
     && value.expenses.every(item => item.deletedAt === null && item.settlementRoundId === null)

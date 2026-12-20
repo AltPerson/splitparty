@@ -7,11 +7,14 @@ type MembershipChange = {
   actorVersion: number
   rosterVersion: number
 } & (
-  | { action: 'leave' }
+  | { action: 'leave'; actorId: string }
   | { action: MemberAction; subjectId: string; subjectVersion: number }
 )
 
-export function changeMembership(guest: string, { roomId, ...body }: MembershipChange) {
+export function changeMembership(guest: string, { roomId, ...change }: MembershipChange) {
+  const { action, actorVersion, rosterVersion } = change
+  const expectedId = action === 'leave' ? change.actorId : change.subjectId
+  const body = action === 'leave' ? { action, actorVersion, rosterVersion } : change
   return request(`/api/rooms/${encodeURIComponent(roomId)}/membership`, (value): value is { participantId: string } =>
-    record(value) && isId(value.participantId), { guest, method: 'POST', body })
+    record(value) && isId(value.participantId) && value.participantId === expectedId, { guest, method: 'POST', body })
 }

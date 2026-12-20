@@ -3,15 +3,30 @@ export function roomFixture(page, financeHeaders) {
   const base = new globalThis.URL(page.url()).origin
   const browser = page.context().browser()
   const contexts = []
+  const requestTimeout = 12_000
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const role = (tab, kind, name) => tab.getByRole(kind, { name, exact: true })
   const api = async (tab, path, method = 'GET', data) => tab.request.fetch(base + path, { method, headers: await financeHeaders(tab, base, path, method), data })
 
   async function newTab({ width = 320, height = 680, storageState } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, storageState, reducedMotion: 'reduce' })
-    context.setDefaultTimeout(12_000)
+    context.setDefaultTimeout(requestTimeout)
     contexts.push(context)
     return context.newPage()
+  }
+
+  // A route held by the scenario is outside Playwright's action timeout.
+  async function waitForRequestStage(promise, stage) {
+    let timer
+    try {
+      const failure = new Error(stage)
+      const timeout = new Promise((_, reject) => {
+        timer = globalThis.setTimeout(() => reject(failure), requestTimeout)
+      })
+      return await Promise.race([promise, timeout])
+    } finally {
+      globalThis.clearTimeout(timer)
+    }
   }
 
   const createSession = async (tab) => {
@@ -58,7 +73,7 @@ export function roomFixture(page, financeHeaders) {
   }
 
   return {
-    base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet,
+    base, check, role, api, newTab, createSession, waitForRequestStage, openRoomDialog, hold, checkLockedSheet,
     contextCount: () => contexts.length,
     close: () => Promise.all(contexts.map(context => context.close())),
   }

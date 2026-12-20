@@ -1,7 +1,7 @@
 // Real keyboard activation during the exit animation, against disposable local rooms.
 // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- invoked by the visual runner.
 async (page, financeHeaders, roomFixture) => {
-  const { base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, close } = roomFixture(page, financeHeaders)
+  const { base, check, role, api, newTab, createSession, openRoomDialog, hold, checkLockedSheet, waitForRequestStage, close } = roomFixture(page, financeHeaders)
   const button = (scope, name) => role(scope, 'button', name)
   const nameField = dialog => role(dialog, 'textbox', 'Ім’я або нікнейм')
   const writes = []
@@ -25,6 +25,39 @@ async (page, financeHeaders, roomFixture) => {
   }
 
   try {
+    const creator = await newTab()
+    await createSession(creator)
+    await creator.emulateMedia({ reducedMotion: 'no-preference' })
+    await creator.goto(base)
+    let creates = 0
+    creator.on('request', request => {
+      if (request.url() === base + '/api/rooms' && request.method() === 'POST') creates++
+    })
+    const create = 'Створити кімнату'
+    const draft = role(creator, 'dialog', create)
+    const participant = role(draft, 'textbox', 'Як тебе називати?')
+    async function fillDraft() {
+      await role(creator, 'link', create).click()
+      await role(draft, 'textbox', 'Назва кімнати').fill('Поїздка')
+      await participant.fill('Мая')
+    }
+    await fillDraft()
+    await dismiss(creator, draft, participant)
+    await fillDraft()
+    if (creates) throw new Error('Dismissed draft created a room')
+    const creation = await hold(creator, '/api/rooms', { method: 'POST' })
+    try {
+      await participant.press('Enter')
+      const status = await waitForRequestStage(creation.received, 'Missing create POST receipt')
+      check(status === 201, 'One create reached the Worker')
+      await creator.keyboard.press('Escape')
+      await participant.press('Enter')
+      check(await draft.isVisible() && await button(draft, create).isDisabled() && await participant.getAttribute('readonly') !== null,
+        'Pending creation stays locked')
+    } finally { creation.release() }
+    await creator.waitForURL('**/rooms/*')
+    if (creates !== 1) throw new Error('Repeated room creation')
+
     const owner = await newTab({ width: 1440, height: 900 })
     const member = await newTab({ width: 390, height: 844 })
     for (const tab of [owner, member]) {

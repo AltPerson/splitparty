@@ -4,8 +4,8 @@ import type { ReactNode } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
 import { ApiError, isAmbiguousWrite } from '../../api'
 import { listRooms } from '../api/room-lists'
-import type { OfferedProfile } from '../../api'
-import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../../guest-session'
+import type { OfferedProfile, RoomDetails } from '../../api'
+import { guestSession, queryClient, roomKey } from '../../guest-session'
 import { JoinPreview } from '../../join-preview'
 import { useApiCopy, useCopy } from '../../language'
 import { RoomParticipantIcons } from '../../room-entry'
@@ -14,6 +14,7 @@ import type { ReportFailure } from '../../route-failure'
 import { Sheet } from '../../ui'
 import { appendInvitationPage, joinRoom, loadInvitationPage, previewInvitation, restoreMembership } from '../api/join-room'
 import type { InvitationPreview, JoinIdentity, ReturnTarget } from '../api/join-room'
+import { refreshMembershipLists } from '../memberships'
 import { roomPath } from '../navigation'
 import { useEntryReconciliation } from '../use-entry-reconciliation'
 
@@ -54,12 +55,11 @@ export function JoinRoom({ draft, background, reportFailure }: {
   const [writing, setWriting] = useState(false)
   // Conflict recovery can refresh the preview while a second write is still blocked.
   const pendingRead = useRef<AbortController | null>(null)
-  const pendingWrite = useRef<AbortController | null>(null)
+  const pendingWrite = useRef(false)
   const reconciliation = useEntryReconciliation(room => room.id === preview.room.id)
 
   useEffect(() => () => {
     pendingRead.current?.abort()
-    pendingWrite.current?.abort()
   }, [])
 
   useEffect(() => {
@@ -139,27 +139,36 @@ export function JoinRoom({ draft, background, reportFailure }: {
 
   async function handleJoin(identity: JoinChoice) {
     if (pendingWrite.current || pendingRead.current || !available || reconciliation.blocked || readRetryAt > Date.now()) return
-    const operation = new AbortController()
-    pendingWrite.current = operation
+    pendingWrite.current = true
     setWriting(true)
     setMessage('')
     setOffered(undefined)
     const sameRoute = reconciliation.routeScope()
     const sameGuest = guestSession.feedbackScope(guest)
-    const current = () => sameRoute() && sameGuest() && !operation.signal.aborted
     try {
-      const result = await guestSession.scoped(guest, actor => writeMembership(actor, identity), operation.signal)
+      // Back retires the form, but a committed write still changes the guest's lists.
+      const result = await guestSession.scoped(guest, actor => writeMembership(actor, identity))
       if (result.roomId !== preview.room.id) throw new ApiError(200, 'invalid_response')
 
-      void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-      void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
-      if (identity === 'restore') queryClient.removeQueries({ queryKey: roomKey(guest, result.roomId) })
-      if (current()) void navigate(roomPath(result.roomId), { replace: true })
+      refreshMembershipLists(guest)
+      if (identity === 'restore' && preview.returning && sameGuest()) {
+        // A late receipt must not evict a newer membership already opened in this tab.
+        const key = roomKey(guest, result.roomId)
+        const cached = queryClient.getQueryData<RoomDetails>(key)
+        if ((cached?.room.membershipVersion ?? 0) <= preview.returning.membershipVersion) {
+          queryClient.removeQueries({ queryKey: key, type: 'inactive' })
+        }
+      }
+      if (sameRoute() && sameGuest()) void navigate(roomPath(result.roomId), { replace: true })
     } catch (error) {
-      if (current()) await handleJoinFailure(error)
+      if (!sameGuest()) return
+      if (sameRoute()) await handleJoinFailure(error)
+      else if (isAmbiguousWrite(error) || (error instanceof ApiError && error.code === 'already_joined')) {
+        refreshMembershipLists(guest)
+      }
     } finally {
-      pendingWrite.current = null
-      if (!operation.signal.aborted) setWriting(false)
+      pendingWrite.current = false
+      if (sameRoute()) setWriting(false)
     }
   }
 

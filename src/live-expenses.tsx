@@ -21,8 +21,7 @@ import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { LiveSettlementDialog, LiveSettlementHistory } from './live-settlements'
 import type { SettlementAttempt } from './live-settlements'
-import { addParticipant } from './rooms/api/free-profiles'
-import { uncertainParticipantAddition } from './rooms/FreeProfiles'
+import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from './rooms/participant-addition'
 import { Empty, Icon, Sheet } from './ui'
 import { useNotifications } from './notifications'
 import { notificationMessage } from './notification-events'
@@ -616,11 +615,9 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         ? copy("Список людей оновлено. Перевір ім’я перед наступною дією.", "The participant list has been refreshed. Check the name before continuing.")
         : uncertainParticipantAddition(details, profileReview.name, language))
     }
-    let person: Awaited<ReturnType<typeof addParticipant>>
+    let person: Awaited<ReturnType<typeof addRoomParticipant>>
     try {
-      person = await guestSession.scoped(guest, (actor) => addParticipant(actor, {
-        roomId: room.id, displayName: profile.display, membershipVersion: room.membershipVersion,
-      }))
+      person = await addRoomParticipant(guest, room, profile.display)
     } catch (failure) {
       if (!mounted.current) throw failure
       if (isAmbiguousWrite(failure)) {
@@ -632,7 +629,9 @@ function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete
         }
         throw new Error(uncertainParticipantAddition(details, profile.normalized, language), { cause: failure })
       }
-      if (failure instanceof ApiError && ['name_taken', 'roster_full', 'profile_creation_finalized'].includes(failure.code)) await Promise.allSettled([refreshRoom()])
+      if (isProfileCreationBlocked(failure) || (failure instanceof ApiError && failure.code === 'name_taken')) {
+        await Promise.allSettled([refreshRoom()])
+      }
       throw new Error(apiMessage(failure), { cause: failure })
     }
     if (!mounted.current) throw new Error(apiMessage(new ApiError(409, 'membership_changed')))

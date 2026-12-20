@@ -97,8 +97,10 @@ export function makeGuestSession(cache: QueryClient, transport = identityApi) {
   async function scoped<T>(expected: string, operation: (guest: string) => Promise<T>, signal?: AbortSignal,
     invalidation?: { isCurrent: () => boolean; onInvalidated: () => void }) {
     const generation = recoveryGeneration
-    const current = () => !signal?.aborted && generation === recoveryGeneration &&
-      cache.getQueryData(sessionKey) === expected && (invalidation?.isCurrent() ?? true)
+    // A late refusal from the first A must not clear the new A after A → B → A.
+    const epoch = feedbackEpoch
+    const canInvalidate = () => !signal?.aborted && generation === recoveryGeneration &&
+      epoch === feedbackEpoch && cache.getQueryData(sessionKey) === expected && (invalidation?.isCurrent() ?? true)
     try {
       signal?.throwIfAborted()
       if (recovering) throw new ApiError(409, 'recovery_in_progress')
@@ -109,12 +111,12 @@ export function makeGuestSession(cache: QueryClient, transport = identityApi) {
       if (cache.getQueryData(sessionKey) !== expected) throw new ApiError(409, 'identity_changed')
       return result
     } catch (error) {
-      if (current() && error instanceof ApiError &&
+      if (canInvalidate() && error instanceof ApiError &&
         (error.status === 401 && error.code === 'session_required' || error.status === 409 && error.code === 'identity_changed')) {
         const verification = cache.getQueryState(sessionKey)?.fetchStatus
         const interruptedVerification = verification === 'fetching' || verification === 'paused'
         await cache.cancelQueries({ queryKey: sessionKey, exact: true })
-        if (current()) {
+        if (canInvalidate()) {
           cache.setQueryData(sessionKey, null)
           cache.removeQueries({ queryKey: guestKey(expected) })
           invalidation?.onInvalidated()
