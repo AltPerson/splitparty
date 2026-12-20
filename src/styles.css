@@ -191,14 +191,13 @@ summary::-webkit-details-marker { display: none; }
 .button svg { flex: none; }
 /* Interaction colors follow the action's role. Focus uses the separate outline. */
 .primary { --action-bg: var(--sg-accent); --action-hover: var(--sg-accent-hover); --action-pressed: var(--sg-accent-pressed); }
-.soft, .icon-button, .quiet, .inline-action, .navigation-action, .disclosure-action {
+.soft, .icon-button, .quiet, .navigation-action, .disclosure-action {
   --action-hover: var(--sg-neutral-hover);
   --action-pressed: var(--sg-neutral-pressed);
 }
 .soft { --action-bg: var(--sg-secondary); --action-hover: var(--sg-secondary-hover); border-color: var(--sg-secondary-border); }
 .icon-button { --action-bg: var(--sg-neutral); }
 .quiet { color: var(--sg-text-muted); }
-.inline-action { --action-bg: var(--sg-surface); border-color: var(--sg-border); }
 .navigation-action { --action-bg: var(--sg-surface); --action-hover: var(--sg-navigation-hover); --action-pressed: var(--sg-navigation-pressed); border-color: var(--sg-border); }
 .disclosure-action { --action-hover: var(--sg-disclosure-hover); }
 .danger-action {

@@ -17,8 +17,7 @@ import type { SettlementAttempt } from './live-settlements'
 import { Empty, Icon, Sheet } from './ui'
 import { notificationMessage } from './notification-events'
 import type { NotificationEvent } from './notification-events'
-import { ExpenseValues, LiveExpenseEditor, expenseLifecycle, type Finish, type RefreshWarning } from './expenses/LiveExpenseEditor'
-import { presentPerson } from './expenses/use-expense-participants'
+import { LiveExpenseEditor, expenseLifecycle, type Finish, type RefreshWarning } from './expenses/LiveExpenseEditor'
 import emptyExpenses from './assets/art/empty-expenses.svg'
 
 export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, personal }: {
@@ -51,7 +50,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const opener = useRef<HTMLElement | null>(null)
   const historyButton = useRef<HTMLButtonElement>(null)
   const calculationSaved = useRef(false)
-  const roster = data.participants.map(presentPerson)
+  const roster = data.participants
   const expenses = data.pending
   const occupied = expenses.length + data.finalizedCount
   const hasHistory = data.finalizedCount > 0
@@ -75,7 +74,6 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const closed = room.closedAt !== null
   const error = roomError
   const pendingEditor = editor === 'new' ? undefined : editor
-  const viewOnly = pendingEditor && pendingEditor.createdByParticipantId !== room.participantId
   const missing = pendingEditor && !expenses.some(item => item.id === pendingEditor.id)
   const sealedHistory = data.history && data.history.finalizedCount === data.finalizedCount ? data.history.finalized : undefined
   // Absence from the pending snapshot can also mean the expense was finalized.
@@ -221,13 +219,10 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
           calculateBlocked={Boolean(settlementAttempt)}
           calculateLabel={room.isOrganizer ? copy('Порахувати всі', 'Settle all') : copy('Переглянути підрахунок', 'Review settlement')}
           headingAction={limitsButton()}
-          canEdit={(expense) => expense.createdByParticipantId === room.participantId}
+          onEdit={open}
           onDelete={(expense) => open(expense, true)}
           onCalculate={(selected) => openCalculation({ snapshot: selected })}
-          addDisabled={Boolean(createLimit)} onAdd={() => open('new')} onOpen={(id) => {
-            const expense = expenses.find((item) => item.id === id)
-            if (expense && expense.deletedAt === null) open(expense)
-          }} />}
+          addDisabled={Boolean(createLimit)} onAdd={() => open('new')} />}
     <div className="room-destinations live-expense-destinations">
       {savedRefreshWarning && <div className="form-stack">
         {!refreshing && <p className="muted">{notificationMessage(savedRefreshWarning, language)}</p>}
@@ -269,10 +264,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       hasHistory={hasHistory} roomUnavailable={Boolean(error)}
       onClose={closeCalculation} onAttempt={markSettlementAttempt} onSaved={savedSettlement}
       refreshRoom={refreshRoom} refreshHistory={refreshHistory} />}
-    {viewOnly ? <Sheet title={copy("Деталі витрати", "Expense details")} onClose={dismiss}>
-      {() => detail?.deletedAt != null ? <p role="status">{apiMessage(new ApiError(409, 'expense_deleted'))}</p> :
-        <ExpenseValues expense={latest ?? pendingEditor} roster={roster} viewer={room.participantId} />}
-    </Sheet> : editor && <LiveExpenseEditor guest={guest} data={data} roster={roster} initial={pendingEditor} latest={latest} openForDelete={openForDelete}
+    {editor && <LiveExpenseEditor guest={guest} data={data} roster={roster} initial={pendingEditor} latest={latest} openForDelete={openForDelete}
       createLimit={createLimit} overviewError={roomError}
       removedFromList={detail?.deletedAt != null} pendingMissing={Boolean(missing)} lookupFailed={missingDetail.isError && !missingDetail.isFetching}
       retryLookup={() => { void missingDetail.refetch({ cancelRefetch: false }) }}

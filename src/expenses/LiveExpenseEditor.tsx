@@ -5,11 +5,10 @@ import { useApiCopy, useCopy, useLanguage } from '../language'
 import { readWhileOnline } from '../read-while-online'
 import { expenseEditLimit, retainedRoomProfileLimit } from '../../domain/room-capacity'
 import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
-import type { ExpenseFields, ExpenseTombstone, RefreshOverview, RoomOverview, RoomExpense } from '../api'
+import type { ExpenseFields, ExpenseTombstone, RefreshOverview, RoomOverview, RoomExpense, RoomParticipant } from '../api'
 import { participantLabel } from '../participant-label'
 import { participantCount } from '../participant-count'
 import { useRoomMoney } from '../room-currency'
-import type { ParticipantView } from '../participant-label'
 import { ExpenseBreakdown, ExpenseForm, hasExpenseParticipants } from '../expenses'
 import { createExpense } from './api/create-expense'
 import { expenseKey, guestSession, queryClient, roomKey } from '../guest-session'
@@ -34,7 +33,7 @@ export function expenseLifecycle(expense: RoomExpense | ExpenseTombstone | undef
   if (expense && 'settlementRoundId' in expense && expense.settlementRoundId != null) return 'expense_finalized'
 }
 
-export function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; roster: ParticipantView[]; viewer: string }) {
+function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; roster: RoomParticipant[]; viewer: string }) {
   const money = useRoomMoney()
   const copy = useCopy()
   const language = useLanguage()
@@ -49,7 +48,7 @@ export function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpens
 
 export function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom,
   pendingCreate, memoryOnly, saveAttempt, finishSave }: {
-  guest: string; data: RoomOverview; roster: ParticipantView[]; initial?: RoomExpense; latest?: RoomExpense
+  guest: string; data: RoomOverview; roster: RoomParticipant[]; initial?: RoomExpense; latest?: RoomExpense
   openForDelete: boolean
   createLimit?: string; overviewError: unknown
   removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
@@ -359,14 +358,14 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
             {(entry.receivingBefore > 0 || entry.receivingAfter > 0) &&
               <p>{copy("До отримання ·", "To receive ·")} {money(entry.receivingBefore)} → {money(entry.receivingAfter)}</p>}
             {entry.payerAfter && entry.payerBefore !== entry.payerAfter &&
-              <p>{copy("Кому переказати ·", "To send ·")} <bdi>{roster.find(({ id }) => id === entry.payerBefore)?.name}</bdi>
-                {' → '}<bdi>{roster.find(({ id }) => id === entry.payerAfter)?.name}</bdi></p>}
+              <p>{copy("Кому переказати ·", "To send ·")} <bdi>{roster.find(({ id }) => id === entry.payerBefore)?.displayName}</bdi>
+                {' → '}<bdi>{roster.find(({ id }) => id === entry.payerAfter)?.displayName}</bdi></p>}
             {(entry.beforePairs.length > 0 || entry.afterPairs.length > 0) && <div className="form-stack">
               {([[copy("Було", "Before"), entry.beforePairs], [copy("Буде", "After"), entry.afterPairs]] as const).map(([label, transfers]) => <p key={label}>
                 <strong>{label}</strong>{' · '}{transfers.length ? transfers.map(({ fromParticipantId, toParticipantId, amount }, index) =>
                   <Fragment key={fromParticipantId + ':' + toParticipantId}>
-                    {index > 0 && ', '}<bdi>{roster.find(({ id }) => id === fromParticipantId)?.name}</bdi>
-                    {' → '}<bdi>{roster.find(({ id }) => id === toParticipantId)?.name}</bdi>{' '}{money(amount)}
+                    {index > 0 && ', '}<bdi>{roster.find(({ id }) => id === fromParticipantId)?.displayName}</bdi>
+                    {' → '}<bdi>{roster.find(({ id }) => id === toParticipantId)?.displayName}</bdi>{' '}{money(amount)}
                   </Fragment>)
                   : copy("Без переказів", "No transfers")}
               </p>)}

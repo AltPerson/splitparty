@@ -26,10 +26,12 @@ export interface Membership {
 }
 
 export interface Profile { id: string; displayName: string }
-export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: (Profile & { claimed: boolean
+export interface RoomParticipant extends Profile {
+  claimed: boolean
   membershipState?: 'active' | 'left' | 'kicked'; membershipVersion?: number
   returnGranted?: boolean; canRevokeReturn?: boolean; canRemove?: boolean
-})[] }
+}
+export interface RoomDetails { finalizedCount?: number; hasPending?: boolean; room: Membership; participants: RoomParticipant[] }
 type ExpenseUsage = { additions: number; edits: number }
 export type RoomOverview = RoomDetails & { syncRevision?: number; pending: RoomExpense[]; finalizedCount: number; expenseUsage?: ExpenseUsage; expenseLoadError?: ApiError; history?: HistorySnapshot; personal?: Calculation }
 export type OverviewReceipt = { snapshot: RoomOverview; previous: RoomOverview; readCount: number }

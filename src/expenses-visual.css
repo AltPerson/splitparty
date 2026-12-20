@@ -260,7 +260,6 @@
 .expense-card-transfer .expense-card-heading .item-icon { grid-area: icon; }
 .expense-card-transfer .expense-card-heading h3 { grid-area: title; align-self: end; overflow-wrap: anywhere; }
 .expense-amount { font-size: clamp(.86rem, 3.7vw, 1.13rem); }
-.expense-card-transfer .expense-edit { grid-area: edit; justify-self: end; }
 .expense-card-actions { grid-area: edit; display: flex; justify-self: end; gap: .15rem; }
 .expense-card-delete { color: var(--sg-danger-text); --action-hover: var(--sg-danger-surface); }
 .expense-card-transfer .expense-amount { grid-area: amount; justify-self: end; font-size: clamp(.98rem, 4.3vw, 1.38rem); }
@@ -484,7 +483,6 @@
   .expense-list > .expense-card { gap: .32rem; padding: .55rem; }
   .expense-transfer-flow { margin-block-start: 0; padding: .25rem; }
   .expense-flow-senders { justify-content: start; }
-  .expense-edit span { display: none; }
   .sheet.sheet-room-detail { min-block-size: 92dvh; max-block-size: calc(100dvh - env(safe-area-inset-top) - .45rem); }
   .room-detail-content { flex: 1; }
 }

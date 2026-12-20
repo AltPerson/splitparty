@@ -3,14 +3,9 @@ import { useApiCopy, useCopy, useLanguage } from '../language'
 import { newParticipantName } from '../../domain/room-names'
 import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
 import type { RefreshOverview, RoomDetails, RoomOverview } from '../api'
-import type { ParticipantView } from '../participant-label'
+import { hasDeparted } from '../participant-label'
 import { queryClient, roomKey } from '../guest-session'
 import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from '../rooms/api/participant-addition'
-
-export function presentPerson({ id, displayName, claimed, membershipState }: RoomDetails['participants'][number]): ParticipantView {
-  const departed = membershipState === 'left' || membershipState === 'kicked'
-  return { id, name: displayName, claimed, departed, role: departed ? 'Вже не в кімнаті' : claimed ? 'У кімнаті' : 'Вільний профіль' }
-}
 
 export function useExpenseParticipants({ guest, data, refreshRoom, openedRoom, intentAtReview, pendingMissing, unavailable, mounted }: {
   guest: string; data: RoomOverview; refreshRoom: RefreshOverview; openedRoom: RoomDetails['room']
@@ -38,9 +33,8 @@ export function useExpenseParticipants({ guest, data, refreshRoom, openedRoom, i
       intentAtReview.current = details.room
       const person = details.participants.find((participant) => participant.id === id)
       if (!person) throw new Error(copy("Список людей змінився. Цього профілю вже немає в кімнаті.", "The participant list has changed. This profile is no longer in the room."))
-      const participant = presentPerson(person)
-      if (participant.departed) throw new Error(copy("Список людей змінився. Цей профіль більше не бере участі в кімнаті.", "The participant list has changed. This profile is no longer taking part in the room."))
-      return participant
+      if (hasDeparted(person)) throw new Error(copy("Список людей змінився. Цей профіль більше не бере участі в кімнаті.", "The participant list has changed. This profile is no longer taking part in the room."))
+      return person
     }
     if (profileReview) {
       let details: RoomDetails
