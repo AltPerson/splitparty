@@ -116,6 +116,18 @@ async (initial, financeHeaders, roomFixture) => {
       await page.getByRole('button', { name: 'Вже пораховані · 2' }).click()
       const history = page.getByRole('dialog', { name: 'Вже пораховані' })
       await history.locator('.expense-card').first().waitFor()
+      if (width === 390) {
+        await page.setViewportSize({ width, height: 410 })
+        const scroller = history.locator('.room-detail-content')
+        const closeButton = history.getByRole('button', { name: 'Закрити вікно' })
+        const before = await closeButton.boundingBox()
+        await scroller.press('End')
+        await page.waitForFunction(() => globalThis.document.querySelector('dialog .room-detail-content')?.scrollTop > 0)
+        check(Math.abs((await closeButton.boundingBox()).y - before.y) < 1, 'History scroll keeps Close visible')
+        await scroller.press('Home')
+        await page.setViewportSize(viewport)
+      }
+      check(await history.evaluate(node => globalThis.getComputedStyle(node).animationName === 'none'), 'Reduced motion disables dialog animation')
       check(await history.getByText('2 людини · без мене', { exact: true }).isVisible(),
         'History says when I paid and did not share the expense')
       check((await purchaseIcons(history)).join('|') === [basket, basket].join('|'), 'Finalized purchases use the same icon')

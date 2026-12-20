@@ -99,6 +99,7 @@ async (page) => {
     const homeHeading = tab.getByRole('heading', { name: 'Спільні витрати з друзями' })
     for (const hash of ['#walkthrough/start', '#expenses', '#preview']) {
       const url = origin + '/' + hash
+      await tab.goto('about:blank')
       await tab.goto(url)
       await homeHeading.waitFor()
       check(calls.every(call => call.method === 'GET'), 'Unknown fragment has no writes')
@@ -117,6 +118,11 @@ async (page) => {
       await homeHeading.waitFor()
       check(calls.every(call => call.method === 'GET'), 'History traversal has no writes')
     }
+    // Start the failed-link check at the end of history, without a forward entry to replace.
+    await tab.goForward()
+    await tab.waitForURL(origin + '/create')
+    await open('/#preview')
+    await homeHeading.waitFor()
     const before = await tab.evaluate(() => globalThis.history.length)
     await open('/join?lang=en#' + token)
     await tab.waitForURL(origin + '/')

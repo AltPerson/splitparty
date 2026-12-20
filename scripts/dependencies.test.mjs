@@ -56,12 +56,34 @@ function cyclicEdges(graph) {
   return result
 }
 
+// Room entry points are composed in live-routes. Workflow internals stay in their folder.
+const roomEntries = new Set([
+  'src/rooms/create/CreateRoom.tsx', 'src/rooms/create/RoomCreationLimits.tsx', 'src/rooms/create/use-creation-limits.ts',
+  'src/rooms/join/JoinEntry.tsx', 'src/rooms/join/LinkEntry.tsx',
+])
+const sharedUI = new Set(['src/ui.tsx', 'src/notification-dialog.ts', 'src/participant-label.ts', 'src/room-currency.tsx'])
+
+function clientImportAllowed(from, to) {
+  if (/^src\/(App|demo|main)\./.test(to)) return false
+  if (to === 'src/live-routes.tsx') return from === 'src/main.tsx'
+  if (sharedUI.has(from)) return sharedUI.has(to) || to === 'src/language.tsx'
+  if (from.startsWith('src/rooms/') && to.startsWith('src/expenses/')) return to.startsWith('src/expenses/api/')
+  if (from.startsWith('src/expenses/') && to.startsWith('src/rooms/')) return to.startsWith('src/rooms/api/')
+  const workflow = to.match(/^src\/rooms\/(join|create|overview)\//)
+  if (!workflow || from.startsWith(workflow[0])) return true
+  if (workflow[1] === 'overview') return from === 'src/rooms/RealRoom.tsx'
+  return from === 'src/live-routes.tsx' && roomEntries.has(to)
+}
+
 function crossedBoundaries(graph) {
   const violations = []
   for (const [from, edges] of graph) {
     const area = from.split('/')[0]
     for (const { to } of edges) {
-      if (!to.startsWith('domain/') && !to.startsWith(area + '/')) violations.push(`${from} → ${to}`)
+      const fixture = /\.(test|spec)\.|\/(__tests__|fixtures)\//.test(to)
+      const shared = to.startsWith('domain/')
+      const local = to.startsWith(area + '/') && (area !== 'src' || clientImportAllowed(from, to))
+      if (fixture || (!shared && !local)) violations.push(`${from} → ${to}`)
     }
   }
   return violations
@@ -86,6 +108,32 @@ it('allows shared rules and lazy guide loading but rejects imports across runtim
   ])
 })
 
+it('limits client imports across composition, sibling workflows and shared UI', () => {
+  const from = 'src/rooms/create/CreateRoom.tsx'
+  const edges = importsOf(resolve(root, from), `
+    import type { JoinDraft } from '../join/JoinRoom'
+    export * from '../../main'
+    import { createRoom } from '../api/create-room'
+    const next = () => import('../join/JoinEntry')
+    import '../api/create-room.test'
+  `)
+  expect(crossedBoundaries(new Map([[from, edges]]))).toEqual([
+    from + ' → src/rooms/join/JoinRoom.tsx',
+    from + ' → src/main.tsx',
+    from + ' → src/rooms/join/JoinEntry.tsx',
+    from + ' → src/rooms/api/create-room.test.ts',
+  ])
+  expect(clientImportAllowed('src/live-routes.tsx', 'src/rooms/join/JoinEntry.tsx')).toBe(true)
+  expect(clientImportAllowed('src/ui.tsx', 'src/notification-dialog.ts')).toBe(true)
+  for (const target of ['src/api.ts', 'src/rooms/room-access.ts', 'src/live-expenses.tsx']) {
+    expect(clientImportAllowed('src/ui.tsx', target)).toBe(false)
+  }
+  expect(clientImportAllowed('src/main.tsx', 'src/demo.ts')).toBe(false)
+  expect(clientImportAllowed(from, 'src/expenses/editor.ts')).toBe(false)
+  expect(clientImportAllowed(from, 'src/expenses/api/create-expense.ts')).toBe(true)
+  expect(clientImportAllowed('src/expenses/editor.ts', 'src/rooms/RoomPeople.tsx')).toBe(false)
+})
+
 it('checks Vite requests and imports from .mts and .cts files during production discovery', () => {
   const dir = mkdtempSync(join(tmpdir(), 'splitparty-dependencies-'))
   try {
@@ -93,7 +141,7 @@ it('checks Vite requests and imports from .mts and .cts files during production 
     writeFileSync(join(dir, 'src/main.tsx'), `
       import './style.css'
       import '../domain/shared'
-      const preview = () => import('./App')
+      const guide = () => import('./guide')
       import Probe from '../worker/probe.ts?worker'
       import source from '../worker/policy.ts?raw'
       import text from '../worker/bare?raw'
@@ -101,7 +149,7 @@ it('checks Vite requests and imports from .mts and .cts files during production 
       import './client.mjs'
       import './legacy.cjs'
     `)
-    for (const file of ['src/style.css', 'src/App.tsx', 'domain/shared.ts',
+    for (const file of ['src/style.css', 'src/guide.tsx', 'domain/shared.ts',
       'worker/probe.ts', 'worker/policy.ts', 'worker/bare.mts', 'worker/tools/index.mts']) {
       writeFileSync(join(dir, file), '')
     }
@@ -118,7 +166,7 @@ it('checks Vite requests and imports from .mts and .cts files during production 
       'src/main.tsx → worker/tools/index.mts',
     ])
     expect(graph.get('src/main.tsx').map(edge => edge.to)).toEqual(expect.arrayContaining([
-      'domain/shared.ts', 'src/App.tsx', 'src/client.mts', 'src/legacy.cts',
+      'domain/shared.ts', 'src/guide.tsx', 'src/client.mts', 'src/legacy.cts',
     ]))
   } finally {
     rmSync(dir, { recursive: true, force: true })

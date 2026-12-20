@@ -15,7 +15,12 @@ async (page, financeHeaders, roomFixture) => {
   await picker.getByRole('button', { name: 'Зняти всіх' }).click()
   await picker.getByRole('button', { name: 'Вибрати всіх' }).click()
   for (const name of ['Марко','Леся','Віра','Борис','Ігор','Антон','Валерія','Олексій','Тарас','Назар']) {
-    if (name === 'Назар') await picker.getByRole('searchbox', { name: 'Пошук за іменем' }).fill('немає збігів')
+    if (name === 'Назар') {
+      // D1 orders equal creation seconds by random id. Put the last addition strictly after the rest.
+      const second = Math.floor(Date.now() / 1000)
+      await page.waitForFunction(previous => Math.floor(Date.now() / 1000) > previous, second)
+      await picker.getByRole('searchbox', { name: 'Пошук за іменем' }).fill('немає збігів')
+    }
     await picker.getByRole('button', { name: 'Додати нову людину' }).click()
     const add = page.getByRole('dialog', { name: 'Як звати цю людину?' })
     await add.getByRole('textbox', { name: 'Ім’я або нікнейм' }).fill(name)

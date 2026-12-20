@@ -117,6 +117,15 @@ async (page) => {
     check(invitation.origin === issuedInvitation.origin && invitation.pathname === issuedInvitation.pathname
       && invitation.search === '?lang=uk' && invitation.hash === issuedInvitation.hash,
       'Displayed invitation adds the Ukrainian locale and preserves the exact issued fragment')
+    await owner.evaluate(() => {
+      Object.defineProperty(globalThis.navigator.clipboard, 'writeText', {
+        configurable: true, value: () => Promise.reject(new Error('Clipboard denied')),
+      })
+    })
+    await role(owner, 'button', 'Скопіювати код').click()
+    await dialog.getByRole('status').filter({ hasText: 'Виділи код і скопіюй вручну' }).waitFor()
+    check(await dialog.locator('.invite-code code').innerText() === code, 'Denied copy keeps the code selectable')
+    await owner.evaluate(() => { delete globalThis.navigator.clipboard.writeText })
     await owner.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
     await role(owner, 'button', 'Скопіювати код').click()
     await dialog.getByRole('status').filter({ hasText: 'Код скопійовано' }).waitFor()
