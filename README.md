@@ -29,7 +29,7 @@ docker compose up -d app
 
 Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build` before a change. CI also checks the Worker HTTP routes and the API against local D1.
 
-See the [contributor map](CONTRIBUTING.md) for test discovery, Worker fixtures and browser checks.
+See the [contributor map](CONTRIBUTING.md) for code ownership and test discovery. The [test guide](test/README.md) covers Worker fixtures, browser scenarios and native desktop checks.
 
 ## License
 

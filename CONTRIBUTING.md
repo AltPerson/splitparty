@@ -119,11 +119,7 @@ The [transport tests](src/api.test.ts) exercise `DELETE /api/profile-access` dir
 
 Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `domain/`. Both runtimes can import domain code. A feature should call a sibling through its public interface. Keep request effects with the feature and pass props or children to shared UI.
 
-[Dependency tests](scripts/dependencies.test.mjs) check relative TypeScript imports, re-exports and literal dynamic imports. Remove the corresponding test entries when breaking these cycles.
-
-| Existing cycle | What to separate |
-| --- | --- |
-| [ui](src/ui.tsx) ↔ [notifications](src/notifications.tsx) | Both directions load at runtime. `Sheet` registers with notifications, which imports `Icon`. |
+[Dependency tests](scripts/dependencies.test.mjs) check relative TypeScript imports, re-exports and literal dynamic imports. Keep the runtime graph acyclic. [Notifications](src/notifications.tsx) imports `Icon` from [ui](src/ui.tsx). In the other direction, `Sheet` uses [useNotificationDialog](src/notification-dialog.ts) to register its slot with the provider through context and unregister it on close. It never imports the provider.
 
 [Participant labels](src/participant-label.ts), [counts](src/participant-count.ts) and [currency formatting](src/room-currency.tsx) take live data. Browser fixtures live in [the test harness](test/visual/room-fixture.mjs).
 
