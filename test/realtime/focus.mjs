@@ -11,7 +11,9 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { require, startRuntime } from './runtime.mjs'
 
 const {chromium} = require(process.env.SPLITPARTY_PLAYWRIGHT_PACKAGE ?? 'playwright')
-const edge = process.env.SPLITPARTY_BROWSER_EXECUTABLE ?? join(process.env['ProgramFiles(x86)'],'Microsoft/Edge/Application/msedge.exe')
+const edge = process.env.SPLITPARTY_BROWSER_EXECUTABLE ?? (process.env['ProgramFiles(x86)']
+  ? join(process.env['ProgramFiles(x86)'],'Microsoft/Edge/Application/msedge.exe')
+  : chromium.executablePath())
 const server = await startRuntime()
 try {
   for (const separate of [false,true]) {
@@ -23,10 +25,15 @@ try {
     await writeFile(join(ext,'manifest.json'),JSON.stringify({manifest_version:3,name:'SplitParty local focus fixture',version:'1.0',permissions:['tabs'],background:{service_worker:'driver.js'}}))
     await writeFile(join(ext,'driver.js'),"chrome.runtime.onInstalled.addListener(()=>{})")
     const child = spawn(edge,['--load-extension='+ext,'--disable-extensions-except='+ext,'--user-data-dir='+dir,'--remote-debugging-port=0','--disable-backgrounding-occluded-windows','--no-first-run','--no-default-browser-check','--disable-features=CalculateNativeWinOcclusion,Translate,msEdgeTranslate,msEdgeFirstRunExperience','about:blank'],{stdio:'ignore'})
+    let launchError
+    child.once('error', error => { launchError = error })
+    const closed = new Promise(resolve => child.once('close', resolve))
     let browser
     try {
       let port
       for(let n=0;n<150 && !port;n++) {
+        if (launchError) throw launchError
+        assert.ok(child.exitCode === null && child.signalCode === null, 'Headed browser exited before DevTools was ready')
         try {port=(await readFile(join(dir,'DevToolsActivePort'),'utf8')).split(/\r?\n/)[0]} catch {await pause(100)}
       }
       assert.ok(port,'Edge debugging port')
@@ -113,9 +120,16 @@ try {
       for(const path of ['/api/rooms/availability','/api/rooms/allowance']) assert.ok(paths.includes(path))
       console.log('PASS',separate?'two simultaneously visible windows':'browser-selected peer tab and return',events)
     } finally {
-      if(browser) await (await browser.newBrowserCDPSession()).send('Browser.close').catch(()=>{})
-      if(child.exitCode===null) await Promise.race([new Promise(resolve=>child.once('exit',resolve)),pause(3000)])
-      if(child.exitCode===null) child.kill()
+      if (browser) {
+        const shutdown = browser.newBrowserCDPSession().then(session => session.send('Browser.close'))
+        await Promise.race([shutdown.catch(() => {}), pause(3000, undefined, {ref:false})])
+      }
+      if (await Promise.race([closed.then(() => false), pause(3000, true, {ref:false})])) {
+        child.kill('SIGKILL')
+        await Promise.race([closed, pause(3000, undefined, {ref:false}).then(() => {
+          throw Error('Browser still running, keeping its disposable profile')
+        })])
+      }
       assert.equal(dirname(resolve(dir)),resolve(tmpdir()))
       assert.ok(basename(dir).startsWith('splitparty-focus-'))
       await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:150})
