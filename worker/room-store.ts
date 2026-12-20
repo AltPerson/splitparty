@@ -1,4 +1,4 @@
-import { generateRoomCode } from '../domain/room-codes'
+import { encodeRoomCode } from '../domain/room-codes'
 import type { RoomCurrency } from '../domain/room-currency'
 import { activeSession } from './retention-policy'
 
@@ -86,7 +86,8 @@ export function openInvitation(credential: InvitationCredential) {
 export async function withRoomCode<T>(write: (code: string) => Promise<T>) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await write(generateRoomCode())
+      const bytes = crypto.getRandomValues(new Uint8Array(8))
+      return await write(encodeRoomCode(bytes))
     } catch (error) {
       if (attempt === 4 || !(error instanceof Error)
         || !error.message.includes('UNIQUE constraint failed: room_invitations.join_code')) throw error

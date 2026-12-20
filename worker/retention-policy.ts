@@ -1,6 +1,7 @@
 import { roomLifetimeSeconds } from '../domain/room-capacity'
 
 const day = 86_400
+export const retentionGraceSeconds = day
 export const sessionIdleSeconds = 2 * day
 export const sessionAbsoluteSeconds = 7 * day
 export const legacyRecoverySeconds = 2 * day

@@ -1,7 +1,7 @@
-import { advanceRetentionCursor, retentionRange } from './credential-cleanup'
+import { advanceRetentionCursor, retentionRange } from './retention-cursor'
+import { retentionGraceSeconds } from './retention-policy'
 
 const table = 'guests'
-const graceSeconds = 86_400
 const unreferenced = `
   NOT EXISTS (SELECT 1 FROM rooms WHERE organizer_guest_id = guests.id)
   AND NOT EXISTS (SELECT 1 FROM participants WHERE guest_id = guests.id)
@@ -26,7 +26,7 @@ export async function cleanupOrphanGuests(db: D1Database) {
       ON CONFLICT(guest_id) DO NOTHING`).bind(table),
     db.prepare(`DELETE FROM guests WHERE ${range} AND ${unreferenced}
       AND EXISTS (SELECT 1 FROM orphan_guest_candidates WHERE guest_id = guests.id
-        AND observed_at <= unixepoch() - ?2) RETURNING 1`).bind(table, graceSeconds),
+        AND observed_at <= unixepoch() - ?2) RETURNING 1`).bind(table, retentionGraceSeconds),
   ])
   return { guests: deleted.results.length }
 }
