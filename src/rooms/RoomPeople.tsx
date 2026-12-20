@@ -9,10 +9,11 @@ import { ProfileInvitationButton } from './ProfileInvitationButton'
 
 type Refresh = () => Promise<RoomDetails>
 
-export function RoomPeople({ data, guest, refresh, canAdd, onClose, children }: {
+export function RoomPeople({ data, guest, refresh, onMembershipChange, canAdd, onClose, children }: {
   data: RoomOverview
   guest: string
   refresh: Refresh
+  onMembershipChange: () => void
   canAdd: boolean
   onClose: () => void
   children: ReactNode
@@ -44,16 +45,15 @@ export function RoomPeople({ data, guest, refresh, canAdd, onClose, children }: 
       room.membershipVersion === undefined || room.rosterVersion === undefined) return null
 
     const subject = { subjectId: id, subjectVersion: person.membershipVersion, name: person.displayName }
-    const refreshRoster = () => void refresh().catch(() => undefined)
     if (!person.claimed) return <div className="profile-actions">
       {finalized && <ProfileInvitationButton guest={guest} roomId={room.id} profile={person} />}
       <RenameFreeProfile guest={guest} room={room} subject={person} refresh={refresh} />
-      {person.canRemove && <MembershipControl guest={guest} room={room} finished={refreshRoster}
+      {person.canRemove && <MembershipControl guest={guest} room={room} finished={onMembershipChange}
         subject={{ ...subject, action: 'remove-profile' }} />}
     </div>
 
     const action = memberAction(person)
-    return action && <MembershipControl guest={guest} room={room} finished={refreshRoster} subject={{ ...subject, action }} />
+    return action && <MembershipControl guest={guest} room={room} finished={onMembershipChange} subject={{ ...subject, action }} />
   }
 
   const roster = participants.map(person => ({

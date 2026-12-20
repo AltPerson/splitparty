@@ -82,6 +82,28 @@ describe('same-origin API', () => {
     expect(fetch).toHaveBeenCalledTimes(1 + invalid.length)
   })
 
+  it.each([false, true])('requires the requested room and a claimed viewer on details reads (counts=%s)', async includeFinalizedCount => {
+    const participantId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
+    const room = { id: second, name: 'Room', createdAt: 1, closedAt: null, participantId, isOrganizer: true }
+    const participants = [{ id: participantId, displayName: 'Owner', claimed: true }]
+    const details = { room, participants, ...(includeFinalizedCount && { finalizedCount: 0 }) }
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(details))
+    vi.stubGlobal('fetch', fetch)
+    const read = () => readRoomDetails({ guest: first, roomId: second, includeFinalizedCount })
+
+    await expect(read()).resolves.toEqual(details)
+    for (const invalid of [
+      { room: { ...room, id: first } },
+      { participants: [] },
+      { participants: [{ ...participants[0], claimed: false }] },
+      { participants: [{ ...participants[0], membershipState: 'left' }] },
+      { participants: [{ ...participants[0], membershipState: 'kicked' }] },
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json({ ...details, ...invalid }))
+      await expect(read()).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
+    }
+  })
+
   it('sends only the ID-ordered free-profile permissions and accepts an authoritative roster replacement', async () => {
     const viewer = 'deef8f56-b417-4e8b-9a1e-a3b855e1f931'
     const room = {id:first, name:'Room', createdAt:1, closedAt:null, participantId:viewer, isOrganizer:true, membershipVersion:0}
@@ -352,24 +374,27 @@ describe('same-origin API', () => {
   })
 })
 
-it('sends the reviewed membership versions and rejects an invalid receipt without replay', async () => {
+it.each(['kick', 'grant', 'revoke', 'leave'] as const)('binds %s to the reviewed participant without replay', async action => {
   const subjectId = 'e3d96a76-c9da-40b0-bf42-b8a832111f02'
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ participantId: subjectId }))
-    .mockResolvedValueOnce(Response.json({ participantId: 'invalid' }))
+  const actorId = 'deef8f56-b417-4e8b-9a1e-a3b855e1f931'
+  const participantId = action === 'leave' ? actorId : subjectId
+  const versions = { actorVersion: 2, rosterVersion: 7 }
+  const body = action === 'leave' ? { action, ...versions } : { action, ...versions, subjectId, subjectVersion: 4 }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ participantId }))
   vi.stubGlobal('fetch', fetch)
   const headers = expect.objectContaining({ 'X-Expected-Guest-Id': first })
-  const versions = { actorVersion: 2, rosterVersion: 7 }
-  const kick = { action: 'kick', ...versions, subjectId, subjectVersion: 4 } as const
-  const leave = { action: 'leave', ...versions } as const
+  const send = () => changeMembership(first, action === 'leave'
+    ? { roomId: second, action, ...versions, actorId }
+    : { roomId: second, action, ...versions, subjectId, subjectVersion: 4 })
 
-  await expect(changeMembership(first, { roomId: second, ...kick })).resolves.toEqual({ participantId: subjectId })
-  await expect(changeMembership(first, { roomId: second, ...leave })).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
-  expect(fetch).toHaveBeenCalledTimes(2)
-  for (const [index, body] of [kick, leave].entries()) {
-    expect(fetch).toHaveBeenNthCalledWith(index + 1, '/api/rooms/' + second + '/membership',
-      expect.objectContaining({ method: 'POST', headers, body: JSON.stringify(body) }))
+  await expect(send()).resolves.toEqual({ participantId })
+  for (const wrong of [action === 'leave' ? subjectId : actorId, 'invalid']) {
+    fetch.mockResolvedValueOnce(Response.json({ participantId: wrong }))
+    await expect(send()).rejects.toMatchObject({ status: 200, code: 'invalid_response' })
   }
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledWith('/api/rooms/' + second + '/membership',
+    expect.objectContaining({ method: 'POST', headers, body: JSON.stringify(body) }))
 })
 
 it('binds free profile writes to the selected room, versions and receipt', async () => {

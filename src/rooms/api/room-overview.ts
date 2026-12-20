@@ -9,7 +9,7 @@ type RoomRead = { guest: string; roomId: string; signal?: AbortSignal }
 
 export function readRoomDetails({ guest, roomId, signal, includeFinalizedCount }: RoomRead & { includeFinalizedCount?: boolean }) {
   const suffix = includeFinalizedCount ? '?include=finalizedCount' : ''
-  return request(`/api/rooms/${encodeURIComponent(roomId)}${suffix}`, isRoomDetails, { guest, signal })
+  return request(`/api/rooms/${encodeURIComponent(roomId)}${suffix}`, value => isRoomDetails(value, roomId), { guest, signal })
 }
 
 function freeProfileHint({ participants }: RoomOverview) {

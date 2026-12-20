@@ -164,12 +164,17 @@ export function appendInvitationPage(current: InvitationPreview, page: Invitatio
   return { ...current, claimedDisplayNames, unclaimedParticipants }
 }
 
-function isJoinReceipt(value: unknown): value is { roomId: string; participantId: string } {
+type JoinReceipt = { roomId: string; participantId: string }
+
+function isJoinReceipt(value: unknown): value is JoinReceipt {
   return record(value) && isId(value.roomId) && isId(value.participantId)
 }
 
 export function joinRoom(guest: string, credential: InvitationCredential, identity: JoinIdentity) {
-  return request('/api/invitations/join', isJoinReceipt, { guest, method: 'POST', body: { ...credential, ...identity } })
+  function matchesJoin(value: unknown): value is JoinReceipt {
+    return isJoinReceipt(value) && ('displayName' in identity || value.participantId === identity.participantId)
+  }
+  return request('/api/invitations/join', matchesJoin, { guest, method: 'POST', body: { ...credential, ...identity } })
 }
 
 export function restoreMembership(guest: string, credential: ReturnTarget, versions: {

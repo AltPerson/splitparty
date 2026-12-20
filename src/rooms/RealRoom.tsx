@@ -231,6 +231,7 @@ function RoomShell({
         personal={{ data: data.personal, busy: fetching, error: queryError, show: overview.showPersonal }}
         refreshOnWake={refreshOnWake} />
       {dialog === 'people' && <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite}
+        onMembershipChange={() => void refresh().catch(() => undefined)}
         canAdd={canAddProfile && peopleStatus === 'ready'} onClose={() => setDialog(null)}>
         {peopleStatus === 'loading' && <p role="status">{copy("Оновлюємо список…", "Refreshing the list…")}</p>}
         {(peopleStatus === 'error' || peopleStatus === 'retrying') && <>

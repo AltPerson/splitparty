@@ -94,6 +94,48 @@ describe('guest identity verification racing old scoped requests', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it.each([[409, 'identity_changed'], [401, 'session_required']] as const)(
+    'keeps the new A session after a stale %s across A → B → A', async (status, code) => {
+      const read = vi.fn<typeof identityApi.session>()
+        .mockResolvedValueOnce({ guestId: 'other-guest' }).mockResolvedValueOnce({ guestId: 'old-guest' })
+      const { cache, session } = fixture(read)
+      const failure = deferred<never>()
+      const operation = session.scoped('old-guest', () => failure.promise)
+      await cache.fetchQuery(session.options)
+      await cache.fetchQuery(session.options)
+      cache.setQueryData(roomsKey('old-guest'), ['current-room'])
+      const cancel = vi.spyOn(cache, 'cancelQueries')
+
+      failure.reject(new ApiError(status, code))
+      await expect(operation).rejects.toMatchObject({ status, code })
+      expect(cancel).not.toHaveBeenCalled()
+      expect(cache.getQueryData(sessionKey)).toBe('old-guest')
+      expect(cache.getQueryData(roomsKey('old-guest'))).toEqual(['current-room'])
+
+      // A rejection from the current session must still clear its private data.
+      await expect(session.scoped('old-guest', () => Promise.reject(new ApiError(status, code)))).rejects.toMatchObject({ status, code })
+      expect(cache.getQueryData(sessionKey)).toBeNull()
+      expect(cache.getQueryData(roomsKey('old-guest'))).toBeUndefined()
+      expect(read).toHaveBeenCalledTimes(2)
+    })
+
+  it('rechecks the guest generation after cancellation before clearing a returning guest', async () => {
+    const { cache, session } = fixture(vi.fn())
+    const onInvalidated = vi.fn()
+    vi.spyOn(cache, 'cancelQueries').mockImplementationOnce(async () => {
+      cache.setQueryData(sessionKey, 'other-guest')
+      cache.setQueryData(sessionKey, 'old-guest')
+      cache.setQueryData(roomsKey('old-guest'), ['current-room'])
+    })
+    const failure = new ApiError(401, 'session_required')
+    await expect(session.scoped('old-guest', () => Promise.reject(failure), undefined, {
+      isCurrent: () => true, onInvalidated,
+    })).rejects.toBe(failure)
+    expect(cache.getQueryData(sessionKey)).toBe('old-guest')
+    expect(cache.getQueryData(roomsKey('old-guest'))).toEqual(['current-room'])
+    expect(onInvalidated).not.toHaveBeenCalled()
+  })
+
   it('keeps ordinary expired sessions fail-closed without introducing an automatic retry', async () => {
     const read = vi.fn<typeof identityApi.session>()
     const { cache, session } = fixture(read)

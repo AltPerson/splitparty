@@ -3,6 +3,7 @@ async (page, financeHeaders, roomFixture) => {
   const { base, api, role, newTab, createSession, openRoomDialog, close } = roomFixture(page, financeHeaders)
   const button = (scope, label) => role(scope, 'button', label)
   const field = (scope, label) => role(scope, 'textbox', label)
+  const attempts = []
 
   async function openEditor(tab, action) {
     if (action === 'rename') {
@@ -43,9 +44,11 @@ async (page, financeHeaders, roomFixture) => {
       await input.fill('Оля')
       const endpoint = base + path + '/' + (action.startsWith('rename') ? action : 'participants')
       const release = Promise.withResolvers()
-      let writes = 0
+      const attempt = { action, writes: 0 }
+      attempts.push(attempt)
       await tab.route(endpoint, async route => {
-        writes++
+        if (route.request().method() !== 'POST') return route.continue()
+        attempt.writes++
         await release.promise
         await route.fulfill({ status: 400, json: { error: { code: 'invalid_request' } } })
       })
@@ -69,7 +72,11 @@ async (page, financeHeaders, roomFixture) => {
         if (!locked || !await input.isVisible()) throw new Error('The editor unlocked before the write settled')
       } finally { release.resolve() }
       await tab.getByRole('alert').first().waitFor()
-      if (writes !== 1) throw new Error('Expected exactly one write')
+      if (attempt.writes !== 1) throw new Error('Expected exactly one write for ' + action)
     }
   } finally { await close() }
+  // Earlier editors can still submit after their first alert while the next tab runs.
+  for (const { action, writes } of attempts) {
+    if (writes !== 1) throw new Error('Unexpected late POST for ' + action)
+  }
 }

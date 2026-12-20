@@ -132,6 +132,18 @@ describe('joining a room', () => {
     expect(JSON.parse(request.body)).toStrictEqual(expected)
   })
 
+  it('rejects a receipt for a different claimed participant but accepts a newly assigned ID', async () => {
+    const selected = 'deef8f56-b417-4e8b-9a1e-a3b855e1f931'
+    const fetch = stubRequests()
+      .mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+
+    await expect(joinRoom(guest, credential, { participantId: selected, rosterVersion: 7 }))
+      .rejects.toMatchObject({ status: 200, code: 'invalid_response' })
+    await expect(joinRoom(guest, credential, { displayName: 'Max' })).resolves.toEqual(receipt)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('sends both Restore versions in the body, including zero, and rejects malformed receipts', async () => {
     const target = { roomId: room.id }
     const fetch = stubRequests().mockResolvedValueOnce(Response.json(receipt))

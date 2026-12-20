@@ -4,7 +4,7 @@ import { api, ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
 import type { Calculation, Membership, RoomDetails } from '../api'
 import { money } from '../demo'
 import { clearMembershipAttempt } from '../expense-attempt'
-import { formerRoomsKey, guestSession, personalFinanceKey, queryClient, roomKey, roomsKey } from '../guest-session'
+import { guestSession, personalFinanceKey, queryClient, roomKey } from '../guest-session'
 import { useApiCopy, useCopy, useLanguage } from '../language'
 import { Icon, Sheet } from '../ui'
 import { useMounted } from '../use-mounted'
@@ -12,6 +12,7 @@ import { listRooms } from './api/room-lists'
 import { changeMembership } from './api/change-membership'
 import type { MemberAction } from './api/change-membership'
 import { removeProfile } from './api/free-profiles'
+import { refreshMembershipLists } from './memberships'
 
 const actionCopy = {
   leave: {
@@ -52,7 +53,7 @@ function writeMembershipChange(guest: string, selected: Confirmation) {
   const target = { roomId, actorVersion, rosterVersion }
   return guestSession.scoped(guest, actor => {
     const { action } = selected
-    if (action === 'leave') return changeMembership(actor, { action, ...target })
+    if (action === 'leave') return changeMembership(actor, { action, ...target, actorId: selected.room.participantId })
     const { subjectId, subjectVersion } = selected
     if (action === 'remove-profile') return removeProfile(actor, { ...target, participantId: subjectId })
     return changeMembership(actor, { action, ...target, subjectId, subjectVersion })
@@ -140,8 +141,7 @@ export function MembershipControl({ guest, room, finished, subject, beginLeave }
 
   function finish(currentAction: Confirmation['action'], unfinished?: boolean) {
     setSnapshot(undefined)
-    void queryClient.invalidateQueries({ queryKey: roomsKey(guest) })
-    void queryClient.invalidateQueries({ queryKey: formerRoomsKey(guest) })
+    refreshMembershipLists(guest)
     if (mounted.current) finished?.(currentAction, unfinished)
   }
 

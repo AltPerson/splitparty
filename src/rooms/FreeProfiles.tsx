@@ -39,8 +39,6 @@ export function useProfileWrite(refresh: Refresh) {
   }
 
   async function reconcile(result: RosterCheck) {
-    // A retry retains the outcome and repeats only the roster read.
-    setCheck(result)
     try {
       const latest = await refresh()
       if (result.outcome === 'confirmed') {
@@ -51,6 +49,8 @@ export function useProfileWrite(refresh: Refresh) {
       setCheck(undefined)
       setError('')
     } catch (failure) {
+      // Only a failed refresh needs a saved outcome for a read-only retry.
+      setCheck(result)
       setError(copy("Не вдалося перевірити стан кімнати. ", "Could not check the room status. ") + apiMessage(failure))
     }
   }
