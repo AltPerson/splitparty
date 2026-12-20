@@ -47,13 +47,13 @@ export function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpens
   </div>
 }
 
-export function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom, refreshExpenses,
+export function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom,
   pendingCreate, memoryOnly, saveAttempt, finishSave }: {
   guest: string; data: RoomOverview; roster: ParticipantView[]; initial?: RoomExpense; latest?: RoomExpense
   openForDelete: boolean
   createLimit?: string; overviewError: unknown
   removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
-  closeEditor: () => void; refreshRoom: RefreshOverview; refreshExpenses: () => Promise<RoomExpense[]>
+  closeEditor: () => void; refreshRoom: RefreshOverview
   pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: SaveAttempt
   finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
 }) {
@@ -102,6 +102,12 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
     return readWhileOnline(() => refreshRoom(provided))
   }
 
+  async function refreshAfterError() {
+    // The overview owns read errors and retry. Keep the original write failure in the editor.
+    try { await refreshEditor() }
+    catch { /* The draft stays open. */ }
+  }
+
   function retryRoster() {
     void run('roster', async () => {
       setError('')
@@ -133,8 +139,8 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
       }))
       if (!mounted.current) return
       setReview({ notice, expense })
-      const [updated] = await Promise.allSettled([refreshEditor()])
-      if (mounted.current && updated.status === 'fulfilled' && sameRoomViewer(openedRoom, updated.value.room)) intentAtReview.current = updated.value.room
+      const updated = await refreshEditor().catch(() => undefined)
+      if (mounted.current && updated && sameRoomViewer(openedRoom, updated.room)) intentAtReview.current = updated.room
     } catch (failure) {
       if (!mounted.current) return
       const message = apiMessage(failure)
@@ -208,7 +214,7 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
       const next = purchase.handleFailure(request.kind, failure)
       if (next === 'handled') return
       if (next === 'refreshRoster') {
-        await Promise.allSettled([refreshEditor()])
+        await refreshAfterError()
         return
       }
     } else if (apiError?.impact) {
@@ -239,15 +245,15 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
       const message = apiMessage(failure)
       if (code && ['expense_operation_conflict', 'room_closed', 'expense_finalized', 'expense_deleted', 'expense_not_found', 'room_not_found'].includes(code)) {
         setStopped(message)
-        await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+        await refreshAfterError()
       } else if (code && ['expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'].includes(code)) {
         if (code === 'beta_edit_limit') setEditLimitRefused(true)
         else if (changingExisting) setError(message)
         // The refreshed overview also tells us when a slot becomes available again.
-        await Promise.allSettled([refreshEditor()])
+        await refreshAfterError()
       } else {
         setError(message)
-        if (code === 'membership_changed') await Promise.allSettled([refreshEditor(), readWhileOnline(refreshExpenses)])
+        if (code === 'membership_changed') await refreshAfterError()
       }
     }
     setConfirmDelete(undefined)
@@ -312,7 +318,7 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
         {!busy && unavailable && <p role="status">{unavailable}</p>}
         {!busy && !unavailable && (createBlocked || editLimitRefused && Boolean(overviewError)) && (overviewError ? <div className="form-stack">
           <p role="alert">{apiMessage(overviewError)}</p>
-          <button className="button soft" type="button" onClick={() => void run('review', async () => { await Promise.allSettled([refreshEditor()]) })}>{copy("Оновити дані кімнати", "Refresh room")}</button>
+          <button className="button soft" type="button" onClick={() => void run('review', refreshAfterError)}>{copy("Оновити дані кімнати", "Refresh room")}</button>
         </div> : createLimit && <p role="status">{apiMessage(new ApiError(409, createLimit))}</p>)}
         {!busy && !unavailable && !error && editsExhausted && <p role="status">{apiMessage(new ApiError(409, 'beta_edit_limit'))}</p>}
         {!busy && error && <p className="field-error" role="alert">{error}</p>}

@@ -83,7 +83,7 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
       presentation={error instanceof ApiError && error.code === 'room_not_found' ? 'error-toast' : undefined} />
   }
   return <RoomShell key={overview.scope} guest={guest} data={query.data} overview={overview}
-    sync={sync} refreshOnWake={refreshOnWake}
+    sync={sync}
     leaveControl={<MembershipControl guest={guest} room={query.data.room} beginLeave={() => beginLeave(guest, query.data.room)} />}
     transfer={transfer} setTransfer={open => setTransferGuest(open ? guest : undefined)}
     onSessionLost={onSessionLost} qrVisible={qrVisible} onQrVisible={setQrVisible}
@@ -127,7 +127,6 @@ type RoomShellProps = {
   data: RoomOverview
   overview: ReturnType<typeof useRoomOverview>
   sync: ReturnType<typeof useRoomSync>
-  refreshOnWake: boolean
   leaveControl: ReactNode
   transfer: boolean
   setTransfer: (open: boolean) => void
@@ -138,7 +137,7 @@ type RoomShellProps = {
 
 // The viewer key resets dialog state without losing the route's pending leave.
 function RoomShell({
-  guest, data, overview, sync, refreshOnWake, leaveControl,
+  guest, data, overview, sync, leaveControl,
   transfer, setTransfer, onSessionLost, qrVisible, onQrVisible,
 }: RoomShellProps) {
   const { query, readError, refresh, roomReadVersion } = overview
@@ -228,8 +227,7 @@ function RoomShell({
       <LiveExpenses guest={guest} data={data} roomError={readError ?? data.expenseLoadError}
         roomRetryShown={roomName.refreshPending} historyError={queryError} fetching={fetching}
         refreshRoom={refresh} showHistory={overview.showHistory} refreshHistory={overview.refreshHistory}
-        personal={{ data: data.personal, busy: fetching, error: queryError, show: overview.showPersonal }}
-        refreshOnWake={refreshOnWake} />
+        personal={{ data: data.personal, busy: fetching, error: queryError, show: overview.showPersonal }} />
       {dialog === 'people' && <RoomPeople data={data} guest={guest} refresh={refreshAfterWrite}
         onMembershipChange={() => void refresh().catch(() => undefined)}
         canAdd={canAddProfile && peopleStatus === 'ready'} onClose={() => setDialog(null)}>

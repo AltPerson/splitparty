@@ -1,4 +1,4 @@
-import { readExpense, readExpenses } from './expenses/api/expenses'
+import { readExpense } from './expenses/api/expenses'
 import { clearAttempt, isMemoryOnly, markUnknownAttempt, readAttempt, rememberAttempt } from './expense-attempt'
 import type { ExpenseAttempt } from './expense-attempt'
 import { useEffect, useRef, useState } from 'react'
@@ -9,7 +9,7 @@ import { expenseAdditionLimit, expenseEditLimit, occupiedExpenseLimit } from '..
 import { ApiError } from './api'
 import type { HistorySnapshot, RefreshOverview, RoomOverview, RoomExpense } from './api'
 import { Expenses } from './expenses'
-import { expenseKey, expensesKey, guestSession, queryClient, roomKey } from './guest-session'
+import { expenseKey, guestSession, queryClient, roomKey } from './guest-session'
 import { LiveCalculations } from './live-calculations'
 import type { RoomCalculations } from './live-calculations'
 import { LiveSettlementDialog, LiveSettlementHistory } from './live-settlements'
@@ -21,8 +21,8 @@ import { ExpenseValues, LiveExpenseEditor, expenseLifecycle, type Finish, type R
 import { presentPerson } from './expenses/use-expense-participants'
 import emptyExpenses from './assets/art/empty-expenses.svg'
 
-export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, refreshOnWake, personal }: {
-  guest: string; data: RoomOverview; roomError: unknown; roomRetryShown: boolean; historyError: unknown; fetching: boolean; refreshRoom: RefreshOverview; refreshOnWake: boolean
+export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyError, fetching, refreshRoom, showHistory, refreshHistory, personal }: {
+  guest: string; data: RoomOverview; roomError: unknown; roomRetryShown: boolean; historyError: unknown; fetching: boolean; refreshRoom: RefreshOverview
   showHistory: (open: boolean) => void; refreshHistory: () => Promise<HistorySnapshot>; personal: RoomCalculations
 }) {
   const { apiMessage } = useApiCopy()
@@ -78,11 +78,6 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
   const viewOnly = pendingEditor && pendingEditor.createdByParticipantId !== room.participantId
   const missing = pendingEditor && !expenses.some(item => item.id === pendingEditor.id)
   const sealedHistory = data.history && data.history.finalizedCount === data.finalizedCount ? data.history.finalized : undefined
-  const fullList = useQuery({
-    queryKey: expensesKey(guest,room.id), enabled: false,
-    refetchOnWindowFocus: refreshOnWake, refetchOnReconnect: refreshOnWake,
-    queryFn: ({signal}) => guestSession.scoped(guest, actor => readExpenses(actor,room.id,signal),signal),
-  })
   // Absence from the pending snapshot can also mean the expense was finalized.
   const missingDetail = useQuery({
     queryKey: [...expenseKey(guest,room.id,pendingEditor?.id ?? ''), 'lifecycle', room.membershipVersion],
@@ -109,13 +104,6 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     (detail && 'consumerIds' in detail ? detail : undefined))
   const updateRequired = error instanceof ApiError &&
     ['financial_client_update_required', 'invalid_financial_protocol'].includes(error.code)
-
-  async function refreshExpenses() {
-    const { data } = await fullList.refetch({throwOnError:true})
-    if (!data) throw new ApiError(200,'invalid_response')
-    return data.expenses
-  }
-
 
   async function refresh() {
     if (refreshInFlight.current) return
@@ -288,7 +276,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       createLimit={createLimit} overviewError={roomError}
       removedFromList={detail?.deletedAt != null} pendingMissing={Boolean(missing)} lookupFailed={missingDetail.isError && !missingDetail.isFetching}
       retryLookup={() => { void missingDetail.refetch({ cancelRefetch: false }) }}
-      closeEditor={dismiss} refreshRoom={refreshRoom} refreshExpenses={refreshExpenses}
+      closeEditor={dismiss} refreshRoom={refreshRoom}
       pendingCreate={editor === 'new' ? pendingCreate : undefined} memoryOnly={memoryOnly}
       saveAttempt={saveAttempt} finishSave={finishSave} />}
   </>
