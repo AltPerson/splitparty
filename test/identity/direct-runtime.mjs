@@ -12,7 +12,7 @@ const require = createRequire(new URL('../../package.json', import.meta.url))
 const migrationDirectory = join(root, 'migrations')
 const migrationNames = readdirSync(migrationDirectory).filter(name => name.endsWith('.sql')).sort()
 
-export async function createDirectRuntime(storage) {
+export async function createDirectRuntime(storage, signal) {
   const { Miniflare, convertV4MiniflareOptions, CoreHeaders } = require('miniflare')
   const { unstable_splitSqlQuery } = require('wrangler')
   const { build } = require('esbuild')
@@ -37,6 +37,7 @@ export async function createDirectRuntime(storage) {
       })),
     }],
   })
+  signal?.throwIfAborted()
   const mf = new Miniflare(options())
   const database = () => mf.getD1Database('DB', config.name)
   let appliedOnce = false
@@ -58,6 +59,7 @@ export async function createDirectRuntime(storage) {
       const applied = new Set(before)
       const pending = migrationNames.filter(name => !applied.has(name))
       for (const name of pending) {
+        signal?.throwIfAborted()
         const sql = unstable_splitSqlQuery(readFileSync(join(migrationDirectory, name), 'utf8'))
         await db.batch([...sql.map(statement => db.prepare(statement)),
           db.prepare('INSERT INTO d1_migrations(name) VALUES (?)').bind(name)])

@@ -42,8 +42,9 @@ let server
 async function getDirectRuntime() {
   if (!directRuntime) {
     const { createDirectRuntime } = await import('./direct-runtime.mjs')
-    directRuntime = await createDirectRuntime(storage)
+    directRuntime = await createDirectRuntime(storage, stopSignal)
   }
+  stopSignal.throwIfAborted()
   return directRuntime
 }
 

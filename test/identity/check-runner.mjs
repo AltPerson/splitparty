@@ -9,6 +9,20 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { phase, withCleanup, wrangler } from './runner.mjs'
 
+test('a cancelled direct build cannot allocate Miniflare or recreate storage', async () => {
+  const { createDirectRuntime } = await import('./direct-runtime.mjs')
+  const stop = new globalThis.AbortController()
+  const storage = await mkdtemp(join(tmpdir(), 'splitparty-cancel-'))
+  const pending = createDirectRuntime(storage, stop.signal)
+  stop.abort()
+  try {
+    await assert.rejects(pending, error => error === stop.signal.reason)
+    assert.deepEqual(await readdir(storage), [])
+  } finally {
+    await rm(storage, { recursive: true, force: true })
+  }
+})
+
 test('retains the execution fault when teardown also fails', async () => {
   const original = Error('original')
   const cleanup = Error('cleanup')
