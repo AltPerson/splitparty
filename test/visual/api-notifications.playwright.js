@@ -558,12 +558,12 @@ async (page) => {
         await toast.filter({ hasText: 'Витрату збережено, але список не оновився.' }).waitFor()
         await tab.waitForFunction(() => globalThis.document.querySelector('.notification')?.getAnimations().every((entry) => entry.playState !== 'running'))
         check(await mobileOverlay(toast), 'Warning uses the same fixed overlay')
-        await tab.screenshot({ path: 'global-warning-320.png', animations: 'disabled' })
         const retry = button(tab, 'Оновити дані кімнати')
         check(await toast.count() === 1 && await retry.isEnabled() &&
           await button(tab, 'Спробувати ще раз').count() === 0 &&
           await tab.getByText('Зміну збережено. Онови дані кімнати', { exact: false }).count() === 0,
         'One confirmed warning and a single retry without duplicated guidance')
+        await tab.screenshot({ path: 'global-warning-320.png', animations: 'disabled' })
         await checkToastExpiry(tab, toast, 2000)
         check(await retry.isEnabled() && await tab.locator('main').getByText('Витрату збережено, але список не оновився.').isVisible(),
           'Confirmed refresh failure keeps its explanation and retry after timeout')
