@@ -1,9 +1,7 @@
 import { calculationQuery, calculationView } from './calculation-store'
-import { roundsQuery, roundView } from './settlement-store'
-import type { RoundSummary } from './settlement-store'
 import { requireAllocationPolicy } from '../domain/settlement'
 import type { Expense } from '../domain/settlement'
-import { finalizedExpenseCount, freeProfileRemovable, memberRows, membershipScope, roomDetailsQuery } from './room-store'
+import { freeProfileRemovable, memberRows, membershipScope, roomDetailsQuery } from './room-store'
 import type { MemberIntent, RoomDetailRow, Session } from './room-store'
 
 export type ExpenseInput = Omit<Expense, 'allocationPolicy'> & { description: string }
@@ -59,39 +57,6 @@ export async function readExpenseSync(db: D1Database, room: string, session: Ses
     expenseListQuery(db, room, scope),
   ])
   return { details: details.results as RoomDetailRow[], expenses: list.results as ExpenseRow[] }
-}
-
-// All reads share a D1 transaction. A matching count is sufficient because sealed
-// expenses cannot change or disappear while the room remains accessible.
-export async function activeExpenseSnapshot(db: D1Database, room: string, session: Session, knownFinalized?: number, pairedHistory = false, personalHint?: string | null) {
-  const scope = membershipScope(room, session)
-  const count = 'SELECT ' + finalizedExpenseCount + ' AS total'
-  const queries = [
-    roomDetailsQuery(db, room, session),
-    db.prepare(count).bind(room),
-    db.prepare(`SELECT * FROM expenses INDEXED BY expenses_pending_by_room WHERE room_id=? AND deleted_at IS NULL
-      AND settlement_round_id IS NULL AND EXISTS (${scope.sql}) ORDER BY created_at DESC,id DESC`).bind(room,...scope.values),
-  ]
-  if (knownFinalized !== undefined || pairedHistory) queries.push(
-    roundsQuery(db, room, scope, pairedHistory && knownFinalized !== undefined ? { sql: count, known: knownFinalized } : undefined),
-    db.prepare(`SELECT * FROM expenses WHERE room_id=?1 AND settlement_round_id IS NOT NULL
-      AND EXISTS (${scope.sql}) ORDER BY created_at DESC,id DESC
-      LIMIT CASE WHEN (${count})=? THEN 0 ELSE -1 END`).bind(room,...scope.values,knownFinalized ?? -1),
-  )
-  if (personalHint !== undefined) queries.push(calculationQuery(db,room,scope,personalHint))
-  const [details, total, pending, ...extra] = await db.batch(queries)
-  const personal = personalHint !== undefined ? extra.pop()?.results[0] : undefined
-  const [rounds, sealed] = extra
-  if (!details.results.length || (personalHint !== undefined && !personal)) return null
-  const { total: finalizedCount } = total.results[0] as { total: number }
-  const viewer = details.results[0] as RoomDetailRow
-  return {
-    details: details.results as RoomDetailRow[], expenses: (pending.results as ExpenseRow[]).map(expenseView), finalizedCount,
-    syncRevision: viewer.sync_revision, expenseUsage: { additions: viewer.expense_additions, edits: viewer.expense_edits },
-    ...(personal !== undefined && { personal:calculationView(room,personal) }),
-    ...(rounds && { rounds: pairedHistory && knownFinalized === finalizedCount ? null : (rounds.results as unknown as RoundSummary[]).map(roundView),
-      finalized: knownFinalized === finalizedCount ? null : (sealed.results as ExpenseRow[]).map(expenseView) }),
-  }
 }
 
 // A one-step expense mutation leaves names, membership and sealed history

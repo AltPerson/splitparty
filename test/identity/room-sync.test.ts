@@ -7,7 +7,8 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
-import { activeExpenseSnapshot, changeExpense, readExpenseChange } from '../../worker/expense-store'
+import { activeExpenseSnapshot } from '../../worker/active-expense-snapshot'
+import { changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
 import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/rooms/join-room.store'
@@ -770,14 +771,29 @@ it.each([
   const item = await f.addExpense()
   const batch = vi.spyOn(f.db, 'batch')
   try {
-    const result = await activeExpenseSnapshot(f.db, f.room.id, f.memberSession, history ? 0 : undefined, history, personal ? null : undefined)
+    const result = await activeExpenseSnapshot(f.db, f.room.id, f.memberSession, {
+      knownFinalized: history ? 0 : undefined, pairedHistory: history, personalHint: personal ? null : undefined,
+    })
     expect(batch).toHaveBeenCalledTimes(1)
     expect(batch.mock.calls[0][0]).toHaveLength(statements)
     expect(result).toMatchObject({ finalizedCount: 0, expenses: [{ id: item.id }] })
-    expect(result?.personal !== undefined).toBe(personal)
-    expect(result?.rounds).toBe(history ? null : undefined)
-    expect(result?.finalized).toBe(history ? null : undefined)
+    if (personal) expect(result?.personal).toBeDefined()
+    else expect(result).not.toHaveProperty('personal')
+    if (history) expect(result).toMatchObject({ rounds: null, finalized: null })
+    else {
+      expect(result).not.toHaveProperty('rounds')
+      expect(result).not.toHaveProperty('finalized')
+    }
   } finally { batch.mockRestore() }
+})
+
+it('distinguishes unchanged history from a requested empty history', async () => {
+  const f = fixture
+  const read = (known: number, paired: boolean) => activeExpenseSnapshot(f.db, f.room.id, f.memberSession, { knownFinalized: known, pairedHistory: paired })
+  expect(await read(0, false)).toMatchObject({ rounds: [], finalized: null })
+  expect(await read(1, true)).toMatchObject({ rounds: [], finalized: [] })
+  expect(await read(1, false)).toMatchObject({ rounds: [], finalized: [] })
+  expect(await activeExpenseSnapshot(f.db, f.room.id, f.outsider)).toBeNull()
 })
 
 it('restricts single-step expense reuse to the authorized current viewer and a complete roster', async () => {
