@@ -58,7 +58,8 @@ async function withWorker(port, run) {
     await run()
   }, async () => {
     await phase('stop', 10_000, worker.stop)
-    await rm(state, { recursive: true, force: true })
+    // Windows can briefly retain SQLite handles after the Wrangler tree exits.
+    await rm(state, { recursive: true, force: true, maxRetries: 5 })
   })
 }
 
