@@ -2,9 +2,9 @@ import { expenseCreateProtocol, financialProtocol } from '../domain/financial-pr
 import { retainedRoomProfileLimit } from '../domain/room-capacity'
 import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { departedExpenseImpact } from '../domain/expense-impact'
-import { authenticatedSession, explicitReadActivity } from './session-auth'
+import { requireGuestSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, exactKeys, financialProtocolError, financialReply as reply, expectedGuestError, hashSecret, isRecord, readJson, requestGuard, validId } from './http-security'
+import { apiError, exactKeys, financialProtocolError, financialReply as reply, hashSecret, isRecord, readJson, requestGuard, validId } from './http-security'
 import { readFinancialIntent } from './financial-intent'
 import type { FinancialProtocol } from './financial-intent'
 import { expenseImpactRoster, roomAccess } from './room-store'
@@ -167,10 +167,8 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
 
   try {
     const renew = request.method !== 'GET' || explicitReadActivity(request, url)
-    const session = await authenticatedSession(request, url, env, { renew })
-    if (!session) return apiError(401, 'session_required')
-    const mismatch = expectedGuestError(request, session.guestId)
-    if (mismatch) return mismatch
+    const session = await requireGuestSession(request, url, env, { renew })
+    if (session instanceof Response) return session
     const db = env.DB
     if (!validId(route.room)) return apiError(404, 'room_not_found')
     const protocol = request.method === 'POST' ? expenseCreateProtocol : financialProtocol
@@ -219,13 +217,10 @@ export async function handleExpense(request: Request, url: URL, route: ExpenseRo
     const expense = await expenses.readExpense(db, route.room, route.id, session)
     return expense ? reply({ expense: expenses.expenseRecoveryView(expense) }) : apiError(404, 'expense_not_found')
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
-    if (message.includes('room_not_found')) return apiError(404, 'room_not_found')
-    if (message.includes('expense_limit_reached')) return apiError(409, 'expense_limit_reached')
-    for (const code of ['beta_add_limit', 'beta_edit_limit', 'beta_finalized']) {
-      if (message.includes(code)) return apiError(409, code)
-    }
-    if (message.includes('invalid_expense_references')) return apiError(400, 'invalid_participants')
-    return apiError(500, 'expense_operation_failed')
+    const code = expenses.expenseWriteFailure(error)
+    if (code === 'room_not_found') return apiError(404, code)
+    if (code === 'invalid_participants') return apiError(400, code)
+    if (code === 'expense_operation_failed') return apiError(500, code)
+    return apiError(409, code)
   }
 }

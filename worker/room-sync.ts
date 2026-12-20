@@ -1,17 +1,17 @@
-import { isRoomSyncEvent, roomSyncCloseCodes, roomSyncGuestProtocolPrefix, roomSyncPong, roomSyncProtocol } from '../domain/room-sync'
+import { roomSyncCloseCodes, roomSyncPong, roomSyncProtocol } from '../domain/room-sync'
 import type { RoomSyncEvent } from '../domain/room-sync'
-import { authenticatedSession } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, isRecord, privateHeaders, readBody, requestGuard, validId } from './http-security'
+import { apiError, isRecord, privateHeaders, validId } from './http-security'
 import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from './room-sync-store'
 import type { AuthorizedRoomSubscriber } from './room-sync-store'
 
 const repairInterval = 60_000
 const guestConnectionLimit = 2
-const roomHeader = 'X-SplitParty-Room'
-const guestHeader = 'X-SplitParty-Guest'
-const sessionHeader = 'X-SplitParty-Session'
-const internalOrigin = 'https://room-sync.internal'
+export const roomHeader = 'X-SplitParty-Room'
+export const guestHeader = 'X-SplitParty-Guest'
+export const sessionHeader = 'X-SplitParty-Session'
+export const internalOrigin = 'https://room-sync.internal'
+
 type Checkpoint = { room: string; revision: number; failures: number }
 type Connection = { socket: WebSocket; identity: AuthorizedRoomSubscriber }
 
@@ -151,37 +151,41 @@ export class RoomSync implements DurableObject {
       if (url.pathname !== '/connect' || request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return apiError(400, 'invalid_sync_request')
       }
-      const guestId = request.headers.get(guestHeader)
-      const hash = request.headers.get(sessionHeader)
-      if (!validId(guestId) || !hash || !/^[a-f0-9]{64}$/.test(hash)) return apiError(400, 'invalid_sync_actor')
-      const snapshot = await getRoomSync(this.env.DB, room)
-      if (!snapshot) return this.rejectedSubscription('room')
-      const [actor] = await validateRoomSubscribers(this.env.DB, room, [{ guestId, hash }])
-      if (!actor) return this.rejectedSubscription('room')
-      if (this.connections().length) await this.reconcile(room)
-      // CLOSING sockets still consume a physical connection until the peer/runtime
-      // releases them. Keep the hard cap independent of client close cooperation.
-      const retained = this.ctx.getWebSockets().filter(socket => socket.readyState !== 3)
-      if (retained.length >= roomSubscriberLimit || retained.filter(socket => attachment(socket)?.guestId === guestId).length >= guestConnectionLimit) {
-        return this.rejectedSubscription('capacity')
-      }
-      if (actor.expiresAt * 1000 <= Date.now()) return this.rejectedSubscription('access')
-      const previous = await this.ctx.storage.get<Checkpoint>('checkpoint')
-      if (previous && previous.room !== room) return apiError(400, 'invalid_sync_room')
-      const [client, server] = Object.values(new WebSocketPair())
-      this.ctx.acceptWebSocket(server)
-      server.serializeAttachment(actor)
-      try {
-        emit(server, { type: 'ready', revision: snapshot.revision })
-        // A new client always resyncs after ready. Do not advance older clients' checkpoint here.
-        if (!previous) await this.ctx.storage.put('checkpoint', { room, revision: snapshot.revision, failures: 0 } satisfies Checkpoint)
-        await this.schedule(Math.min(Date.now() + repairInterval, snapshot.expiresAt * 1000, actor.expiresAt * 1000))
-        return new Response(null, { status: 101, webSocket: client, headers: { ...privateHeaders, 'Sec-WebSocket-Protocol': roomSyncProtocol } })
-      } catch (error) {
-        closeConnection(server, roomSyncCloseCodes.retry, 'reconnect')
-        throw error
-      }
+      return this.subscribe(request, room)
     })
+  }
+
+  private async subscribe(request: Request, room: string) {
+    const guestId = request.headers.get(guestHeader)
+    const hash = request.headers.get(sessionHeader)
+    if (!validId(guestId) || !hash || !/^[a-f0-9]{64}$/.test(hash)) return apiError(400, 'invalid_sync_actor')
+    const snapshot = await getRoomSync(this.env.DB, room)
+    if (!snapshot) return this.rejectedSubscription('room')
+    const [actor] = await validateRoomSubscribers(this.env.DB, room, [{ guestId, hash }])
+    if (!actor) return this.rejectedSubscription('room')
+    if (this.connections().length) await this.reconcile(room)
+    // CLOSING sockets still consume a physical connection until the peer/runtime
+    // releases them. Keep the hard cap independent of client close cooperation.
+    const retained = this.ctx.getWebSockets().filter(socket => socket.readyState !== 3)
+    if (retained.length >= roomSubscriberLimit || retained.filter(socket => attachment(socket)?.guestId === guestId).length >= guestConnectionLimit) {
+      return this.rejectedSubscription('capacity')
+    }
+    if (actor.expiresAt * 1000 <= Date.now()) return this.rejectedSubscription('access')
+    const previous = await this.ctx.storage.get<Checkpoint>('checkpoint')
+    if (previous && previous.room !== room) return apiError(400, 'invalid_sync_room')
+    const [client, server] = Object.values(new WebSocketPair())
+    this.ctx.acceptWebSocket(server)
+    server.serializeAttachment(actor)
+    try {
+      emit(server, { type: 'ready', revision: snapshot.revision })
+      // A new client always resyncs after ready. Do not advance older clients' checkpoint here.
+      if (!previous) await this.ctx.storage.put('checkpoint', { room, revision: snapshot.revision, failures: 0 } satisfies Checkpoint)
+      await this.schedule(Math.min(Date.now() + repairInterval, snapshot.expiresAt * 1000, actor.expiresAt * 1000))
+      return new Response(null, { status: 101, webSocket: client, headers: { ...privateHeaders, 'Sec-WebSocket-Protocol': roomSyncProtocol } })
+    } catch (error) {
+      closeConnection(server, roomSyncCloseCodes.retry, 'reconnect')
+      throw error
+    }
   }
 
   alarm(): Promise<void> {
@@ -227,71 +231,4 @@ export class RoomSync implements DurableObject {
     closeConnection(socket, roomSyncCloseCodes.retry, 'reconnect')
     return this.serial(async () => { await this.clearIfEmpty() })
   }
-}
-
-export function roomSyncRoute(path: string): string | undefined {
-  return path.match(/^\/api\/rooms\/([^/]+)\/live$/)?.[1]
-}
-
-export async function handleRoomSync(request: Request, url: URL, room: string, env?: WorkerEnv) {
-  const rejected = requestGuard(request, url, 'GET', env?.ALLOW_LOCAL_HTTP)
-  if (rejected) return rejected
-  if (request.headers.get('Origin') !== url.origin) return apiError(403, 'invalid_origin')
-  if (url.search || !(await readBody(request, 0))) return apiError(400, 'invalid_sync_request')
-  if (!validId(room)) return apiError(404, 'room_not_found')
-  if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return apiError(426, 'websocket_required', { Upgrade: 'websocket' })
-  const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map(value => value.trim()) ?? []
-  const guestProtocols = protocols.filter(value => value.startsWith(roomSyncGuestProtocolPrefix))
-  const expectedGuest = guestProtocols[0]?.slice(roomSyncGuestProtocolPrefix.length)
-  if (protocols.length !== 2 || !protocols.includes(roomSyncProtocol) || guestProtocols.length !== 1 || !validId(expectedGuest)) {
-    return apiError(400, 'invalid_sync_protocol')
-  }
-  if (!env?.DB || !env.ROOM_SYNC) return apiError(503, 'sync_unavailable')
-  try {
-    const actor = await authenticatedSession(request, url, env, { renew: false })
-    if (!actor) return apiError(401, 'session_required')
-    if (actor.guestId !== expectedGuest) return apiError(409, 'identity_changed')
-    // Only server-resolved identities enter the DO. Never forward user-supplied internal headers.
-    const headers = { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': roomSyncProtocol,
-      [roomHeader]: room, [guestHeader]: actor.guestId, [sessionHeader]: actor.hash }
-    const response = await env.ROOM_SYNC.get(env.ROOM_SYNC.idFromName(room)).fetch(new Request(`${internalOrigin}/connect`, { headers }))
-    if (response.status !== 409) return response
-    const event: unknown = await response.json()
-    if (!isRoomSyncEvent(event) || event.type !== 'unavailable') return apiError(503, 'sync_unavailable')
-    const [client, server] = Object.values(new WebSocketPair())
-    server.accept()
-    server.send(JSON.stringify(event))
-    server.close(roomSyncCloseCodes[event.reason], event.reason)
-    return new Response(null, { status: 101, webSocket: client, headers: { ...privateHeaders, 'Sec-WebSocket-Protocol': roomSyncProtocol } })
-  } catch { return apiError(503, 'sync_unavailable') }
-}
-
-export type NotificationContext = Pick<ExecutionContext, 'waitUntil'>
-
-// Only settlement writes still identify their target from the request path.
-export async function notifyRoomAfterResponse(request: Request, response: Response, env?: WorkerEnv, ctx?: NotificationContext) {
-  if (!env?.ROOM_SYNC || !response.ok || request.method === 'GET' || request.method === 'HEAD') return response
-  const path = new URL(request.url).pathname
-  const room = path.match(/^\/api\/rooms\/([^/]+)\/settlements$/)?.[1]
-  if (validId(room)) await notifyRoom(room, env, ctx)
-  return response
-}
-
-/** Notification failure is independent of the committed HTTP result. A room alarm repairs missed signals. */
-export async function notifyRoom(room: string, env?: WorkerEnv, ctx?: NotificationContext) {
-  const namespace = env?.ROOM_SYNC
-  if (!namespace) return
-  const notify = (async () => {
-    const result = await namespace.get(namespace.idFromName(room)).fetch(new Request(`${internalOrigin}/notify`, {
-      method: 'POST', headers: { [roomHeader]: room },
-    }))
-    if (!result.ok) throw new Error('Notification refused')
-  })().catch(() => {
-    // No IDs, financial data or credentials in infrastructure diagnostics.
-    console.warn('Room sync notification deferred to repair')
-  })
-  try {
-    if (ctx) ctx.waitUntil(notify)
-    else await notify
-  } catch { /* A disposed execution context also cannot change the committed response. */ }
 }

@@ -1,6 +1,6 @@
-import { authenticatedSession, explicitReadActivity } from './session-auth'
+import { requireGuestSession, explicitReadActivity } from './session-auth'
 import type { WorkerEnv } from './environment'
-import { apiError, expectedGuestError, financialProtocolError, financialReply, requestGuard, validId } from './http-security'
+import { apiError, financialProtocolError, financialReply, requestGuard, validId } from './http-security'
 import { readCalculation } from './calculation-store'
 
 export function calculationRoute(path: string) {
@@ -15,9 +15,9 @@ export async function handleCalculation(request: Request, url: URL, route: RegEx
   if (!env?.DB) return apiError(503,'identity_unavailable')
   try {
     if (!validId(room) || url.pathname !== '/api/rooms/' + room + '/calculations') return apiError(404,'room_not_found')
-    const session = await authenticatedSession(request, url, env, { renew: explicitReadActivity(request, url) })
-    if (!session) return apiError(401,'session_required')
-    const mismatch=expectedGuestError(request,session.guestId) ?? financialProtocolError(request)
+    const session = await requireGuestSession(request, url, env, { renew: explicitReadActivity(request, url) })
+    if (session instanceof Response) return session
+    const mismatch = financialProtocolError(request)
     if (mismatch) return mismatch
     const snapshot=await readCalculation(env.DB,room,session,url.searchParams.get('knownCalculation'))
     return snapshot ? financialReply(snapshot) : apiError(404,'room_not_found')

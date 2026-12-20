@@ -22,7 +22,7 @@ import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
 import type { CreateRoomInput } from '../../worker/rooms/create-room.store'
 import { finalizeRound } from '../../worker/settlement-store'
-import type { NotificationContext } from '../../worker/room-sync'
+import type { NotificationContext } from '../../worker/room-sync-http'
 import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../../worker/room-sync-store'
 
 // Exercise the production SQL and complete migration chain. The adapter only
@@ -332,7 +332,7 @@ it('publishes one final revision for fifty expenses and still publishes a late p
   expect(f.revision()).toBe(before)
   const balances = calculateRoundBalances(f.input.consumerIds,
     Array.from({ length: 50 }, () => ({ ...f.input, allocationPolicy: newAllocationPolicy })))
-  const saved = await finalizeRound(f.db, f.room.id, f.owner, f.room.participant_id, selection, balances, f.intent())
+  const saved = await finalizeRound(f.db, { ...f.ownerExpenseScope(), selection, balances })
   expect(saved.expense_count).toBe(50)
   expect(f.revision()).toBe(before + 1)
   expect(f.sqlite.prepare('SELECT count(*) AS n FROM expenses WHERE settlement_round_id IS NOT NULL').get()?.n).toBe(50)
@@ -356,8 +356,10 @@ it('closes the name-conflict offer when the room finalizes before its follow-up 
   const conflict = () => invitationNameConflict(f.db, f.invitation, f.outsider, 'reserved')
   expect(await conflict()).toMatchObject({ display_name: 'Reserved', unclaimed_id: free!.id, visible: 1 })
   const expense = await f.addExpense()
-  await finalizeRound(f.db, f.room.id, f.owner, f.room.participant_id, [{ expenseId: expense.id, expectedRevision: 1 }],
-    calculateRoundBalances(f.input.consumerIds, [{ ...f.input, allocationPolicy: newAllocationPolicy }]), f.intent())
+  await finalizeRound(f.db, {
+    ...f.ownerExpenseScope(), selection: [{ expenseId: expense.id, expectedRevision: 1 }],
+    balances: calculateRoundBalances(f.input.consumerIds, [{ ...f.input, allocationPolicy: newAllocationPolicy }]),
+  })
   expect(await conflict()).toEqual({ finalized: true })
 })
 
@@ -485,12 +487,14 @@ it.each(['roomId', 'token', 'code'] as const)('restores once through %s and char
 })
 
 it('notifies only the claimed room and only on first profile invitation redemption', async () => {
-  const { db, room, owner, now, input, addExpense, intent, later } = fixture
+  const { db, room, owner, now, input, addExpense, ownerExpenseScope, later } = fixture
   const { roomSync, idFromName, notify } = notificationFixture()
   const free = await addUnclaimed(db, room.id, owner, { display: 'Reserved', normalized: 'reserved' }, now, 0)
   const expense = await addExpense()
-  await finalizeRound(db, room.id, owner, room.participant_id, [{ expenseId: expense.id, expectedRevision: 1 }],
-    calculateRoundBalances(input.consumerIds, [{ ...input, allocationPolicy: newAllocationPolicy }]), intent())
+  await finalizeRound(db, {
+    ...ownerExpenseScope(), selection: [{ expenseId: expense.id, expectedRevision: 1 }],
+    balances: calculateRoundBalances(input.consumerIds, [{ ...input, allocationPolicy: newAllocationPolicy }]),
+  })
 
   const issued = await editRoom('profile-invitation', { participantId: free!.id }, roomSync)
   expect(issued.status).toBe(201)
@@ -1117,7 +1121,7 @@ it('replays a settled purchase in a closed room but refuses the same purchase wi
   const { expense } = await created.json<{ expense: { id: string, revision: number } }>()
   const selection = [{ expenseId: expense.id, expectedRevision: expense.revision }]
   const balances = calculateRoundBalances(f.input.consumerIds, [{ ...f.input, allocationPolicy: newAllocationPolicy }])
-  const round = await finalizeRound(f.db, f.room.id, f.owner, f.room.participant_id, selection, balances, f.intent())
+  const round = await finalizeRound(f.db, { ...f.ownerExpenseScope(), selection, balances })
   f.sqlite.prepare('UPDATE rooms SET closed_at=unixepoch() WHERE id=?').run(f.room.id)
   const revision = f.revision()
 

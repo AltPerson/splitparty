@@ -156,3 +156,13 @@ export async function changeExpense(db: D1Database, change: ChangeExpenseInput):
   if (unchanged) return { kind: 'unchanged', expense: current }
   return { kind: 'rejected', current }
 }
+
+// D1 can report several overlapping trigger failures. Keep the public precedence.
+export function expenseWriteFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  for (const code of ['room_not_found', 'expense_limit_reached', 'beta_add_limit', 'beta_edit_limit', 'beta_finalized'] as const) {
+    if (message.includes(code)) return code
+  }
+  if (message.includes('invalid_expense_references')) return 'invalid_participants'
+  return 'expense_operation_failed'
+}
