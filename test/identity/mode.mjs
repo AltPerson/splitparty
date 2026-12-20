@@ -23,6 +23,13 @@ export function identityMode(args, benchmarkPort) {
   const allowed = new Set([selector])
   if (mode !== '--legacy-upgrade-only') allowed.add('--direct')
   if (mode === '--budget-output') {
+    if (args.includes('--probe-freshness')) {
+      assert.ok(args.includes('--paired-refresh'), '--probe-freshness requires --paired-refresh')
+    }
+    if (args.includes('--small-fixtures')) {
+      assert.ok(!args.includes('--selection-sizes') && !args.includes('--all-fixtures'),
+        '--small-fixtures conflicts with --selection-sizes and --all-fixtures')
+    }
     for (const flag of budgetFlags) allowed.add(flag)
     for (const cadence of ['burst', 'paused', 'split']) allowed.add('--cadence=' + cadence)
   }

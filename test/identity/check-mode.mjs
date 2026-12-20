@@ -21,3 +21,13 @@ test('validates a benchmark port before starting its fixture', () => {
   for (const port of ['0', '65536', 'abc', '1.5']) assert.throws(() => identityMode(['--reference-output=x'], port))
   assert.equal(identityMode(['--reference-output=x', '--baseline'], '8845').mode, '--reference-output')
 })
+
+test('rejects orphan freshness probes and conflicting budget fixture selectors', () => {
+  const budget = ['--budget-output=x']
+  assert.throws(() => identityMode([...budget, '--probe-freshness']), /requires --paired-refresh/)
+  assert.equal(identityMode([...budget, '--probe-freshness', '--paired-refresh']).mode, '--budget-output')
+  for (const other of ['--selection-sizes', '--all-fixtures']) {
+    assert.throws(() => identityMode([...budget, '--small-fixtures', other]), /--small-fixtures/)
+  }
+  assert.equal(identityMode([...budget, '--small-fixtures', '--coordinated']).mode, '--budget-output')
+})
