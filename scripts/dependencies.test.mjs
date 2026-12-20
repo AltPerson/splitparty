@@ -56,10 +56,20 @@ function cyclicEdges(graph) {
   return result
 }
 
-// Room entry points are composed in live-routes. Workflow internals stay in their folder.
-const roomEntries = new Set([
+// Composition modules wire screens together. Other features use only the public entries below.
+const routeEntries = new Set([
+  'src/rooms/LandingRooms.tsx', 'src/rooms/RealRoom.tsx', 'src/rooms/RoomDeletion.tsx', 'src/rooms/memberships.ts',
   'src/rooms/create/CreateRoom.tsx', 'src/rooms/create/RoomCreationLimits.tsx', 'src/rooms/create/use-creation-limits.ts',
   'src/rooms/join/JoinEntry.tsx', 'src/rooms/join/LinkEntry.tsx',
+  'src/expenses/LiveCalculations.tsx', 'src/recovery/RecoveryPrompt.tsx',
+])
+const expenseEntries = new Set([
+  'src/expenses/Expenses.tsx', 'src/expenses/LiveCalculations.tsx', 'src/expenses/LiveExpenseEditor.tsx',
+  'src/expenses/LiveSettlements.tsx', 'src/expenses/read-while-online.ts',
+])
+const publicEntries = new Set([
+  'src/recovery/RecoveryDialog.tsx', 'src/realtime/use-room-sync.tsx',
+  'src/notifications/NotificationProvider.tsx', 'src/notifications/notification-events.ts', 'src/notifications/notification-dialog.ts',
 ])
 const sharedUI = new Set(['src/ui.tsx', 'src/notifications/notification-dialog.ts', 'src/participant-label.ts', 'src/room-currency.tsx'])
 
@@ -67,12 +77,13 @@ function clientImportAllowed(from, to) {
   if (/^src\/(App|demo|main)\./.test(to)) return false
   if (to === 'src/live-routes.tsx') return from === 'src/main.tsx'
   if (sharedUI.has(from)) return sharedUI.has(to) || to === 'src/language.tsx'
-  if (from.startsWith('src/rooms/') && to.startsWith('src/expenses/')) return to.startsWith('src/expenses/api/')
-  if (from.startsWith('src/expenses/') && to.startsWith('src/rooms/')) return to.startsWith('src/rooms/api/')
+  if (from === 'src/live-routes.tsx' && routeEntries.has(to)) return true
+  if (from === 'src/live-expenses.tsx' && expenseEntries.has(to)) return true
   const workflow = to.match(/^src\/rooms\/(join|create|overview)\//)
-  if (!workflow || from.startsWith(workflow[0])) return true
-  if (workflow[1] === 'overview') return from === 'src/rooms/RealRoom.tsx'
-  return from === 'src/live-routes.tsx' && roomEntries.has(to)
+  if (workflow) return from.startsWith(workflow[0]) || (workflow[1] === 'overview' && from === 'src/rooms/RealRoom.tsx')
+  const feature = to.match(/^src\/(rooms|expenses|recovery|realtime|notifications)\//)
+  if (!feature || from.startsWith(feature[0])) return true
+  return /^src\/(rooms|expenses)\/api\//.test(to) || publicEntries.has(to)
 }
 
 function crossedBoundaries(graph) {
@@ -134,6 +145,42 @@ it('limits client imports across composition, sibling workflows and shared UI', 
   expect(clientImportAllowed(from, 'src/expenses/editor.ts')).toBe(false)
   expect(clientImportAllowed(from, 'src/expenses/api/create-expense.ts')).toBe(true)
   expect(clientImportAllowed('src/expenses/editor.ts', 'src/rooms/RoomPeople.tsx')).toBe(false)
+})
+
+it('allows public feature entries but keeps hooks and state private across client features', () => {
+  const sources = [
+    ['src/recovery/RecoveryPrompt.tsx', `
+      import '../notifications/notification-dialog'
+      import '../expenses/use-purchase-attempt'
+    `],
+    ['src/expenses/LiveExpenseEditor.tsx', `
+      import '../notifications/NotificationProvider'
+      const load = () => import('../recovery/use-access-options')
+    `],
+    ['src/realtime/use-room-sync.tsx', `
+      import '../rooms/api/free-profiles'
+      export type * from '../recovery/recovery-session-status'
+    `],
+    ['src/rooms/RealRoom.tsx', `
+      import '../recovery/RecoveryDialog'
+      import '../realtime/use-room-sync'
+      import '../realtime/room-sync'
+    `],
+    ['src/live-expenses.tsx', `
+      import './expenses/LiveExpenseEditor'
+      import './expenses/use-purchase-attempt'
+    `],
+  ]
+  const graph = new Map(sources.map(([from, source]) => [from, importsOf(resolve(root, from), source)]))
+  // A missing positive fixture must not pass just because the resolver omitted it.
+  expect([...graph.values()].flat()).toHaveLength(11)
+  expect(crossedBoundaries(graph)).toEqual([
+    'src/recovery/RecoveryPrompt.tsx → src/expenses/use-purchase-attempt.ts',
+    'src/expenses/LiveExpenseEditor.tsx → src/recovery/use-access-options.ts',
+    'src/realtime/use-room-sync.tsx → src/recovery/recovery-session-status.ts',
+    'src/rooms/RealRoom.tsx → src/realtime/room-sync.ts',
+    'src/live-expenses.tsx → src/expenses/use-purchase-attempt.ts',
+  ])
 })
 
 it('checks Vite requests and imports from .mts and .cts files during production discovery', () => {

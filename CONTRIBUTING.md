@@ -123,6 +123,8 @@ Keep the client in `src/`, the Worker in `worker/` and pure shared rules in `dom
 
 Room and expense modules import each other only through [room requests](src/rooms/api) or [expense requests](src/expenses/api). [LiveExpenses](src/live-expenses.tsx) connects the room screen to expense controls. [Purchase attempts](src/expense-attempt.ts) stay available to both the editor and the room flows that clear them on access loss or deletion.
 
+[LiveRoutes](src/live-routes.tsx) and LiveExpenses compose specific screens. Other features can use [RecoveryDialog](src/recovery/RecoveryDialog.tsx), [useRoomSync](src/realtime/use-room-sync.tsx), the notification provider, [events](src/notifications/notification-events.ts) and dialog registration. Keep the transfer hooks, socket controller and editor hooks private even from root modules. When exposing a new entry, update the allowed imports and test both its caller and a private alternative.
+
 [Dependency tests](scripts/dependencies.test.mjs) check relative TypeScript imports, re-exports and literal dynamic imports. Keep the runtime graph acyclic. [Notifications](src/notifications/NotificationProvider.tsx) imports `Icon` from [ui](src/ui.tsx). In the other direction, `Sheet` uses [useNotificationDialog](src/notifications/notification-dialog.ts) to register its slot with the provider through context and unregister it on close. It never imports the provider.
 
 [Participant labels](src/participant-label.ts), [counts](src/participant-count.ts) and [currency formatting](src/room-currency.tsx) take live data. Browser fixtures live in [the test harness](test/visual/room-fixture.mjs).
