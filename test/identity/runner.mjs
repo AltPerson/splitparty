@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { URL } from 'node:url'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import console from 'node:console'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -90,6 +91,16 @@ export function wrangler(args, { port, capture = false } = {}) {
     })])
     assert.equal(info.ip, '127.0.0.1')
     assert.equal(info.port, port, 'Worker bound an unexpected port')
+    if (windows) {
+      // Two workerd processes can both announce the same TCP port on Windows.
+      // Check the listener table before sending any requests. Do not depend on localized state names.
+      const { stdout } = await promisify(execFile)('netstat.exe', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 5000 })
+      const listeners = stdout.split('\n').filter(line => {
+        const [, local, remote] = line.trim().split(/\s+/)
+        return (local === '127.0.0.1:' + port || local === '0.0.0.0:' + port) && remote === '0.0.0.0:0'
+      })
+      assert.equal(listeners.length, 1, 'Expected one exclusive Worker listener on port ' + port)
+    }
   }
 
   async function stop() {

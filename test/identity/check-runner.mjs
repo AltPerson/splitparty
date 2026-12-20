@@ -64,7 +64,7 @@ async function withWorker(port, run) {
 
 async function expectOccupied(port) {
   await assert.rejects(withWorker(port, () => assert.fail('Second Worker took a foreign port')), error => {
-    assert.match(error.cause?.message ?? '', /exited before binding|unexpected port/)
+    assert.match(error.cause?.message ?? '', /exited before binding|unexpected port|Expected one exclusive Worker listener/)
     return true
   })
 }
