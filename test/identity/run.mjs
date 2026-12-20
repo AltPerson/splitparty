@@ -23,8 +23,14 @@ import { testCalculator } from './calculator.mjs'
 const { mode, output } = identityMode(process.argv.slice(2), process.env.SPLITPARTY_BENCHMARK_PORT)
 const interrupted = new globalThis.AbortController()
 const { signal: stopSignal } = interrupted
+let firstSignal
 for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(name, () => interrupted.abort(Error('Interrupted by ' + name)))
+  process.on(name, () => {
+    if (firstSignal) return
+    const current = stopSignal.aborted ? 'identity teardown' : 'identity ' + mode
+    firstSignal = Error('Interrupted by ' + name + ' during ' + current)
+    interrupted.abort(firstSignal)
+  })
 }
 console.log('Identity mode', mode, process.argv.includes('--direct') ? 'direct' : 'Wrangler')
 const storage = await mkdtemp(join(tmpdir(), 'splitparty-identity-'))
@@ -657,12 +663,29 @@ async function execute() {
   }
 }
 
+async function teardown() {
+  // Stop pending work, but never race a signal against resource release.
+  interrupted.abort()
+  await stop()
+  const forced = await directRuntime?.dispose()
+  await rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+  if (forced) throw Error('Forced shutdown of stalled direct workerd')
+}
+
 await withCleanup(
   () => phase('identity ' + mode, output ? 3600_000 : 180_000, execute, stopSignal),
-  () => phase('identity teardown', 20_000, async () => {
-    interrupted.abort()
-    await stop()
-    await directRuntime?.dispose()
-    await rm(storage, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
-  }),
+  async () => {
+    // During execution the signal is already reported by phase(). A later
+    // signal must survive teardown's own abort, including simultaneous faults.
+    const executionSignal = firstSignal
+    try {
+      await phase('identity teardown', 20_000, teardown)
+    } catch (error) {
+      if (firstSignal !== executionSignal) {
+        throw new AggregateError([firstSignal, error], 'Interrupted during cleanup', { cause: error })
+      }
+      throw error
+    }
+    if (firstSignal !== executionSignal) throw firstSignal
+  },
 )

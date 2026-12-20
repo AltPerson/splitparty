@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
-import { killBrowserTree } from './ownership.mjs'
+import { killBrowserTree } from '../ownership.mjs'
 import { observeBrowser } from './browser-runner.mjs'
 import { require, runRealtime } from './runtime.mjs'
 

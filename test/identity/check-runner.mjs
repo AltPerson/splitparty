@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -95,6 +96,7 @@ test('a foreign listener receives no requests and a second runner cannot replace
 async function interruptRunner(storage, preload, ...args) {
   const runner = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
     'test/identity/run.mjs', ...args], {
+    timeout: 45_000, killSignal: 'SIGKILL', detached: process.platform !== 'win32',
     env: { ...process.env, TMP: storage, TEMP: storage, TMPDIR: storage }, windowsHide: true,
   })
   let log = ''
@@ -104,6 +106,11 @@ async function interruptRunner(storage, preload, ...args) {
     runner.once('error', reject)
     runner.once('close', resolve)
   })
+  if (process.platform !== 'win32') {
+    // A regression must not strand a stopped grandchild when the watchdog kills the runner.
+    assert.throws(() => process.kill(-runner.pid, 'SIGKILL'), { code: 'ESRCH' },
+      'Identity runner left a process group behind')
+  }
   assert.equal(code, 1, log)
   return log
 }
@@ -161,6 +168,71 @@ for (const point of ['first SQLite', 'readiness', 'setup migrations apply']) {
     }
   })
 }
+
+for (const name of ['SIGTERM', 'SIGINT']) {
+  test(name + ' during direct teardown fails after cleanup', async () => {
+    const storage = await mkdtemp(join(tmpdir(), 'splitparty-teardown-'))
+    const preload = `
+      import { createRequire } from 'node:module'
+      const { Miniflare } = createRequire(process.cwd() + '/package.json')('miniflare')
+      const dispose = Miniflare.prototype.dispose
+      Miniflare.prototype.dispose = async function () {
+        if (process.platform === 'win32') process.emit('${name}')
+        else process.kill(process.pid, '${name}')
+        await dispose.call(this)
+        console.log('finished dispose')
+      }
+    `
+    try {
+      const log = await interruptRunner(storage, preload, '--direct', '--calculator-only')
+      assert.match(log, /PASS identity --calculator-only/)
+      assert.match(log, new RegExp('Interrupted by ' + name + ' during identity teardown'))
+      assert.equal(log.match(/finished dispose/g)?.length, 1)
+      assert.deepEqual(await readdir(storage), [])
+    } finally {
+      await rm(storage, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+}
+
+test('SIGTERM during a stopped direct workerd restart releases only the owned child', {
+  skip: process.platform === 'win32' && 'SIGSTOP requires POSIX',
+}, async () => {
+  const { default: workerd } = createRequire(import.meta.url)('workerd')
+  const storage = await mkdtemp(join(tmpdir(), 'splitparty-restart-'))
+  // This unrelated workerd waits on stdin while the runner replaces its own.
+  const control = spawn(workerd, ['serve', '--binary', '-'])
+  const closed = new Promise(resolve => control.once('close', resolve))
+  const preload = `
+    import { channel } from 'node:diagnostics_channel'
+    let count = 0
+    channel('child_process').subscribe(({ process: child }) => {
+      child.once('spawn', () => {
+        if (!child.spawnfile.endsWith('/workerd') || !child.spawnargs.includes('serve')) return
+        if (++count !== 2) return
+        child.kill('SIGSTOP')
+        console.log('stopped restart', child.pid)
+        process.kill(process.pid, 'SIGTERM')
+      })
+    })
+  `
+  try {
+    const log = await interruptRunner(storage, preload, '--direct')
+    assert.match(log, /PASS setup migrations list[\s\S]*stopped restart/)
+    assert.match(log, /Interrupted by SIGTERM/)
+    assert.match(log, /Interrupted during readiness/)
+    assert.match(log, /Forced shutdown of stalled direct workerd/)
+    assert.doesNotMatch(log, /PASS readiness|deadline exceeded/)
+    const pid = Number(log.match(/stopped restart (\d+)/)[1])
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+    assert.equal(process.kill(control.pid, 0), true)
+    assert.deepEqual(await readdir(storage), [])
+  } finally {
+    control.kill('SIGKILL')
+    await closed
+    await rm(storage, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
 
 for (const fault of ['SIGTERM', 'deadline']) {
   test('legacy setup stops on ' + fault + ' before the second command or readiness', async () => {

@@ -52,9 +52,10 @@ export function trackLaunches() {
   listening.subscribe(observeServer)
   return {
     run: task => launch.run(children, task),
-    async stopRemaining() {
+    async stopRemaining({ childrenOnly = false } = {}) {
       const stops = [...children.values()].map(stop => stop())
-      for (const server of servers) {
+      // A pending Miniflare.dispose() still owns its loopback server during workerd escalation.
+      for (const server of childrenOnly ? [] : servers) {
         if (!server.listening) continue
         stops.push(new Promise((resolve, reject) => {
           server.close(error => error ? reject(error) : resolve())
@@ -63,7 +64,7 @@ export function trackLaunches() {
       }
       const results = await Promise.allSettled(stops)
       const errors = results.filter(result => result.status === 'rejected').map(result => result.reason)
-      if (errors.length) throw new AggregateError(errors, 'Failed to release owned realtime resources')
+      if (errors.length) throw new AggregateError(errors, 'Failed to release owned test resources')
     },
     unsubscribe() {
       spawned.unsubscribe(observeChild)

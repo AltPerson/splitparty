@@ -1,7 +1,7 @@
 // Real local workerd/D1/SQLite Durable Objects. The loopback proxy is test infrastructure.
 import { expenseCreateProtocol, financialProtocol, financialProtocolHeader } from '../../domain/financial-protocol.ts'
 import { createMiniflare } from '../miniflare.mjs'
-import { trackLaunches } from './ownership.mjs'
+import { trackLaunches } from '../ownership.mjs'
 import { isRoomSyncEvent, roomSyncPong } from '../../domain/room-sync.ts'
 import process from 'node:process'
 import console from 'node:console'

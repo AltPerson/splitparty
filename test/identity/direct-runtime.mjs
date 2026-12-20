@@ -6,6 +6,9 @@ import { request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { trackLaunches } from '../ownership.mjs'
+import { withCleanup } from './runner.mjs'
 import { createMiniflare } from '../miniflare.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -39,7 +42,14 @@ export async function createDirectRuntime(storage, signal) {
     }],
   })
   signal?.throwIfAborted()
-  const mf = signal ? createMiniflare(Miniflare, options()) : new Miniflare(options())
+  const owned = trackLaunches()
+  let mf
+  try {
+    mf = owned.run(() => signal ? createMiniflare(Miniflare, options()) : new Miniflare(options()))
+  } catch (error) {
+    owned.unsubscribe()
+    throw error
+  }
   const database = () => mf.getD1Database('DB', config.name)
   let appliedOnce = false
 
@@ -75,7 +85,8 @@ export async function createDirectRuntime(storage, signal) {
     },
     async start(vars) {
       // Same persistence root and binding identities keep D1 across protocol/var restarts.
-      await mf.setOptions(options(vars))
+      signal?.throwIfAborted()
+      await owned.run(() => mf.setOptions(options(vars)))
     },
     async dispatchFetch(url, init) {
       if ((init.method !== 'GET' && init.method !== 'HEAD') || init.body === undefined) {
@@ -102,6 +113,21 @@ export async function createDirectRuntime(storage, signal) {
         request.end(init.body)
       })
     },
-    dispose: () => mf.dispose(),
+    dispose() {
+      return withCleanup(async () => {
+        // setOptions may be waiting on a stopped replacement workerd. Free it
+        // before the outer teardown deadline, then await the same disposal.
+        const disposed = mf.dispose()
+        const forced = await Promise.race([disposed.then(() => false), delay(5000, true, { ref: false })])
+        if (forced) {
+          await owned.stopRemaining({ childrenOnly: true })
+          await disposed
+        }
+        return forced
+      }, () => {
+        owned.unsubscribe()
+        return owned.stopRemaining()
+      })
+    },
   }
 }
