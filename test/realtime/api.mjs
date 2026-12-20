@@ -35,7 +35,8 @@ async function call(path, { actor, method = 'GET', data, status = 200, code, hea
   assert.ok([status].flat().includes(response.status), `${method} ${path.split('/').at(-1)}: ${response.status} ${text.slice(0,150)}`)
   const body = text ? JSON.parse(text) : null
   if (code) assert.equal(body?.error?.code, code)
-  return { body, status: response.status, cookie: response.headers.get('Set-Cookie')?.split(';')[0] }
+  const meter = JSON.parse(response.headers.get('X-Test-Realtime') ?? 'null')
+  return { body, meter, status: response.status, cookie: response.headers.get('Set-Cookie')?.split(';')[0] }
 }
 
 async function actor() {
@@ -210,8 +211,23 @@ async function fiveRoomCost() {
   checks.push({ name: 'Five rooms with 15 simultaneous subscriptions each', result: 'PASS' })
 }
 
+async function checkSnapshotCosts(room) {
+  const samples = []
+  for (const options of ['', '&personal=1', '&pairedHistory=1', '&pairedHistory=1&personal=1']) {
+    const { meter } = await call(room.path + '/expenses?include=active' + options, { actor: room.owner })
+    assert.equal(meter.covered, meter.attempts)
+    assert.ok(meter.attempts >= 3)
+    assert.equal(meter.writes, 0)
+    samples.push(meter)
+  }
+  // Each request includes the same session check outside the snapshot batch.
+  assert.deepEqual(samples.map(sample => sample.attempts - samples[0].attempts), [0, 1, 2, 3])
+  report.activeSnapshots = samples
+}
+
 async function fullAcceptance() {
   const main = await room('Realtime acceptance')
+  await checkSnapshotCosts(main)
   const member = await join(main)
   const pair = [await opened(main, main.owner), await opened(main, member)]
   await join(main)

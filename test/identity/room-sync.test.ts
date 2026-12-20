@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
-import { changeExpense, readExpenseChange } from '../../worker/expense-store'
+import { activeExpenseSnapshot, changeExpense, readExpenseChange } from '../../worker/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
 import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/rooms/join-room.store'
@@ -750,13 +750,34 @@ it('backfills a retained edited and deleted expense on upgrade', async () => {
 it('keeps existing room expenses in UAH and rejects changing the room currency', async () => {
   const f = await makeFixture(37)
   try {
-    const expense = await f.legacyExpense()
-    expect(expense?.amount).toBe(f.input.amount)
+    const { id } = f.legacyExpense()
+    const amount = () => f.sqlite.prepare('SELECT amount FROM expenses WHERE id=?').get(id)
+    expect(amount()).toMatchObject({ amount: f.input.amount })
     f.sqlite.exec(readFileSync('migrations/0038_room_currency.sql', 'utf8'))
     expect(f.sqlite.prepare('SELECT currency FROM rooms WHERE id=?').get(f.room.id)).toMatchObject({ currency: 'UAH' })
     expect(() => f.sqlite.prepare("UPDATE rooms SET currency='EUR' WHERE id=?").run(f.room.id)).toThrow(/room_currency_immutable/)
-    expect(f.sqlite.prepare('SELECT amount FROM expenses WHERE id=?').get(expense!.id)).toMatchObject({ amount: f.input.amount })
+    expect(amount()).toMatchObject({ amount: f.input.amount })
   } finally { f.sqlite.close() }
+})
+
+it.each([
+  { statements: 3, history: false, personal: false },
+  { statements: 4, history: false, personal: true },
+  { statements: 5, history: true, personal: false },
+  { statements: 6, history: true, personal: true },
+])('reads an active snapshot in one $statements-statement transaction', async ({ statements, history, personal }) => {
+  const f = fixture
+  const item = await f.addExpense()
+  const batch = vi.spyOn(f.db, 'batch')
+  try {
+    const result = await activeExpenseSnapshot(f.db, f.room.id, f.memberSession, history ? 0 : undefined, history, personal ? null : undefined)
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(batch.mock.calls[0][0]).toHaveLength(statements)
+    expect(result).toMatchObject({ finalizedCount: 0, expenses: [{ id: item.id }] })
+    expect(result?.personal !== undefined).toBe(personal)
+    expect(result?.rounds).toBe(history ? null : undefined)
+    expect(result?.finalized).toBe(history ? null : undefined)
+  } finally { batch.mockRestore() }
 })
 
 it('restricts single-step expense reuse to the authorized current viewer and a complete roster', async () => {
