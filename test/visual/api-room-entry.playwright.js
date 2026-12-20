@@ -129,6 +129,26 @@ async (page) => {
 
     await checkInvitationRefresh(owner, dialog, base + roomApi + '/invitation', link)
 
+    // Both write failures refresh successfully. Only the 404 then retires the fresh roster.
+    for (const [status, reason] of [[409, 'profile_unavailable'], [404, 'invitation_or_profile_not_found']]) {
+      const visitor = await makeTab()
+      await visitor.goto(base)
+      await enterCode(visitor, code)
+      const profile = role(visitor, 'radio', 'Софія Вільний')
+      await profile.check()
+      let attempts = 0
+      await visitor.route(base + '/api/invitations/join', route => {
+        attempts++
+        return route.fulfill({ status, json: { error: { code: reason } } })
+      })
+      const refreshed = visitor.waitForResponse(base + '/api/invitations/preview')
+      await role(visitor, 'button', 'Приєднатися як Софія').click()
+      check((await refreshed).status() === 200, 'Fresh roster succeeds after conflict')
+      await visitor.locator('dialog[open] button[aria-label="Закрити вікно"]:enabled').waitFor()
+      check(attempts === 1 && await profile.count() === (status === 409 ? 1 : 0), 'Roster follows write failure precedence')
+      check(await role(visitor, 'button', 'Оновити запрошення').count() === 0, 'Successful refresh offers no retry')
+    }
+
     await guest.goto(base)
     await enterCode(guest, 'invalid')
     await guest.getByRole('alert').filter({ hasText: 'Введи код із 8 символів' }).waitFor()
