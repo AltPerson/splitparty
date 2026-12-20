@@ -273,19 +273,6 @@ async (page) => {
     await backToOwned.click()
     await heading(owner, roomName)
 
-    const unknown = code === '0000-0000' ? '1111-1111' : '0000-0000'
-    let limited
-    for (let attempt = 0; attempt < 14; attempt++) {
-      limited = await post(outsider, '/api/invitations/preview', { code: unknown })
-      if (limited.status() === 429) break
-      check(limited.status() === 404, 'Unknown code returns the same not-found response')
-    }
-    check(limited.status() === 429 && Number(limited.headers()['retry-after']) > 0, 'Worker returns retry guidance on throttling')
-    await outsider.goto(base)
-    await enterCode(outsider, unknown)
-    await outsider.getByRole('alert').filter({ hasText: 'Забагато спроб' }).waitFor()
-    check(await role(outsider, 'button', 'Приєднатися до кімнати').isDisabled(), 'The form respects the Retry-After delay')
-
     await guest.context().clearCookies()
     await guest.goto(roomUrl.href)
     await guest.getByRole('alert').filter({ hasText: 'Сесія більше не діє' }).waitFor()
@@ -301,6 +288,28 @@ async (page) => {
     await newName(linkGuest, 'Мая')
     await heading(linkGuest, 'Чужа кімната')
     check((await get(linkGuest, '/api' + foreignPath)).status() === 200, 'Deletion of an earlier room does not block a different invitation')
+
+    // Run last because previews also advance the shared per-minute bucket.
+    const unknown = code === '0000-0000' ? '1111-1111' : '0000-0000'
+    // Use the same fresh minute for the API setup and the real form. The test
+    // Worker isolates this clock per request, even across a wall-clock rollover.
+    const preview = base + '/api/invitations/preview'
+    const seconds = Math.floor(Date.now() / 60_000) * 60 + 70
+    const clock = { 'X-Test-Capacity': '1', 'X-Test-Session-Clock': String(seconds) }
+    const attempt = () => outsider.request.post(preview, { headers: { Origin: base, ...clock }, data: { code: unknown } })
+    for (let index = 0; index < 12; index++) {
+      check((await attempt()).status() === 404, 'Unknown code returns the same not-found response')
+    }
+    const limited = await attempt()
+    check(limited.status() === 429 && limited.headers()['retry-after'] === '50', 'Worker reports the remaining window')
+    await outsider.goto(base)
+    await outsider.route(preview, route => route.continue({ headers: { ...route.request().headers(), ...clock } }))
+    const response = outsider.waitForResponse(preview)
+    await enterCode(outsider, unknown)
+    const denied = await response
+    check(denied.status() === 429 && denied.headers()['retry-after'] === '50', 'Form shares the same retry window')
+    await outsider.getByRole('alert').filter({ hasText: 'Забагато спроб' }).waitFor()
+    check(await role(outsider, 'button', 'Приєднатися до кімнати').isDisabled(), 'The form respects the Retry-After delay')
 
     return { realWorker: true, sameRoster: true, codeAndLink: true, identityRestoration: true, isolation: true, ownedAndForeign: true, multipleForeignRooms: true, retryAfter: true }
   } finally {
