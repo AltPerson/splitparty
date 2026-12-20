@@ -15,7 +15,10 @@ export function refreshMembershipLists(guest: string) {
   // Invalidation alone can reuse an initial GET started before the write committed.
   for (const queryKey of [roomsKey(guest), formerRoomsKey(guest)]) {
     const filter = { queryKey, exact: true }
-    void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter))
+    // Start the replacement in the same turn so pending form checks follow it.
+    // Default cancellation can resolve those checks with the previous cached list.
+    void queryClient.cancelQueries(filter, { silent: true })
+    void queryClient.invalidateQueries(filter)
   }
 }
 
