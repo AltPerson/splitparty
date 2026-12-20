@@ -18,7 +18,7 @@ npx wrangler d1 migrations apply DB --local
 npm run dev
 ```
 
-Open http://127.0.0.1:5173/ or try the demo at `/#preview`. To use room and guest flows over local HTTP, add `ALLOW_LOCAL_HTTP=true` to an ignored `.dev.vars` file before starting Vite.
+Open http://127.0.0.1:5173/. To use room and guest flows over local HTTP, add `ALLOW_LOCAL_HTTP=true` to an ignored `.dev.vars` file before starting Vite.
 
 If Windows blocks the native Worker runtime, use Docker Desktop in Linux-container mode with the same `.dev.vars` file.
 

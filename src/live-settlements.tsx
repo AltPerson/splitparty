@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, isAmbiguousWrite, matchesExpenseBalances, sameRoomViewer, sameSettlementSelection } from './api'
 import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, SettlementRound } from './api'
 import { useRoomMoney } from './room-currency'
-import type { DemoPerson } from './demo'
+import type { ParticipantView } from './participant-label'
 import { CalculationPreview, ExpenseHistory, hasExpenseParticipants } from './expenses'
 import { guestSession, queryClient, settlementRoundKey, settlementRoundsKey } from './guest-session'
 import { ExpenseSkeleton, Icon, Sheet } from './ui'
@@ -37,7 +37,7 @@ function groupHistory(expenses: readonly RoomExpense[], rounds: readonly Settlem
 }
 
 export function LiveSettlementHistory({ expenses, rounds, roster, room, unavailable, loading, retry }: {
-  expenses: RoomExpense[]; rounds: SettlementRound[]; roster: DemoPerson[]; room: Membership
+  expenses: RoomExpense[]; rounds: SettlementRound[]; roster: ParticipantView[]; room: Membership
   unavailable: boolean; loading: boolean; retry: () => void
 }) {
   const copy = useCopy()
@@ -55,7 +55,7 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
   return <div className="form-stack">
     {history.map(({ round, expenses }) => <section className="form-stack" key={round.id}>
       {history.length > 1 && <h3>{copy("Підрахунок №", "Settlement #")}{round.sequence}</h3>}
-      <ExpenseHistory expenses={expenses.map((expense) => ({ ...expense, round: round.id }))} roster={roster} viewer={room.participantId} />
+      <ExpenseHistory expenses={expenses} roster={roster} viewer={room.participantId} />
     </section>)}
     {legacy.length > 0 && <section className="form-stack">
       <h3>{copy("Витрати до закриття кімнати", "Expenses before the room closed")}</h3>
@@ -67,7 +67,7 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
 
 export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSnapshot, recovery, expenses, hasHistory, roomUnavailable, onClose, onAttempt, onSaved,
   refreshRoom, refreshHistory }: {
-  guest: string; room: Membership; roster: DemoPerson[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
+  guest: string; room: Membership; roster: ParticipantView[]; snapshot?: readonly RoomExpense[]; recovery?: SettlementAttempt
   expenses: readonly RoomExpense[]; hasHistory: boolean; roomUnavailable: boolean; onClose: () => void; onAttempt: (attempt?: SettlementAttempt) => void
   onSaved: (expenses: readonly RoomExpense[], finish: (event: NotificationEvent) => (() => void) | undefined) => Promise<() => void>
   refreshRoom: RefreshOverview; refreshHistory: () => Promise<HistorySnapshot>
@@ -278,7 +278,7 @@ export function LiveSettlementDialog({ guest, room, roster, snapshot: initialSna
             try { await readWhileOnline(() => refreshRoom()) }
             catch { setError(copy("Не вдалося оновити список людей.", "Could not refresh the participant list.")) }
           })}>{copy("Оновити список людей", "Refresh participant list")}</button>
-        </div> : <CalculationPreview all expenses={snapshot} roster={roster} viewer={room.participantId} summaryRef={summary} />}
+        </div> : <CalculationPreview expenses={snapshot} roster={roster} viewer={room.participantId} summaryRef={summary} />}
         <p className="calculation-warning"><Icon name="lock" size={18} /> {room.isOrganizer
           ? hasHistory
             ? copy("Після підтвердження решту витрат уже не можна буде змінити.", "Once confirmed, the remaining expenses can no longer be changed.")

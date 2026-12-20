@@ -1,16 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useCopy, useLanguage } from './language'
 import type { MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
-import { participantLabel, person, self } from './demo'
-import type { DemoPerson } from './demo'
+import { participantLabel } from './participant-label'
+import type { ParticipantView } from './participant-label'
 import { useNotificationDialog } from './notification-dialog'
 
-export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: DemoPerson }) {
+export function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: ParticipantView }) {
   const language = useLanguage()
   const name = <bdi>{participantLabel(id, viewer, profile, language)}</bdi>
   if (language === 'en') return <>Paid by {id === viewer ? 'me' : name}</>
-  if (id === viewer && profile?.paidVerb) return <>{name} {profile.paidVerb.toLocaleLowerCase('uk')}</>
-  return <>{profile?.paidVerb ?? 'Хто оплатив:'} {name}</>
+  return <>Хто оплатив: {name}</>
 }
 
 const paths = {
@@ -61,9 +60,9 @@ export function PurchaseIcon() {
   return <span className="item-icon tone-sage"><Icon name="basket" /></span>
 }
 
-export function Person({ id, viewer = self, participant }: { id: string; viewer?: string; participant?: DemoPerson }) {
+export function Person({ id, viewer, participant }: { id: string; viewer: string; participant: ParticipantView }) {
   const language = useLanguage()
-  return <span className="person" dir="auto">{participantLabel(id, viewer, participant ?? person(id), language)}</span>
+  return <span className="person" dir="auto">{participantLabel(id, viewer, participant, language)}</span>
 }
 
 export function Empty({ image, title, children }: { image: string; title: string; children?: ReactNode }) {
@@ -99,7 +98,7 @@ function preventNativeSwipe(event: TouchEvent) {
 export function Sheet({ title, children, onClose, onDismiss, variant, context, scrollLabel, closingDisabled = false, emblem, blurBackdrop, footer }: {
   title: string; children: (close: () => void, closeAfter: (notify: () => void) => void) => ReactNode; onClose: () => void
   onDismiss?: () => void
-  variant?: 'expense' | 'compact' | 'room-menu' | 'picker' | 'room-detail' | 'route-loading'; context?: ReactNode; closingDisabled?: boolean
+  variant?: 'expense' | 'compact' | 'picker' | 'room-detail' | 'route-loading'; context?: ReactNode; closingDisabled?: boolean
   emblem?: IconName
   blurBackdrop?: boolean
   scrollLabel?: string

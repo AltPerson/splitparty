@@ -1,19 +1,18 @@
 import type { ReactNode } from 'react'
 import { useCopy } from './language'
-import { people } from './demo'
-import type { DemoPerson } from './demo'
+import type { ParticipantView } from './participant-label'
 import { Person } from './ui'
 
 export function Participants({
-  roster = people,
+  roster,
   viewer,
   highlightViewer = false,
   actions,
 }: {
-  roster?: DemoPerson[];
-  viewer?: string;
+  roster: ParticipantView[];
+  viewer: string;
   highlightViewer?: boolean;
-  actions?: (person: DemoPerson) => ReactNode;
+  actions?: (person: ParticipantView) => ReactNode;
 }) {
   const copy = useCopy();
   const roles: Record<string, string> = {

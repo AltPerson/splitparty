@@ -100,7 +100,7 @@ async function execute() {
   })
   const page = await browser.newPage()
   assert.ok(observed.has(page.context()), 'Playwright must support browser context events')
-  await page.goto(origin + (name.startsWith('api-') ? '/' : '/#preview'))
+  await page.goto(origin + '/')
   process.send({ phase: 'scenario' })
   return runScenario(page)
 }

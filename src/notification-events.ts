@@ -11,7 +11,6 @@ export const notificationCopy = {
   sourceEnded: ['error', 'Доступ на цьому пристрої завершено. Якщо ти переносив доступ, продовжуй на іншому пристрої.', "Access on this device has ended. If you transferred access, continue on the other device."],
   receiverConnected: ['success', 'Пристрій підключено', "Device connected"],
   receiverRecovered: ['success', 'Доступ відновлено', "Access recovered"],
-  demoExpenseSaved: ['success', 'Зміни збережено в демо до оновлення сторінки.', "Demo changes are saved until you reload the page."],
   routeProblem: ['error', 'Не вдалося відкрити сторінку.', "Could not open the page."],
   roomActivityUpdated: ['info', 'Кімнату оновлено.', 'Room updated.'],
   roomActivityFreeProfile: ['info', 'Додано вільний профіль «{person}».', 'Free profile “{person}” added.'],

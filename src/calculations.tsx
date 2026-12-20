@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useCopy } from './language'
 import type { CalculationPair } from './api'
-import { art } from './demo'
+import emptySettlements from './assets/art/empty-settlements.svg'
 import { useRoomMoney } from './room-currency'
 import { Empty, Icon } from './ui'
 
@@ -10,7 +10,7 @@ export function CalculationResults({pairs,hasFinalized,pending,closed,close}:{
 }) {
   const money = useRoomMoney()
   const copy = useCopy()
-  if (!hasFinalized) return <Empty image={art.emptySettlements} title={copy("Ще немає підтверджених сум", "No confirmed balances yet")}>
+  if (!hasFinalized) return <Empty image={emptySettlements} title={copy("Ще немає підтверджених сум", "No confirmed balances yet")}>
     <p>{closed ? copy("У цій кімнаті немає витрат для підрахунку", "There are no expenses to settle in this room") : pending ? copy("Є витрати з твоєю участю, які ще не порахували.", "You’re included in expenses that haven’t been settled yet.") : copy("Розрахунки з’являться після підтвердження витрат організатором.", "Your balances will appear when the organizer confirms the settlement.")}</p>
     <button className="button quiet" type="button" onClick={close}>{copy("До витрат", "Back to expenses")} <Icon name="chevron" size={17} /></button>
   </Empty>

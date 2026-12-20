@@ -7,14 +7,16 @@ import { expenseDescription, maxExpenseAmount } from '../domain/expense-input'
 import { newParticipantName, participantName } from '../domain/room-names'
 import { expenseAllocation, legacyAllocationPolicy, newAllocationPolicy } from '../domain/settlement'
 import type { Expense } from '../domain/settlement'
-import { art, participantLabel, formatAmount } from './demo'
+import { participantLabel } from './participant-label'
 import { participantCount } from './participant-count'
-import { useRoomMoney, useRoomCurrency } from './room-currency'
-import type { DemoPerson, ExpenseDraft, ExpenseValues } from './demo'
-import { Empty, Icon, PayerLabel, PurchaseIcon, Sheet } from './ui'
+import { formatAmount, useRoomMoney, useRoomCurrency } from './room-currency'
+import type { ParticipantView } from './participant-label'
+import type { ExpenseFields } from './api'
+import { Icon, PayerLabel, PurchaseIcon, Sheet } from './ui'
 
-type ExpenseCardData = ExpenseDraft & { id: string; round?: number | string }
-type AddPerson = (name: string) => DemoPerson | Promise<DemoPerson>
+type ExpenseDraft = Expense & { readonly description: string }
+type ExpenseCardData = ExpenseDraft & { id: string }
+type AddPerson = (name: string) => Promise<ParticipantView>
 
 function splitShare(expense: Expense, allocation: ReturnType<typeof expenseAllocation>) {
   const legacy = expense.allocationPolicy === legacyAllocationPolicy
@@ -36,83 +38,66 @@ function RoundingNote({ text, viewerPaid }: { text: ReactNode; viewerPaid: boole
 
 const noTransfers = ['Переказів немає — усю суму покриває платник.', 'No transfers needed. The payer covers the entire amount.'] as const
 
-export function Expenses<T extends ExpenseCardData>({ empty, closed, expenses, roster, viewer, onInvite, onAdd, onCalculate, onOpen, onDelete, canEdit, addDisabled, calculateBlocked, allForCalculation, calculateLabel, headingAction, emptyState }: {
-  empty: boolean; closed: boolean; expenses: T[]; roster: DemoPerson[]; viewer: string
-  onInvite?: () => void; onAdd: () => void; onCalculate?: (expenses: T[]) => void; onOpen: (id: string) => void
-  canEdit?: (expense: T) => boolean
+export function Expenses<T extends ExpenseCardData>({ closed, expenses: pending, roster, viewer, onAdd, onCalculate, onOpen, onDelete, canEdit, addDisabled, calculateBlocked, calculateLabel, headingAction, emptyState }: {
+  closed: boolean; expenses: T[]; roster: ParticipantView[]; viewer: string
+  onAdd: () => void; onCalculate: (expenses: T[]) => void; onOpen: (id: string) => void
+  canEdit: (expense: T) => boolean
   onDelete?: (expense: T) => void
   addDisabled?: boolean
   calculateBlocked?: boolean
-  allForCalculation?: boolean
-  calculateLabel?: string
+  calculateLabel: string
   headingAction?: ReactNode
-  emptyState?: ReactNode
+  emptyState: ReactNode
 }) {
   const copy = useCopy()
-  const [selected, setSelected] = useState<string[]>([])
-  const pending = empty ? [] : expenses.filter(({ round }) => round === undefined)
-  const selection = allForCalculation ? pending : pending.filter(({ id }) => selected.includes(id))
-  const allSelected = selection.length === pending.length
-
   return <section className="expense-section" aria-label={copy('Список витрат', 'Expense list')}>
     {!pending.length && headingAction}
     {pending.length > 0 ? <section className="expense-group" aria-labelledby="pending-expenses-title">
       <div className="expense-group-heading">
         <div className="expense-heading-count"><h2 id="pending-expenses-title">{copy('Ще не пораховані', 'Unsettled expenses')}</h2><span className="expense-count">{pending.length}</span></div>
         {headingAction}
-        {!closed && onCalculate && !allForCalculation && pending.length > 1 && <button className="button quiet expense-select-all" type="button"
-          onClick={() => setSelected(allSelected ? [] : pending.map(({ id }) => id))}>
-          {allSelected ? copy("Зняти всі", "Clear all") : copy("Вибрати всі", "Select all")}
-        </button>}
       </div>
       <ul className="list expense-list pending-expense-list" tabIndex={0} aria-labelledby="pending-expenses-title">{pending.map((expense) => {
-        const editable = !closed && (canEdit?.(expense) ?? true)
+        const editable = !closed && canEdit(expense)
         return <ExpenseCard key={expense.id} expense={expense} roster={roster} viewer={viewer}
-          editable={editable} selection={closed || !onCalculate || allForCalculation ? undefined : {
-            checked: selected.includes(expense.id),
-            toggle: (checked) => setSelected((current) => checked ? [...current, expense.id] : current.filter((id) => id !== expense.id)),
-          }}
+          editable={editable}
           onOpen={editable || closed ? () => onOpen(expense.id) : undefined}
           onDelete={editable && onDelete ? () => onDelete(expense) : undefined} />
       })}</ul>
-    </section> : emptyState ?? (empty ? <Empty image={art.emptyExpenses} title={copy("Поки немає витрат", "No expenses yet")}>
-      {onInvite && <button className="button navigation-action" type="button" onClick={onInvite}><Icon name="link" /> {copy("Запросити друзів", "Invite friends")} <Icon name="chevron" size={16} /></button>}
-    </Empty> : <p className="muted pending-empty">{copy("Усі витрати пораховані.", "All expenses are settled.")}</p>)}
+    </section> : emptyState}
     {!closed && <div className="expense-group-action">
       <button className="button soft add-expense" type="button" aria-haspopup="dialog" onClick={onAdd} disabled={addDisabled}><Icon name="plus" /> {copy('Додати витрату', 'Add an expense')}</button>
-      <button className="button primary" type="button" aria-haspopup={onCalculate ? 'dialog' : undefined} disabled={!onCalculate || calculateBlocked || selection.length === 0}
-        onClick={() => onCalculate?.(selection)}><Icon name={selection.length ? 'calculator' : 'lock'} />
-        <span className={!allForCalculation ? 'expense-action-label' : 'expense-action-label expense-action-preview'}>
-          {calculateLabel ?? copy('Порахувати', 'Settle expenses')}{!allForCalculation && selection.length > 0 && <> <span className="expense-action-count" aria-hidden="true">({selection.length})</span></>}
-        </span>
+      <button className="button primary" type="button" aria-haspopup="dialog" disabled={calculateBlocked || pending.length === 0}
+        onClick={() => onCalculate(pending)}><Icon name={pending.length ? 'calculator' : 'lock'} />
+        <span className="expense-action-label expense-action-preview">{calculateLabel}</span>
       </button>
     </div>}
   </section>
 }
 
-export function CalculationPreview({ expenses, roster, viewer, all, summaryRef }: {
-  expenses: readonly ExpenseCardData[]; roster: DemoPerson[]; viewer: string; all?: boolean; summaryRef?: Ref<HTMLParagraphElement>
+export function CalculationPreview({ expenses, roster, viewer, summaryRef }: {
+  expenses: readonly ExpenseCardData[]; roster: ParticipantView[]; viewer: string; summaryRef?: Ref<HTMLParagraphElement>
 }) {
   const money = useRoomMoney()
   const copy = useCopy()
   return <>
-    <p className="confirm-total" ref={summaryRef} tabIndex={summaryRef ? -1 : undefined}>{all ? copy("Усі витрати", "All expenses") : copy("Вибрані витрати", "Selected expenses")} · {expenses.length}<strong className="money">{copy("Разом", "Total")} {money(expenses.reduce((sum, expense) => sum + expense.amount, 0))}</strong></p>
-    <ul className="list expense-list confirm-items" tabIndex={0} aria-label={all ? copy("Усі витрати", "All expenses") : copy("Вибрані витрати", "Selected expenses")}>{expenses.map((expense) =>
+    <p className="confirm-total" ref={summaryRef} tabIndex={summaryRef ? -1 : undefined}>{copy("Усі витрати", "All expenses")} · {expenses.length}<strong className="money">{copy("Разом", "Total")} {money(expenses.reduce((sum, expense) => sum + expense.amount, 0))}</strong></p>
+    <ul className="list expense-list confirm-items" tabIndex={0} aria-label={copy("Усі витрати", "All expenses")}>{expenses.map((expense) =>
       <ExpenseCard key={expense.id} expense={expense} roster={roster} viewer={viewer} preview />)}</ul>
   </>
 }
 
 export function ExpenseHistory({ expenses, roster, viewer }: {
-  expenses: ExpenseCardData[]; roster: DemoPerson[]; viewer: string
+  expenses: ExpenseCardData[]; roster: ParticipantView[]; viewer: string
 }) {
   return <ul className="list expense-list">{expenses.map((expense) =>
     <ExpenseCard key={expense.id} expense={expense} roster={roster} viewer={viewer} />)}</ul>
 }
 
-function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, editable = false, preview = false }: {
-  expense: ExpenseCardData; roster: DemoPerson[]; viewer: string
+function ExpenseCard({ expense, roster, viewer, onOpen, onDelete, editable = false, preview = false }: {
+  expense: ExpenseCardData; roster: ParticipantView[]; viewer: string
   onDelete?: () => void
-  selection?: { checked: boolean; toggle: (checked: boolean) => void }; onOpen?: () => void; preview?: boolean; editable?: boolean
+  onOpen?: () => void; preview?: boolean; editable?: boolean
 }) {
   const money = useRoomMoney()
   const copy = useCopy()
@@ -132,8 +117,6 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
     <Icon name={editable ? 'edit' : 'chevron'} size={editable ? 18 : 17} />{!editable && <span>{copy("Деталі", "Details")}</span>}
   </button>
   return <li className="surface expense-card expense-card-transfer">
-    {selection && <input className="expense-card-select" type="checkbox" aria-label={copy(`Вибрати для підрахунку: ${expense.description}`, `Select for settlement: ${expense.description}`)}
-      checked={selection.checked} onChange={(event) => selection.toggle(event.target.checked)} />}
     <div className="expense-card-heading">
       <PurchaseIcon />
       <div className="expense-identity">
@@ -148,7 +131,6 @@ function ExpenseCard({ expense, roster, viewer, selection, onOpen, onDelete, edi
         </button>
       </div> : openButton}
       <strong className="money expense-amount">{money(expense.amount)}</strong>
-      {selection && <span className="expense-check" aria-hidden="true">{selection.checked && <Icon name="check" size={16} />}</span>}
     </div>
     <div className="expense-card-meta expense-split-overview">
       <p className="expense-split">
@@ -189,7 +171,7 @@ function ExpenseParticipants({ label, count, anchor, commonAmount, children }: {
 }
 
 function ExpenseShares({ payerId, roster, viewer, allocation, expandAll = false, showTransfers = false }: {
-  payerId: string; roster: DemoPerson[]; viewer: string; allocation: ReturnType<typeof expenseAllocation>
+  payerId: string; roster: ParticipantView[]; viewer: string; allocation: ReturnType<typeof expenseAllocation>
   expandAll?: boolean; showTransfers?: boolean
 }) {
   const money = useRoomMoney()
@@ -268,25 +250,24 @@ function ExpenseShares({ payerId, roster, viewer, allocation, expandAll = false,
   </div>
 }
 
-export function ExpenseBreakdown({ expense, roster, viewer }: { expense: ExpenseDraft; roster: DemoPerson[]; viewer: string }) {
+export function ExpenseBreakdown({ expense, roster, viewer }: { expense: ExpenseDraft; roster: ParticipantView[]; viewer: string }) {
   return <div className="expense-breakdown">
     <p><PayerLabel id={expense.payerId} viewer={viewer} profile={roster.find(({ id }) => id === expense.payerId)} /></p>
     <ExpenseShares payerId={expense.payerId} roster={roster} viewer={viewer} allocation={expenseAllocation(expense)} expandAll />
   </div>
 }
 
-function isPickerOption(person: DemoPerson, selected: readonly string[]) {
+function isPickerOption(person: ParticipantView, selected: readonly string[]) {
   return !person.departed || selected.includes(person.id)
 }
 
-function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, onAddPerson, onClose, allowAddPayer, readOnly,
+function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, onAddPerson, onClose, readOnly,
   reviewingAddition, profileLimitReached, rosterNotice }: {
-  roster: DemoPerson[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
+  roster: ParticipantView[]; viewer: string; mode: 'payer' | 'consumers'; selected: string[]
   onSelect: (selection: string[]) => void
   onAdded: (id: string) => void
   onAddPerson?: AddPerson
   onClose: () => void
-  allowAddPayer?: boolean
   readOnly?: boolean
   reviewingAddition?: boolean
   profileLimitReached?: boolean
@@ -338,7 +319,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
       </div>
       {matches.length === 0 && <p className="muted" role="status">{copy("Нікого не знайдено.", "No one found.")}</p>}
       <div className="picker-tools picker-footer">
-        {onAddPerson && !readOnly && !profileLimitReached && (multiple || allowAddPayer) && <button className="button quiet" type="button" onClick={(event) => {
+        {onAddPerson && !readOnly && !profileLimitReached && <button className="button quiet" type="button" onClick={(event) => {
           event.currentTarget.focus()
           setPersonAdded(false)
           setAdding(true)
@@ -361,7 +342,7 @@ function ParticipantPicker({ roster, viewer, mode, selected, onSelect, onAdded, 
 }
 
 function SelectionSummary({ participants, viewer, onRemove }: {
-  participants: DemoPerson[]; viewer: string; onRemove?: (id: string) => void
+  participants: ParticipantView[]; viewer: string; onRemove?: (id: string) => void
 }) {
   const copy = useCopy()
   const language = useLanguage()
@@ -377,7 +358,7 @@ function SelectionSummary({ participants, viewer, onRemove }: {
 }
 
 function AddParticipant({ roster, onAdd, onClose, readOnly, reviewingAddition }: {
-  roster: DemoPerson[]
+  roster: ParticipantView[]
   onAdd: (name: string) => Promise<void>
   onClose: () => void
   readOnly?: boolean
@@ -425,20 +406,18 @@ function readAmount(value: string) {
   return amount > 0 && amount <= maxExpenseAmount ? amount : 0
 }
 
-export function hasExpenseParticipants(roster: readonly DemoPerson[], payerId: string, consumerIds: readonly string[]) {
+export function hasExpenseParticipants(roster: readonly ParticipantView[], payerId: string, consumerIds: readonly string[]) {
   const ids = new Set(roster.map(({ id }) => id))
   return ids.has(payerId) && consumerIds.every((id) => ids.has(id))
 }
 
-export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthrough, onAddPerson, onSave, real, readOnly, saveBlocked, onRefreshRoster, reviewingAddition,
+export function ExpenseForm({ expense, reviewedExpense, roster, viewer, onAddPerson, onSave, readOnly, saveBlocked, onRefreshRoster, reviewingAddition,
   saving, refreshingRoster, profileLimitReached, verifiedRoster = false }: {
   expense?: ExpenseDraft
   reviewedExpense?: ExpenseDraft
-  roster: DemoPerson[]
+  roster: ParticipantView[]
   viewer: string
-  walkthrough?: boolean
   verifiedRoster?: boolean
-  real?: boolean
   readOnly?: boolean
   reviewingAddition?: boolean
   profileLimitReached?: boolean
@@ -447,7 +426,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
   refreshingRoster?: boolean
   onRefreshRoster?: () => void
   onAddPerson?: AddPerson
-  onSave: (draft: ExpenseValues) => void
+  onSave: (draft: ExpenseFields) => void
 }) {
   const money = useRoomMoney()
   const currency = roomCurrencies[useRoomCurrency()]
@@ -456,9 +435,9 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
   const [payer, setPayer] = useState<string | undefined>(expense?.payerId ?? viewer)
   const [amountText, setAmountText] = useState(expense ? formatAmount(expense.amount).replace(/\s/g, '') : '')
   const [selected, setSelected] = useState(expense ? [...expense.consumerIds] : roster.filter(({ departed }) => !departed).map(({ id }) => id))
-  const [removedConsumers, setRemovedConsumers] = useState<DemoPerson[]>([])
-  const [removedPayer, setRemovedPayer] = useState<DemoPerson>()
-  const previousRoster = useRef<DemoPerson[]>(undefined)
+  const [removedConsumers, setRemovedConsumers] = useState<ParticipantView[]>([])
+  const [removedPayer, setRemovedPayer] = useState<ParticipantView>()
+  const previousRoster = useRef<ParticipantView[]>(undefined)
   const [errors, setErrors] = useState<{ description?: string; amount?: string }>({})
   const [picker, setPicker] = useState<'payer' | 'consumers' | null>(null)
   const amountInput = useRef<HTMLInputElement>(null)
@@ -474,7 +453,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
   const departedPayer = payerProfile.find(person => person.departed && reviewedExpense?.payerId !== person.id)
   const departedConsumers = useMemo(() => roster.filter(person => person.departed &&
     selected.includes(person.id) && !reviewedExpense?.consumerIds.includes(person.id)), [roster, selected, reviewedExpense])
-  const needsRosterRefresh = real && Boolean((payer && !hasExpenseParticipants(roster, payer, selected)) ||
+  const needsRosterRefresh = Boolean((payer && !hasExpenseParticipants(roster, payer, selected)) ||
     departedPayer || departedConsumers.length)
   const rosterBlocked = !payer || selected.length === 0 || needsRosterRefresh || removedConsumers.length > 0
   const names = removedConsumers.map(({ name }) => '\u2068' + name + '\u2069').join(', ')
@@ -535,7 +514,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
     const data = new FormData(form)
     const description = expenseDescription(data.get('description'))
     const problems = {
-      description: !description ? (real ? copy("Введи назву витрати до 160 символів без переносів рядків.", "Enter an expense name of up to 160 characters on one line.") : copy("Введи назву витрати.", "Enter an expense name.")) : undefined,
+      description: !description ? copy("Введи назву витрати до 160 символів без переносів рядків.", "Enter an expense name of up to 160 characters on one line.") : undefined,
       amount: !amount
         ? copy(`Введи суму від 0,01 до 1 000 000 ${currency.symbol}, до двох знаків після коми.`, `Enter an amount from ${currency.symbol}0.01 to ${currency.symbol}1,000,000 with up to two decimal places.`) : undefined,
     }
@@ -557,7 +536,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
       <div className="expense-fields form-stack">
         <label className="field"><span id={descriptionLabel}>{copy("Назва витрати", "Expense name")}</span>
           <span className="decorated-input"><Icon name="basket" />
-            <input name="description" enterKeyHint="next" placeholder={copy("Продукти з ринку", "Groceries from the market")} maxLength={real ? undefined : 160} defaultValue={expense?.description} readOnly={readOnly}
+            <input name="description" enterKeyHint="next" placeholder={copy("Продукти з ринку", "Groceries from the market")} defaultValue={expense?.description} readOnly={readOnly}
               aria-labelledby={descriptionLabel}
               onChange={() => errors.description && setErrors((current) => ({ ...current, description: undefined }))}
               aria-invalid={Boolean(errors.description)} aria-describedby={errors.description ? 'description-error' : undefined} />
@@ -620,7 +599,6 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
           disabled={readOnly || saveBlocked || rosterBlocked}>
           {expense ? copy("Зберегти зміни", "Save changes") : copy("Зберегти витрату", "Save expense")}
         </button>
-        {!real && <small className="demo-caption">{expense || walkthrough ? copy("Демо · зміни діють до оновлення сторінки", "Demo · changes last until you reload") : copy("Демо · зміни не зберігаються", "Demo · changes aren’t saved")}</small>}
       </div>
     </form>
     {picker && <ParticipantPicker roster={roster} viewer={viewer} mode={picker} selected={picker === 'payer' ? (payer ? [payer] : []) : selected}
@@ -640,7 +618,7 @@ export function ExpenseForm({ expense, reviewedExpense, roster, viewer, walkthro
           setRemovedPayer(undefined)
         } else setSelected(current => current.includes(id) ? current : [...current, id])
       }}
-      onAddPerson={onAddPerson} allowAddPayer={real} profileLimitReached={profileLimitReached} readOnly={readOnly}
+      onAddPerson={onAddPerson} profileLimitReached={profileLimitReached} readOnly={readOnly}
       reviewingAddition={reviewingAddition} onClose={() => setPicker(null)} />}
   </>
 }

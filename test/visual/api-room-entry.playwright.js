@@ -293,12 +293,7 @@ async (page) => {
     await heading(linkGuest, 'Чужа кімната')
     check((await get(linkGuest, '/api' + foreignPath)).status() === 200, 'Deletion of an earlier room does not block a different invitation')
 
-    let demoRequests = 0
-    outsider.on('request', (request) => { if (new globalThis.URL(request.url()).pathname.startsWith('/api/')) demoRequests++ })
-    await outsider.goto(base + '/#expenses')
-    await heading(outsider, 'Вихідні в Карпатах')
-    check(demoRequests === 0, 'Explicit demo route makes no Worker requests')
-    return { realWorker: true, sameRoster: true, codeAndLink: true, identityRestoration: true, isolation: true, ownedAndForeign: true, multipleForeignRooms: true, retryAfter: true, demoIsolation: true }
+    return { realWorker: true, sameRoster: true, codeAndLink: true, identityRestoration: true, isolation: true, ownedAndForeign: true, multipleForeignRooms: true, retryAfter: true }
   } finally {
     await Promise.all(contexts.map((context) => context.close()))
   }

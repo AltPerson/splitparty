@@ -67,10 +67,10 @@ function crossedBoundaries(graph) {
   return violations
 }
 
-it('allows shared rules and lazy preview loading but rejects imports across runtime boundaries', () => {
+it('allows shared rules and lazy guide loading but rejects imports across runtime boundaries', () => {
   const client = importsOf(resolve(root, 'src/main.tsx'), `
     import { newRoomLabel } from '../domain/room-names'
-    const demo = () => import('./App')
+    const guide = () => import('./guide')
     export * from '../worker/room-store'
   `)
   const domain = importsOf(resolve(root, 'domain/room-names.ts'), `
@@ -127,12 +127,12 @@ it('checks Vite requests and imports from .mts and .cts files during production 
 
 it('detects cycles through a type re-export and a literal dynamic import', () => {
   const graph = new Map([
-    ['src/main.tsx', importsOf(resolve(root, 'src/main.tsx'), `export type { App } from './App'`)],
-    ['src/App.tsx', importsOf(resolve(root, 'src/App.tsx'), `const load = () => import('./main')`)],
+    ['src/main.tsx', importsOf(resolve(root, 'src/main.tsx'), `export type { GuideNotice } from './guide'`)],
+    ['src/guide.tsx', importsOf(resolve(root, 'src/guide.tsx'), `const load = () => import('./main')`)],
   ])
   expect(cyclicEdges(graph)).toEqual(new Set([
-    'src/main.tsx type → src/App.tsx',
-    'src/App.tsx value → src/main.tsx',
+    'src/main.tsx type → src/guide.tsx',
+    'src/guide.tsx value → src/main.tsx',
   ]))
 })
 
