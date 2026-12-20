@@ -15,7 +15,7 @@ const { build } = require('esbuild')
 const NativeSocket = require('ws')
 const bundle = (await build({ entryPoints: [join(source, 'src/main.tsx')], bundle: true, write: false,
   format: 'iife', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl', '.webp': 'dataurl' },
-  define: { 'process.env.NODE_ENV': '"production"' } })).outputFiles[0].text
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.VITE_LANGUAGE_PREVIEW': 'undefined' } })).outputFiles[0].text
 const runtime = await startRuntime()
 const { origin, db } = runtime
 const contexts = []
@@ -62,7 +62,11 @@ function mount(path, identity) {
       Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: value ? 'visible' : 'hidden' })
       w.document.dispatchEvent(new w.Event('visibilitychange'))
     },
-    close() { for (const socket of sockets) socket.terminate(); dom.window.close() },
+    close() {
+      tab.visible(false)
+      for (const socket of sockets) socket.terminate()
+      dom.window.close()
+    },
   }
   w.AbortController = globalThis.AbortController
   w.AbortSignal = globalThis.AbortSignal
@@ -70,7 +74,9 @@ function mount(path, identity) {
   w.TextEncoder = globalThis.TextEncoder
   w.TextDecoder = globalThis.TextDecoder
   w.scrollTo = () => {}
+  // jsdom does not implement layout or element scrolling.
   w.Element.prototype.scrollIntoView = () => {}
+  w.Element.prototype.scrollTo ??= () => {}
   // JSDOM has no CSS animation engine; exercise the supported reduced-motion close path.
   w.matchMedia = query => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {} })
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -98,8 +104,8 @@ function mount(path, identity) {
       this.on('error', error => { tab.lastSocketError = error.message })
     }
   }
-  w.eval(bundle)
   contexts.push(tab)
+  w.eval(bundle)
   return tab
 }
 function button(tab, name, scope = tab.w.document) {
@@ -129,7 +135,7 @@ try {
   await call(member, '/api/invitations/join', 'POST', { token: created.invitationUrl.split('#')[1], displayName: 'Member' })
   assert.ok(landing.text().includes('5/5'), 'Fixture should reproduce stale landing before focus')
   landing.focus()
-  await until(() => landing.text().includes('4/5'), 'native-focus event with unchanged visibility')
+  await until(() => landing.text().includes('4/5'), 'simulated focus with unchanged visibility')
   checks.push('global quota refresh on window focus event with document still visible')
 
   const a = mount('/rooms/' + room, owner), b = mount('/rooms/' + room, member)
@@ -153,7 +159,13 @@ try {
   await until(() => a.text().includes('Realtime supper') && b.text().includes('Realtime supper'), 'push add to both contexts without focus/reload')
   assert.equal(input(b, 'Назва витрати').value, 'My kept draft')
   assert.equal(input(b, 'Сума').value, '17,50')
-  assert.ok(b.text().includes('49/50') && b.text().includes('59/60'))
+  // The summary shows the smallest percentage. Keep the exact counts open
+  // on the other viewer while the member continues editing the same draft.
+  assert.ok(b.text().includes('Ліміти кімнати · 98%'))
+  a.w.document.querySelector('button.room-limits').click()
+  const showsCount = label => [...a.w.document.querySelectorAll('dialog[open] .expense-rule-count')]
+    .some(node => node.textContent === label)
+  await until(() => showsCount('Вільно 49 із 50') && showsCount('Вільно 59 із 60'), 'slot and addition counts')
   checks.push('cross-context saved add, usage update and open draft preservation')
 
   const { body: edited } = await call(owner, path + '/expenses/' + saved.expense.id, 'PATCH',
@@ -200,7 +212,8 @@ try {
     lastFilled = (await call(owner, path + '/expenses', 'POST',
       { ...fields, description: 'Capacity ' + i }, await intent())).body.expense
   }
-  await until(() => button(b, 'Зберегти витрату').disabled && b.text().includes('0/50'), 'external last slot blocks draft')
+  await until(() => button(b, 'Зберегти витрату').disabled &&
+    b.text().includes('Ліміт вичерпано · 0%') && showsCount('Вільно 0 із 50'), 'external last slot blocks draft')
   assert.equal(input(b, 'Назва витрати').value, 'My kept draft')
   await call(owner, path + '/expenses/' + lastFilled.id, 'DELETE', { expectedRevision: lastFilled.revision }, await intent())
   await until(() => !button(b, 'Зберегти витрату').disabled, 'released slot enables same draft')
@@ -212,7 +225,7 @@ try {
   checks.push('50→49 slots preserves draft, enables save and commits exactly one explicit POST')
   await call(owner, path + '/expenses/' + dropped.body.expense.id, 'DELETE',
     { expectedRevision: dropped.body.expense.revision }, await intent())
-  await until(() => b.text().includes('1/50'), 'free slot for final draft')
+  await until(() => b.text().includes('Ліміти закінчуються · 2%') && showsCount('Вільно 1 із 50'), 'free slot for final draft')
   button(b, 'Додати витрату').click()
   await until(() => b.w.document.querySelector('dialog[open]'), 'second draft')
   fill(b, 'Назва витрати', 'Final draft'); fill(b, 'Сума', '17,50')
@@ -246,8 +259,8 @@ try {
   if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {
-  console.error(JSON.stringify({ errors, contexts: contexts.map(tab => ({ text: tab.text().slice(0,1200),
-    lastSocketError: tab.lastSocketError, sockets: tab.sockets.map(socket => socket.readyState), requests: tab.requests.slice(-8) })) }, null, 2))
+  console.error('DOM check failed', { errors: errors.length, checksCompleted: checks.length,
+    contexts: contexts.map(tab => ({ sockets: tab.sockets.map(socket => socket.readyState), requests: tab.requests.length })) })
   throw error
 } finally {
   for (const tab of contexts) { tab.release(); tab.close() }
