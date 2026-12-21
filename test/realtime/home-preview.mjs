@@ -55,10 +55,15 @@ async function checkLeave(browser, runtime, order) {
     await leave.waitFor()
     const start = requests.length
     const withPreview = order !== 'control'
-    let response
+    let previewSettled
     if (withPreview) {
+      const matches = request => request.url() === origin + preview
+      previewSettled = Promise.race([
+        page.waitForEvent('requestfinished', matches),
+        page.waitForEvent('requestfailed', matches),
+      ])
       await page.getByLabel('Є код кімнати?').fill(second.joinCode)
-      response = await hold(preview, previewBody, page.getByRole('button', { name: 'Приєднатися до кімнати' }))
+      await hold(preview, previewBody, page.getByRole('button', { name: 'Приєднатися до кімнати' }))
     }
     await leave.click()
     const prompt = dialog('Вийти з кімнати?')
@@ -67,26 +72,23 @@ async function checkLeave(browser, runtime, order) {
     const saved = await hold(membership, receipt, prompt.getByRole('button', { name: 'Вийти', exact: true }))
     async function releasePreview() {
       previewBody.resolve()
-      await response.finished()
-      if (!response.request().failure()) await page.waitForURL(origin + '/join')
+      const request = await previewSettled
+      assert.ok(request.failure(), 'The Leave dialog must retire the old preview')
     }
-    if (order === 'preview-first') await releasePreview()
+    if (order === 'preview-first' || order === 'settled') await releasePreview()
     const updated = page.waitForResponse(origin + '/api/rooms')
     receipt.resolve()
-    await saved.finished()
-    await (await updated).finished()
+    assert.equal(await saved.finished(), null)
+    assert.ok((await updated).ok())
     const history = dialog('Мої розрахунки')
-    if (order === 'receipt-first') {
-      await history.waitFor()
-      await releasePreview()
-    }
+    if (unfinished) await history.waitFor()
+    if (order === 'receipt-first') await releasePreview()
     const posts = requests.slice(start).filter(r => r.method === 'POST').map(r => r.path)
     assert.deepEqual(posts, withPreview ? [preview, membership] : [membership])
     assert.equal(await db.prepare('SELECT membership_state FROM participants WHERE id=?').bind(participantId).first('membership_state'), 'left')
     assert.equal(await db.prepare('SELECT count(*) FROM participants WHERE room_id=?').bind(second.room.id).first('count(*)'), 1)
     assert.equal(page.url(), origin + '/' + (unfinished ? '#calculations-' + first.room.id : ''))
     if (unfinished) {
-      await history.waitFor()
       assert.equal(await page.locator('dialog[open]').count(), 1)
       assert.ok(await history.evaluate(node => node.contains(node.ownerDocument.activeElement)))
     } else {

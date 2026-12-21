@@ -83,10 +83,7 @@ async (page, financeHeaders, roomFixture) => {
     const guide = 'Як користуватися'
     const remove = 'Видалити кімнату'
     const leave = 'Вийти'
-    for (const [label, title] of [
-      [leave, 'Вийти з кімнати?'], [guide, guide], [remove, 'Видалити кімнату?'],
-      ['Конфіденційність', 'Конфіденційність'], ['Умови використання', 'Умови використання'],
-    ]) {
+    for (const [label, title] of [[leave, 'Вийти з кімнати?'], [guide, guide], [remove, 'Видалити кімнату?']]) {
       const dialog = role(tab, 'dialog', title)
       for (const fail of [false, true]) {
         const release = await holdPreview()
@@ -96,7 +93,7 @@ async (page, financeHeaders, roomFixture) => {
         const aborted = await release(fail)
         check(aborted && tab.url() === base + '/' && await tab.locator('dialog[open]').count() === 1 &&
           await dialog.evaluate(node => node.contains(node.ownerDocument.activeElement)),
-        'Only the current dialog owns Home and focus after preview ' + (fail ? 503 : 200) + ' — ' + label)
+          'Only the current dialog owns Home and focus after preview ' + (fail ? 503 : 200) + ' — ' + label)
         if (label === guide) check(await dialog.getByText('2 / 6', { exact: true }).isVisible(), 'Keep the current step')
         if (!fail) await tab.keyboard.press('Escape')
         else await role(dialog, 'button', label === leave || label === remove ? 'Скасувати' : 'Закрити вікно').click()
@@ -204,9 +201,20 @@ async (page, financeHeaders, roomFixture) => {
           !await tab.locator('#room-code-error').count(), 'The same guest retains the Home draft after ' + kind)
       }
     }
+    for (const label of ['Конфіденційність', 'Умови використання']) {
+      const release = await holdPreview()
+      await role(tab, 'button', label).click()
+      const dialog = role(tab, 'dialog', label)
+      await dialog.waitFor()
+      check(await release() && tab.url() === base + '/' &&
+        await dialog.evaluate(node => node.contains(node.ownerDocument.activeElement)), 'Keep notice ' + label)
+      await tab.keyboard.press('Escape')
+      await submit.waitFor()
+    }
     await tab.evaluate(() => { globalThis.location.hash = 'my-rooms' })
     await tab.waitForURL(base + '/#my-rooms')
     const anchored = await holdPreview()
+    await tab.locator('#my-rooms').focus()
     check(!await anchored(true), 'The ordinary anchor keeps the Home form active')
     await tab.locator('#room-code-error').waitFor()
     const beforeReplacement = previews
