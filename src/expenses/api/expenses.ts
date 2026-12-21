@@ -1,9 +1,9 @@
 import { expenseDescription, maxExpenseAmount } from '../../../domain/expense-input'
 import { isAllocationPolicy, type AllocationPolicy, type Transfer } from '../../../domain/settlement'
-import { exactKeys, isId, isRoomDetails, record, request, timestamp } from '../../api'
+import { exactKeys, isId, isRoomDetails, record, request, timestamp } from '../../transport/api'
 import type {
   ActiveSnapshot, DepartedImpact, ExpenseFields, ExpenseTombstone, RoomExpense, RoomIntent, RoomOverview,
-} from '../../api'
+} from '../../transport/api'
 
 function roomExpense(value: unknown, roomId: string): value is RoomExpense {
   return record(value) && isId(value.id) && isId(value.roomId) && value.roomId === roomId &&

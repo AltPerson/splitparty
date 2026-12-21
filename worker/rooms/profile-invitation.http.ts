@@ -1,7 +1,7 @@
 import { profileInvitationPrefix } from '../../domain/invitation-preview'
-import { apiError, exactKeys, hashSecret, newSecret, reply, secretPattern, validId } from '../http-security'
-import { isSessionLive } from '../room-store'
-import type { Session } from '../room-store'
+import { apiError, exactKeys, hashSecret, newSecret, reply, secretPattern, validId } from '../http/http-security'
+import { isSessionLive } from './room-store'
+import type { Session } from './room-store'
 import { issueProfileInvite, previewProfileInvite, profileInviteRefusal, redeemProfileInvite } from './profile-invitation.store'
 
 type InvitationRequest = { db: D1Database; session: Session; data: Record<string, unknown> }

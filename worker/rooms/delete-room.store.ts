@@ -1,6 +1,6 @@
-import { cleanupExpiredRooms } from '../room-cleanup'
-import { isSessionLive, liveRoom, liveSession, roomAccess, sessionBindings } from '../room-store'
-import type { Membership, Session } from '../room-store'
+import { cleanupExpiredRooms } from '../cleanup/room-cleanup'
+import { isSessionLive, liveRoom, liveSession, roomAccess, sessionBindings } from './room-store'
+import type { Membership, Session } from './room-store'
 
 export async function deletionState(db: D1Database, id: string, session: Session) {
   const row = await db.prepare(`SELECT r.organizer_guest_id, (${liveRoom}) AS available

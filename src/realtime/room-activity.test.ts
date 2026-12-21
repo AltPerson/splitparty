@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { RoomDetails, RoomExpense, RoomOverview } from '../api'
+import type { RoomDetails, RoomExpense, RoomOverview } from '../transport/api'
 import { enqueue, notificationMessage } from '../notifications/notification-events'
 import type { Notice, NotificationEvent } from '../notifications/notification-events'
 import { roomActivity } from './room-activity'

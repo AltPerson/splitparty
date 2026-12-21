@@ -1,5 +1,5 @@
-import { apiError, readBody, reply } from '../http-security'
-import type { Session } from '../room-store'
+import { apiError, readBody, reply } from '../http/http-security'
+import type { Session } from './room-store'
 import { beginRoomDeletion, deletionState, purgeDeletedRoom } from './delete-room.store'
 
 type DeletionRequest = { request: Request; db: D1Database; id: string; session: Session; now: number }

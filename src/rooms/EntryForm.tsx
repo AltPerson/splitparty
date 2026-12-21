@@ -2,9 +2,9 @@ import { useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { defaultRoomCurrency, isRoomCurrency, roomCurrencies } from '../../domain/room-currency'
 import { newParticipantName, newRoomLabel } from '../../domain/room-names'
-import { useCopy } from '../language'
-import { ParticipantNameField } from '../participant-name-field'
-import { Sheet } from '../ui'
+import { useCopy } from '../localization/language'
+import { ParticipantNameField } from '../shared/ui/ParticipantNameField'
+import { Sheet } from '../shared/ui/Sheet'
 import type { CreateRoomRequest } from './api/create-room'
 
 type EntryError = string | { untilConfirmed: string; current: () => boolean }

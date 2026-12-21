@@ -1,9 +1,9 @@
-import { attemptAfterFailure, needsLegacyReview } from '../expense-attempt'
-import type { ExpenseAttempt } from '../expense-attempt'
+import { attemptAfterFailure, needsLegacyReview } from './expense-attempt'
+import type { ExpenseAttempt } from './expense-attempt'
 import { useState } from 'react'
-import { useApiCopy, useCopy } from '../language'
-import { ApiError, isAmbiguousWrite } from '../api'
-import type { ExpenseFields, RoomDetails } from '../api'
+import { useApiCopy, useCopy } from '../localization/language'
+import { ApiError, isAmbiguousWrite } from '../transport/api'
+import type { ExpenseFields, RoomDetails } from '../transport/api'
 
 export type Purchase = { kind: 'create'; draft: ExpenseFields } | { kind: 'retry'; attempt: ExpenseAttempt }
 export type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown') => void

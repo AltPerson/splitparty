@@ -1,6 +1,6 @@
 import { calculateRoundBalances, type Expense, type ParticipantBalance } from '../../../domain/settlement'
-import { displayName, isId, record, request, timestamp } from '../../api'
-import type { RoomIntent, SettlementDetail, SettlementPreview, SettlementRound, SettlementSelection } from '../../api'
+import { displayName, isId, record, request, timestamp } from '../../transport/api'
+import type { RoomIntent, SettlementDetail, SettlementPreview, SettlementRound, SettlementSelection } from '../../transport/api'
 import { checkAndRememberPolicies, roomExpenses } from './expenses'
 
 function settlementSelection(value: unknown): value is SettlementSelection[] {

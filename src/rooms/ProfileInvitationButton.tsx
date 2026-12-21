@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { localizedInvitationUrl } from '../api'
-import { CopyButton } from '../copy-button'
-import { guestSession } from '../guest-session'
-import { useApiCopy, useCopy, useLanguage } from '../language'
-import { ShareQr } from '../share-qr'
-import { Icon, Sheet } from '../ui'
+import { localizedInvitationUrl } from '../transport/api'
+import { CopyButton } from '../shared/sharing/CopyButton'
+import { guestSession } from '../identity/guest-session'
+import { useApiCopy, useCopy, useLanguage } from '../localization/language'
+import { ShareQr } from '../shared/sharing/ShareQr'
+import { Icon } from '../shared/ui/Icon'
+import { Sheet } from '../shared/ui/Sheet'
 import { issueProfileInvitation } from './api/room-invitation'
 
 type InvitationState =

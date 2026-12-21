@@ -2,8 +2,8 @@ import { invitationPageSize } from '../../domain/invitation-preview'
 import {
   isSessionLive, liveRoom, liveSession, memberships, membershipScope, roomAccess,
   sealedRound, sessionBindings, settlementComplete,
-} from '../room-store'
-import type { Joined, Session } from '../room-store'
+} from './room-store'
+import type { Joined, Session } from './room-store'
 
 export function issueProfileInvite(db: D1Database, room: string, id: string, session: Session, hash: string) {
   const member = membershipScope(room, session)

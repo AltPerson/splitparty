@@ -1,8 +1,8 @@
 import { defaultRoomCurrency } from '../../domain/room-currency'
 import type { RoomCurrency } from '../../domain/room-currency'
 import type { ParticipantName } from '../../domain/room-names'
-import { liveSession, sessionBindings, withRoomCode } from '../room-store'
-import type { Invitation, Membership, Session } from '../room-store'
+import { liveSession, sessionBindings, withRoomCode } from './room-store'
+import type { Invitation, Membership, Session } from './room-store'
 
 export type CreateRoomInput = {
   session: Session

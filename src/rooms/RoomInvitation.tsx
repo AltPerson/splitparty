@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react'
-import { guestSession } from '../guest-session'
-import { useCopy } from '../language'
-import { InvitationContent } from '../room-entry'
-import { QueryProblem } from '../route-failure'
+import { guestSession } from '../identity/guest-session'
+import { formatRoomCode, normalizeRoomCode } from '../../domain/room-codes'
+import { useCopy, useLanguage } from '../localization/language'
+import { localizedInvitationUrl } from '../transport/api'
+import { Icon } from '../shared/ui/Icon'
+import { CopyButton } from '../shared/sharing/CopyButton'
+import { ShareQr } from '../shared/sharing/ShareQr'
+import { QueryProblem } from '../shared/feedback/route-failure'
 import { readRoomInvitation } from './api/room-invitation'
 import type { Invitation } from './api/room-invitation'
 
@@ -72,4 +76,22 @@ export function RoomInvitation({ guest, roomId }: { guest: string; roomId: strin
     setAttempt(value => value + 1)
   }
   return <QueryProblem error={state.error} busy={state.status === 'retrying'} retry={retry} />
+}
+
+function InvitationContent({ code, href, guest }: { code: string; href: string; guest: string }) {
+  const copy = useCopy()
+  const language = useLanguage()
+  const canonical = normalizeRoomCode(code)
+  const formatted = canonical ? formatRoomCode(canonical) : code
+  const url = localizedInvitationUrl(href, language)
+
+  return <div className="form-stack">
+    <ShareQr url={url} />
+    <div className="invite-code"><span>{copy("Код кімнати", "Room code")}</span><code>{formatted}</code></div>
+    <div className="invite-preview"><Icon name="link" /><code>{url}</code></div>
+    <div className="invite-copy-actions">
+      <CopyButton value={formatted} label={copy("Скопіювати код", "Copy code")} target="код" guest={guest} primary />
+      <CopyButton value={url} label={copy("Скопіювати посилання", "Copy link")} target="посилання" guest={guest} />
+    </div>
+  </div>
 }

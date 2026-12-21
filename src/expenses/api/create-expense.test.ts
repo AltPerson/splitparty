@@ -1,6 +1,6 @@
 import { readExpense } from './expenses'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isAmbiguousWrite } from '../../api'
+import { isAmbiguousWrite } from '../../transport/api'
 import { createExpense } from './create-expense'
 
 const guest = '56c780fb-7d23-4b7f-8983-cd4f011da698'

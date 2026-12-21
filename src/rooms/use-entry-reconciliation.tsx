@@ -1,9 +1,9 @@
 import { Link } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
-import type { Membership } from '../api'
-import { guestSession } from '../guest-session'
-import { useCopy } from '../language'
-import { useMounted } from '../use-mounted'
+import type { Membership } from '../transport/api'
+import { guestSession } from '../identity/guest-session'
+import { useCopy } from '../localization/language'
+import { useMounted } from '../shared/hooks/use-mounted'
 import { readMemberships } from './memberships'
 import { roomPath } from './navigation'
 

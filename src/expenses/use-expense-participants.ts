@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { useApiCopy, useCopy, useLanguage } from '../language'
+import { useApiCopy, useCopy, useLanguage } from '../localization/language'
 import { newParticipantName } from '../../domain/room-names'
-import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
-import type { RefreshOverview, RoomDetails, RoomOverview } from '../api'
-import { hasDeparted } from '../participant-label'
-import { queryClient, roomKey } from '../guest-session'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../transport/api'
+import type { RefreshOverview, RoomDetails, RoomOverview } from '../transport/api'
+import { hasDeparted } from '../localization/participant-label'
+import { queryClient, roomKey } from '../identity/guest-session'
 import { addRoomParticipant, isProfileCreationBlocked, uncertainParticipantAddition } from '../rooms/api/participant-addition'
 
 export function useExpenseParticipants({ guest, data, refreshRoom, openedRoom, intentAtReview, pendingMissing, unavailable, mounted }: {

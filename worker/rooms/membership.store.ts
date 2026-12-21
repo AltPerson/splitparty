@@ -1,6 +1,6 @@
 import type { ParticipantName } from '../../domain/room-names'
-import { isSessionLive, memberships, ordinaryMember, roomAccess, sessionBindings } from '../room-store'
-import type { MemberIntent, Membership, Session } from '../room-store'
+import { isSessionLive, memberships, ordinaryMember, roomAccess, sessionBindings } from './room-store'
+import type { MemberIntent, Membership, Session } from './room-store'
 
 export function addUnclaimed(db: D1Database, id: string, session: Session, profile: ParticipantName, now: number, generation: number) {
   return db.prepare(`INSERT INTO participants (id, room_id, display_name, normalized_name, created_at)

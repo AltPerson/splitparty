@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { ApiError } from '../api'
+import { ApiError } from '../transport/api'
 import { roomAccessFailure } from './room-access'
 
 it.each([

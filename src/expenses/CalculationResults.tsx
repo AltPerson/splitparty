@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useCopy } from '../language'
-import type { CalculationPair } from '../api'
+import { useCopy } from '../localization/language'
+import type { CalculationPair } from '../transport/api'
 import emptySettlements from '../assets/art/empty-settlements.svg'
-import { useRoomMoney } from '../room-currency'
-import { Empty, Icon } from '../ui'
+import { useRoomMoney } from '../localization/room-currency'
+import { Empty } from './Empty'
+import { Icon } from '../shared/ui/Icon'
 
 export function CalculationResults({pairs,hasFinalized,pending,closed,close}:{
   pairs:CalculationPair[];hasFinalized:boolean;pending:boolean;closed:boolean;close:()=>void

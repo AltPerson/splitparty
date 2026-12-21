@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
-import { useCopy } from '../../language'
-import { Icon, Sheet } from '../../ui'
+import { useCopy } from '../../localization/language'
+import { Icon } from '../../shared/ui/Icon'
+import { Sheet } from '../../shared/ui/Sheet'
 import { RoomClockTooltip, RoomTime } from '../RoomClock'
 import type { useCreationLimits } from './use-creation-limits'
 

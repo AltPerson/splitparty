@@ -2,7 +2,7 @@
 import identity from '../identity/worker'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import realtime, { countedStorageState, counters, measured } from './worker'
-import { RoomSync } from '../../worker/room-sync'
+import { RoomSync } from '../../worker/realtime/room-sync'
 import type { WorkerEnv } from '../../worker/environment'
 
 type Env = WorkerEnv & { METER: D1Database }

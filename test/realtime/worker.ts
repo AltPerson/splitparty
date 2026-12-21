@@ -1,6 +1,6 @@
 // Local-only fixture. Never used by a deployable Wrangler configuration.
 import app from '../../worker/index'
-import { RoomSync } from '../../worker/room-sync'
+import { RoomSync } from '../../worker/realtime/room-sync'
 import type { WorkerEnv } from '../../worker/environment'
 
 export const counters = () => ({ attempts: 0, covered: 0, reads: 0, writes: 0, sessionWrites: 0 })

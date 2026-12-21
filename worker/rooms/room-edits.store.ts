@@ -1,6 +1,6 @@
 import type { ParticipantName } from '../../domain/room-names'
-import { isSessionLive, membershipScope, roomAccess } from '../room-store'
-import type { MemberIntent, Membership, Session } from '../room-store'
+import { isSessionLive, membershipScope, roomAccess } from './room-store'
+import type { MemberIntent, Membership, Session } from './room-store'
 
 export function removeProfile(db: D1Database, room: string, id: string, session: Session, intent: MemberIntent) {
   const actor = membershipScope(room, session, { intent })

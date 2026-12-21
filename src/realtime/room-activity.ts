@@ -1,5 +1,5 @@
-import { sameRoomViewer } from '../api'
-import type { RoomDetails, RoomOverview } from '../api'
+import { sameRoomViewer } from '../transport/api'
+import type { RoomDetails, RoomOverview } from '../transport/api'
 import type { FreeProfileChange } from '../rooms/api/free-profiles'
 import type { RoomActivityEvent } from '../notifications/notification-events'
 

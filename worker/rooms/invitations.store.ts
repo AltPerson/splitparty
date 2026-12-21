@@ -1,7 +1,7 @@
 import { invitationPageSize } from '../../domain/invitation-preview'
 import type { InvitationPage } from '../../domain/invitation-preview'
-import { lifecycleChanged, liveRoom, liveSession, openInvitation, sealedRound, sessionBindings, withRoomCode } from '../room-store'
-import type { Invitation, InvitationCredential, Session } from '../room-store'
+import { lifecycleChanged, liveRoom, liveSession, openInvitation, sealedRound, sessionBindings, withRoomCode } from './room-store'
+import type { Invitation, InvitationCredential, Session } from './room-store'
 
 export async function memberInvitation(db: D1Database, id: string, session: Session): Promise<Invitation | null> {
   const activeMember = `SELECT r.id FROM rooms AS r WHERE r.id = ? AND r.closed_at IS NULL AND ${liveRoom}

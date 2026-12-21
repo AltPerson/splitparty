@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { formatRoomTime } from '../api'
-import { useCopy } from '../language'
-import { Icon } from '../ui'
+import { formatRoomTime } from '../transport/api'
+import { useCopy } from '../localization/language'
+import { Icon } from '../shared/ui/Icon'
 
 export function RoomTime({ atMs }: { atMs: number }) {
   const copy = useCopy()

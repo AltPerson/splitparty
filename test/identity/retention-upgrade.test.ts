@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { accessExpiry, activeSession, legacyRecoverySeconds, sessionIdleSeconds } from '../../worker/retention-policy'
+import { accessExpiry, activeSession, legacyRecoverySeconds, sessionIdleSeconds } from '../../worker/cleanup/retention-policy'
 
 it('applies migration 0040 to populated 0039 without overwriting old room or credential dates', () => {
   const db = new DatabaseSync(':memory:')

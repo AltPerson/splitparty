@@ -1,6 +1,6 @@
 import { newAllocationPolicy } from '../../../domain/settlement'
 import { expenseMutation, expenseResponse } from './expenses'
-import type { ExpenseAttempt } from '../../expense-attempt'
+import type { ExpenseAttempt } from '../expense-attempt'
 
 type CreateExpenseRequest = {
   guest: string

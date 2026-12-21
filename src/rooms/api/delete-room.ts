@@ -1,4 +1,4 @@
-import { record, request } from '../../api'
+import { record, request } from '../../transport/api'
 
 function deletionPath(roomId: string) {
   return `/api/rooms/${encodeURIComponent(roomId)}/delete` as const

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
-import { ApiError } from '../../api'
-import { guestSession } from '../../guest-session'
-import type { ReportFailure } from '../../route-failure'
+import { ApiError } from '../../transport/api'
+import { guestSession } from '../../identity/guest-session'
+import type { ReportFailure } from '../../shared/feedback/route-failure'
 import { appendInvitationPage, loadInvitationPage, previewInvitation } from '../api/join-room'
 import type { InvitationPreview, ReturnTarget } from '../api/join-room'
 

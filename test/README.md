@@ -56,6 +56,8 @@ Run `node test/identity/<name>.mjs` separately.
 
 ## Visual scenarios
 
+For #124, run `node test/visual/run.mjs api-entry-overlap api-room-management-failures interaction-states` for late Join, accepted deletion and held-button contrast. Run `node test/realtime/activity.mjs` for Guide grip taps and interrupted drags with live notifications. Include both preview builds for the rollback and roster conflict cases in `expense-reload.mjs`.
+
 Run `node test/visual/run.mjs api-settlement-conflicts` after a normal build, or omit the name for all scenarios. [run.mjs](visual/run.mjs) selects exact filename stems, removes duplicates and runs them in filename order. An unknown name rejects the whole selection. Match `VITE_LANGUAGE_PREVIEW` at build and run time for the language and legal checks.
 
 For room changes, run `node test/visual/run.mjs api-room-management api-room-management-failures` for roster, duplicate submission, profile claims, lost writes, reconnect and deletion. The transfer checks previously in those two files now run independently via `node test/visual/run.mjs api-access-transfer api-access-transfer-failures`. They retain the real replacement cooldown, identity isolation, concurrent redemption and read-only recovery. Pass all four names for both groups. Keep `api-notifications` for the layout matrix and `api-invitation-qr` for the language-preview QR lifecycle.

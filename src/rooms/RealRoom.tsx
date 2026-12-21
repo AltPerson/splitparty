@@ -3,19 +3,23 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { retainedRoomProfileLimit, roomLifetimeSeconds } from '../../domain/room-capacity'
 import { defaultRoomCurrency } from '../../domain/room-currency'
-import { ApiError, sameRoomViewer } from '../api'
-import type { Membership, RoomDetails, RoomOverview } from '../api'
-import { clearAttempt } from '../expense-attempt'
-import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../guest-session'
-import { useCopy } from '../language'
-import { LiveExpenses } from '../live-expenses'
-import { participantCount } from '../participant-count'
+import { ApiError, sameRoomViewer } from '../transport/api'
+import type { Membership, RoomDetails, RoomOverview } from '../transport/api'
+import { clearAttempt } from '../expenses/expense-attempt'
+import { formerRoomsKey, guestSession, queryClient, roomKey, roomsKey } from '../identity/guest-session'
+import { useCopy } from '../localization/language'
+import { LiveExpenses } from '../expenses/LiveExpenses'
+import { participantCount } from '../localization/participant-count'
 import { RecoveryDialog } from '../recovery/RecoveryDialog'
-import { RoomCurrencyContext } from '../room-currency'
-import { canRetryRead, QueryProblem, RouteFailure, useRateLimitDeadline } from '../route-failure'
-import type { ReportFailure } from '../route-failure'
-import { Icon, LoadingPrompt, RealHeader, RoomSkeleton, Sheet, useLoadingPromptDelay } from '../ui'
-import { useMounted } from '../use-mounted'
+import { RoomCurrencyContext } from '../localization/room-currency'
+import { canRetryRead, QueryProblem, RouteFailure, useRateLimitDeadline } from '../shared/feedback/route-failure'
+import type { ReportFailure } from '../shared/feedback/route-failure'
+import { Icon } from '../shared/ui/Icon'
+import { LoadingPrompt, useLoadingPromptDelay } from '../shared/ui/LoadingPrompt'
+import { Header } from '../shared/ui/Header'
+import { Sheet } from '../shared/ui/Sheet'
+import { ListSkeleton } from '../shared/ui/ListSkeleton'
+import { useMounted } from '../shared/hooks/use-mounted'
 import { RoomSyncNotice, useRoomSync } from '../realtime/use-room-sync'
 import { MembershipControl } from './MembershipControl'
 import { financePath, recordRoomActivity } from './navigation'
@@ -27,6 +31,17 @@ import { RoomInvitation } from './RoomInvitation'
 import { RoomPeople } from './RoomPeople'
 import { roomAccessFailure } from './room-access'
 import { useRoomName } from './use-room-name'
+
+function RoomSkeleton() {
+  return <main className="workspace workspace-room workspace-live-room room-skeleton" id="main" aria-hidden="true">
+    <div className="room-header">
+      <div className="skeleton"><span /><span /></div>
+      <span className="illustration gathering-art" />
+    </div>
+    <div className="room-skeleton-actions"><span /><span /></div>
+    <ListSkeleton />
+  </main>
+}
 
 export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLost, reportFailure }: {
   id: string; guest: string | null; sessionPending: boolean; sessionError: unknown
@@ -66,10 +81,10 @@ export function RealRoom({ id, guest, sessionPending, sessionError, onSessionLos
   useDeniedRoomCleanup({ guest, id, failure })
 
   if (guest && leavingGuest === guest && (failure || !query.data)) {
-    return <><RealHeader room /><RoomSkeleton /><p className="sr-only" role="status">{copy("Виходимо з кімнати…", "Leaving the room…")}</p></>
+    return <><Header room /><RoomSkeleton /><p className="sr-only" role="status">{copy("Виходимо з кімнати…", "Leaving the room…")}</p></>
   }
   if (loading) return <>
-    <div inert={showLoadingPrompt}><RealHeader room /><RoomSkeleton /></div>
+    <div inert={showLoadingPrompt}><Header room /><RoomSkeleton /></div>
     {showLoadingPrompt
       ? <LoadingPrompt title={copy("Відкриваємо кімнату", "Opening room")} status={sessionPending ? copy("Перевіряємо сесію…", "Checking your session…") : copy("Завантажуємо кімнату…", "Loading room…")}
         icon="lock" cancel={() => void navigate('/', { replace: true })} />
@@ -177,7 +192,7 @@ function RoomShell({
   }
 
   return <RoomCurrencyContext.Provider value={room.currency ?? defaultRoomCurrency}>
-    <RealHeader room actions={<div className="live-room-top-actions">
+    <Header room actions={<div className="live-room-top-actions">
       <Link className="icon-button" onClick={recordRoomActivity} to="/#my-rooms" aria-label={copy('До моїх кімнат', 'Back to my rooms')} title={copy('До моїх кімнат', 'Back to my rooms')}><Icon name="back" /></Link>
       <button ref={profileAccessButton} className="icon-button profile-access-trigger" type="button"
         aria-label={copy("Доступ до профілю", "Profile access")} title={copy("Доступ до профілю", "Profile access")} aria-haspopup="dialog"

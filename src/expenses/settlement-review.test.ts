@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { newAllocationPolicy } from '../../domain/settlement'
-import type { RoomExpense, SettlementRound } from '../api'
+import type { RoomExpense, SettlementRound } from '../transport/api'
 import { reviewSettlement } from './settlement-review'
 
 const first: RoomExpense = {

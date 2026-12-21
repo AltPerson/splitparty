@@ -1,9 +1,9 @@
 import { retainedRoomProfileLimit } from '../../../domain/room-capacity'
-import { ApiError, isId, isRoomDetails, record, request, sameRoomViewer } from '../../api'
+import { ApiError, isId, isRoomDetails, record, request, sameRoomViewer } from '../../transport/api'
 import { activeSnapshot, asOverview, expenseRecoveryResponse, expensesPath } from '../../expenses/api/expenses'
 import { completeHistoryPair } from '../../expenses/api/settlements'
 import { knownCalculation, parseCalculation } from '../../expenses/api/calculations'
-import type { ActiveSnapshot, Calculation, HistorySnapshot, RoomOverview, SettlementRound, RoomExpense } from '../../api'
+import type { ActiveSnapshot, Calculation, HistorySnapshot, RoomOverview, SettlementRound, RoomExpense } from '../../transport/api'
 
 type RoomRead = { guest: string; roomId: string; signal?: AbortSignal }
 

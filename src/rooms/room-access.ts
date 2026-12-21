@@ -1,4 +1,4 @@
-import { ApiError } from '../api'
+import { ApiError } from '../transport/api'
 
 // Both outcomes hide the room. Only a confirmed loss invalidates an unfinished purchase.
 export function roomAccessFailure(error: unknown) {
