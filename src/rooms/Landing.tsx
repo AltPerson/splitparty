@@ -32,6 +32,12 @@ export function Landing({ currentGuest, home, inert, findRoom, memberships, crea
   const creationReasonId = useId()
   const navigate = useNavigate()
 
+  function cancelPreview() {
+    pending.current?.abort()
+    pending.current = null
+    setLoading(false)
+  }
+
   // Home stays mounted under route and hash overlays. Only the same guest may keep the typed code.
   const previousGuest = useRef(currentGuest)
   useLayoutEffect(() => {
@@ -42,11 +48,7 @@ export function Landing({ currentGuest, home, inert, findRoom, memberships, crea
       setFailure(undefined)
       setRetryAt(0)
     }
-    if (!home || replaced) {
-      pending.current?.abort()
-      pending.current = null
-      setLoading(false)
-    }
+    if (!home || replaced) cancelPreview()
   }, [currentGuest, home])
   useLayoutEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
@@ -68,6 +70,11 @@ export function Landing({ currentGuest, home, inert, findRoom, memberships, crea
     setLoading(true)
     const request = new AbortController()
     pending.current = request
+    // A local sheet can take over Home without changing the URL.
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.closest('dialog[open]')) cancelPreview()
+    }
+    document.addEventListener('focusin', onFocus, { capture: true, signal: request.signal })
     try {
       const result = await findRoom(code, request.signal)
       if (request.signal.aborted) return
@@ -78,6 +85,7 @@ export function Landing({ currentGuest, home, inert, findRoom, memberships, crea
         setRetryAt(result.retryAt ?? 0)
       }
     } finally {
+      document.removeEventListener('focusin', onFocus, true)
       if (pending.current === request) {
         pending.current = null
         setLoading(false)

@@ -30,9 +30,9 @@ type Feedback = {
   onRecovered: (purpose: AccessPurpose, guest: string) => void
 }
 
-export function LiveRoutes({ recovering, ...feedback }: Feedback & { recovering: boolean }) {
+export function LiveRoutes({ recovering, noticeOpen, ...feedback }: Feedback & { recovering: boolean; noticeOpen: boolean }) {
   return <Routes>
-    <Route element={<LiveLayout {...feedback} landing recovering={recovering} />}>
+    <Route element={<LiveLayout {...feedback} landing recovering={recovering} noticeOpen={noticeOpen} />}>
       <Route path="/" element={<Home />} />
       <Route path="/create" caseSensitive element={<Home overlay="create" />} />
       <Route path="/join" caseSensitive element={<Join />} />
@@ -60,7 +60,8 @@ type LiveContext = Feedback & {
 }
 
 // Session, deletion receipts and the code draft outlive individual screens.
-function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedback & {
+function LiveLayout({ landing = false, recovering = false, noticeOpen = false, ...feedback }: Feedback & {
+  noticeOpen?: boolean
   landing?: boolean
   recovering?: boolean
 }) {
@@ -77,7 +78,7 @@ function LiveLayout({ landing = false, recovering = false, ...feedback }: Feedba
   const { session, verifiedGuest } = rooms
   const entry = useCodeEntry({ pathname, currentGuest: session.data, verifiedGuest })
 
-  const { background, creation } = useLanding({ rooms, entry, problem: feedback.landingProblem, hasLanding })
+  const { background, creation } = useLanding({ rooms, entry, problem: feedback.landingProblem, hasLanding, noticeOpen })
 
   useEffect(clearRetiredPaymentMarkers, [])
   useEffect(() => {
@@ -125,11 +126,12 @@ function homeOverlay(hash: string) {
 }
 
 // Keep allowance and availability observers mounted when the overlay changes.
-function useLanding({ rooms, entry, problem, hasLanding }: {
+function useLanding({ rooms, entry, problem, hasLanding, noticeOpen }: {
   rooms: LiveContext['rooms']
   entry: LiveContext['entry']
   problem?: LandingProblem
   hasLanding: boolean
+  noticeOpen: boolean
 }) {
   const { hash, pathname } = useLocation()
   const creating = pathname === '/create'
@@ -139,7 +141,7 @@ function useLanding({ rooms, entry, problem, hasLanding }: {
   const checkAvailability = !recovering && (creating || pathname === '/' && canCreate)
   const { allowance, availability, creationUnavailable } = useCreationLimits(hasLanding ? verifiedGuest : undefined, checkAvailability)
   const overlay = pathname === '/' ? homeOverlay(hash) : undefined
-  const background = <Landing home={pathname === '/' && !overlay} inert={overlay?.kind === 'return'} currentGuest={session.data} findRoom={entry.findRoom} canCreate={canCreate}
+  const background = <Landing home={pathname === '/' && !overlay && !noticeOpen} inert={overlay?.kind === 'return'} currentGuest={session.data} findRoom={entry.findRoom} canCreate={canCreate}
     creationUnavailable={recovering ? undefined : creationUnavailable}
     creationLimits={!recovering && (creating || pathname === '/') &&
       <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}
