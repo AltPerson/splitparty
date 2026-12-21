@@ -79,7 +79,9 @@ async function checkLeave(browser, runtime, order) {
     const updated = page.waitForResponse(origin + '/api/rooms')
     receipt.resolve()
     assert.equal(await saved.finished(), null)
-    assert.ok((await updated).ok())
+    const list = await updated
+    assert.ok(list.ok())
+    assert.deepEqual((await list.json()).rooms, [])
     const history = dialog('Мої розрахунки')
     if (unfinished) await history.waitFor()
     if (order === 'receipt-first') await releasePreview()
@@ -94,6 +96,9 @@ async function checkLeave(browser, runtime, order) {
     } else {
       await prompt.waitFor({ state: 'hidden' })
       assert.equal(await page.locator('dialog[open]').count(), 0)
+      await page.getByRole('link', { name: 'Увійти до кімнати: Подорож' }).waitFor({ state: 'detached' })
+      assert.equal(await page.getByLabel('Є код кімнати?').inputValue(), second.joinCode)
+      assert.ok(await page.getByRole('button', { name: 'Приєднатися до кімнати' }).isEnabled())
     }
     console.log('PASS leave', order)
   } finally {

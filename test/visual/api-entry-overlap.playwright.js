@@ -121,7 +121,8 @@ async (page, financeHeaders, roomFixture) => {
     await submit.waitFor()
     check(posts.length === 1 && posts[0] === rooms + '/' + own.room.id + '/delete' &&
       (await api(tab, '/api/rooms/' + second.room.id)).ok(), 'One deletion and neighboring membership intact')
-    await submit.click()
+    const fresh = await holdPreview()
+    check(!await fresh(), 'A new request delivers its own preview after dismissal')
     await tab.waitForURL(base + '/join')
     await role(tab, 'textbox', 'Як тебе називати?').fill('Саша')
     await role(tab, 'button', 'Приєднатися').click()
@@ -133,7 +134,7 @@ async (page, financeHeaders, roomFixture) => {
     const tab = await newTab()
     await createSession(tab)
     const path = '/api/rooms/' + second.room.id
-    const joined = await api(tab, '/api/invitations/join', 'POST', { code: second.joinCode, displayName: 'Гість' })
+    const joined = await api(tab, '/api/invitations/join', 'POST', { token: second.invitationUrl.split('#')[1], displayName: 'Гість' })
     const { participantId } = await joined.json()
     const expense = await api(other, path + '/expenses', 'POST', {
       description: 'Таксі', amount: 120, payerId: second.room.participantId, consumerIds: [participantId],
@@ -201,9 +202,9 @@ async (page, financeHeaders, roomFixture) => {
           !await tab.locator('#room-code-error').count(), 'The same guest retains the Home draft after ' + kind)
       }
     }
-    for (const label of ['Конфіденційність', 'Умови використання']) {
+    for (const label of ['Конфіденційність', 'Умови використання', 'Ліміти створення']) {
       const release = await holdPreview()
-      await role(tab, 'button', label).click()
+      await role(tab, 'button', label === 'Ліміти створення' ? label + ':' : label).click()
       const dialog = role(tab, 'dialog', label)
       await dialog.waitFor()
       check(await release() && tab.url() === base + '/' &&
@@ -214,7 +215,7 @@ async (page, financeHeaders, roomFixture) => {
     await tab.evaluate(() => { globalThis.location.hash = 'my-rooms' })
     await tab.waitForURL(base + '/#my-rooms')
     const anchored = await holdPreview()
-    await tab.locator('#my-rooms').focus()
+    await create.focus()
     check(!await anchored(true), 'The ordinary anchor keeps the Home form active')
     await tab.locator('#room-code-error').waitFor()
     const beforeReplacement = previews
