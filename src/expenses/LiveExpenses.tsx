@@ -1,5 +1,5 @@
 import { readExpense } from './api/expenses'
-import { clearAttempt, isMemoryOnly, markUnknownAttempt, readAttempt, rememberAttempt } from './expense-attempt'
+import { clearAttempt, markUnknownAttempt, readPurchase, rememberAttempt, requireUpgrade } from './expense-attempt'
 import type { SaveAttempt } from './expense-attempt'
 import { useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from '../localization/language'
@@ -40,9 +40,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     try { return sessionStorage.getItem(settlementReviewKey) === '1' ? {} : undefined }
     catch { return undefined }
   })
-  const [{ pendingCreate, memoryOnly, upgradeRequired }, setPurchase] = useState(() => ({
-    pendingCreate: readAttempt(guest, room), memoryOnly: isMemoryOnly(guest, room.id), upgradeRequired: false,
-  }))
+  const [{ pendingCreate, memoryOnly, upgradeRequired }, setPurchase] = useState(() => readPurchase(guest, room))
   useEffect(() => {
     if (pendingCreate === 'unknown') markUnknownAttempt(guest, room)
   }, [guest, room, pendingCreate])
@@ -170,9 +168,8 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
 
   const saveAttempt: SaveAttempt = attempt => {
     if (typeof attempt === 'object' && 'upgrade' in attempt) {
-      // The editor can close while this purchase still needs a compatible server.
-      setPurchase(current => typeof current.pendingCreate === 'object' && current.pendingCreate.operationId === attempt.upgrade
-        ? { ...current, upgradeRequired: true } : current)
+      requireUpgrade(guest, room, attempt.upgrade)
+      setPurchase(readPurchase(guest, room))
       return
     }
     const memoryOnly = typeof attempt === 'object' && !rememberAttempt(guest, room.id, attempt)

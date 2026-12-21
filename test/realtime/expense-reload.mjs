@@ -67,10 +67,10 @@ async function check(browser, runtime, mode) {
       if (refresh) return route.fulfill({ response, json: { expense } })
       return route.fulfill({response})
     })
-    if (noStorage) {
+    if (noStorage || mode === 'rollback-reopen') {
       await page.goto(origin)
       await page.getByRole('link',{name:'Enter room: Recovery'}).click()
-      await page.evaluate(() => {
+      if (noStorage) await page.evaluate(() => {
         const storage = globalThis.Storage.prototype
         const write = storage.setItem
         storage.setItem = function(key,value) {
@@ -104,6 +104,12 @@ async function check(browser, runtime, mode) {
       } else {
         await page.keyboard.press('Escape')
         await dialog.waitFor({state:'hidden'})
+        await recover.click()
+        assert.ok(await button('Start a new purchase').isDisabled())
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({state:'hidden'})
+        await page.goBack()
+        await page.getByRole('link',{name:'Enter room: Recovery'}).click()
         await recover.click()
       }
       await dialog.locator('button[aria-label="Close dialog"]:enabled').waitFor()

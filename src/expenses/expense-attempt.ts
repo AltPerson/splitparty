@@ -38,7 +38,7 @@ const markerFor = (guest: string, room: string) => legacyPrefix + guest + ':' + 
 const keyFor = (guest: string, room: string) => prefix + guest + ':' + room
 // Survives a modal or route remount even if the browser denies storage.
 type ReviewScope = Pick<Membership, 'participantId' | 'membershipVersion'>
-const pending = new Map<string, ExpenseAttempt | ReviewScope>()
+const pending = new Map<string, { value: ExpenseAttempt | ReviewScope; upgradeRequired?: boolean }>()
 
 function sameMembership(scope: ReviewScope, room: Membership) {
   return scope.participantId === room.participantId && scope.membershipVersion === room.membershipVersion
@@ -67,7 +67,7 @@ function validAttempt(value: unknown): value is ExpenseAttempt {
 
 export function readAttempt(guest: string, room: Membership): PendingCreate {
   const key = keyFor(guest, room.id)
-  const cached = pending.get(key)
+  const cached = pending.get(key)?.value
   if (cached && !('operationId' in cached)) return 'unknown'
   let raw: ReviewScope | string | null
   try { raw = cached ?? sessionStorage.getItem(key) ?? sessionStorage.getItem(markerFor(guest, room.id)) }
@@ -81,9 +81,22 @@ export function readAttempt(guest: string, room: Membership): PendingCreate {
   } catch { return 'unknown' }
 }
 
-export function isMemoryOnly(guest: string, room: string) {
+// Incompatibility belongs to this tab's attempt, never to the serialized financial payload.
+export function readPurchase(guest: string, room: Membership) {
+  const pendingCreate = readAttempt(guest, room)
+  const upgradeRequired = typeof pendingCreate === 'object' && pending.get(keyFor(guest, room.id))?.upgradeRequired === true
+  return { pendingCreate, memoryOnly: isMemoryOnly(guest, room.id), upgradeRequired }
+}
+
+export function requireUpgrade(guest: string, room: Membership, operationId: string) {
+  const attempt = readAttempt(guest, room)
+  if (typeof attempt !== 'object' || attempt.operationId !== operationId) return
+  pending.set(keyFor(guest, room.id), { value: attempt, upgradeRequired: true })
+}
+
+function isMemoryOnly(guest: string, room: string) {
   const key = keyFor(guest, room)
-  const attempt = pending.get(key)
+  const attempt = pending.get(key)?.value
   if (!attempt || !('operationId' in attempt)) return false
   try { return sessionStorage.getItem(key) !== JSON.stringify(attempt) }
   catch { return true }
@@ -91,7 +104,7 @@ export function isMemoryOnly(guest: string, room: string) {
 
 export function rememberAttempt(guest: string, room: string, attempt: ExpenseAttempt) {
   const key = keyFor(guest, room)
-  pending.set(key, attempt)
+  pending.set(key, { value: attempt })
   try { sessionStorage.setItem(markerFor(guest, room), '1') } catch { /* Best-effort warning on rollback. */ }
   try {
     sessionStorage.setItem(key, JSON.stringify(attempt))
@@ -111,10 +124,10 @@ export function needsLegacyReview(guest: string, room: string) {
 
 export function markUnknownAttempt(guest: string, room: Membership) {
   const key = keyFor(guest, room.id)
-  const cached = pending.get(key)
+  const cached = pending.get(key)?.value
   if (cached && !('operationId' in cached) && sameMembership(cached, room)) return
   // Keep only the scope for confirmed leave cleanup, never the obsolete input or UUID.
-  pending.set(key, { participantId: room.participantId, membershipVersion: room.membershipVersion })
+  pending.set(key, { value: { participantId: room.participantId, membershipVersion: room.membershipVersion } })
   try { sessionStorage.removeItem(key) } catch { /* Memory takes precedence. */ }
   try { sessionStorage.removeItem(ownerFor(guest, room.id)) } catch { /* Storage unavailable. */ }
   try { sessionStorage.setItem(markerFor(guest, room.id), '1') } catch { /* Keep the warning in memory. */ }
@@ -128,7 +141,7 @@ export function clearAttempt(guest: string, room: string) {
 }
 
 export function clearMembershipAttempt(guest: string, room: Membership) {
-  const scope = pending.get(keyFor(guest, room.id)) ?? readAttempt(guest, room)
+  const scope = pending.get(keyFor(guest, room.id))?.value ?? readAttempt(guest, room)
   if (typeof scope === 'object' && sameMembership(scope, room)) clearAttempt(guest, room.id)
 }
 
