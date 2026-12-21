@@ -38,8 +38,6 @@ await runBrowser(async (browser, runtime) => {
   const intent = ({ details: { room } }) => ({
     'X-Membership-Version': String(room.membershipVersion), 'X-Roster-Version': String(room.rosterVersion),
   })
-  if (!baselineAssets) await checkGuideFeedback()
-
   async function checkGuideFeedback() {
     const host = await actor()
     const reader = await actor({
@@ -48,10 +46,9 @@ await runBrowser(async (browser, runtime) => {
     const { room, invitationUrl } = await call(host, '/api/rooms', 'POST', { name: 'Guide', displayName: 'Host' })
     await call(reader, '/api/invitations/join', 'POST', { token: new URL(invitationUrl).hash.slice(1), displayName: 'Reader' })
     const mobile = reader.context
-    const page = await mobile.newPage()
+    const { page } = await open(reader, room)
     const path = '/api/rooms/' + room.id
     const overview = path + '/expenses?include=active'
-    await page.goto(runtime.origin + '/rooms/' + room.id)
     await until(() => runtime.requests.filter(r => r.path.startsWith(overview)).length >= 2, 'Guide ready snapshot')
     await page.getByRole('link', { name: 'Як користуватися' }).tap()
     const guide = page.getByRole('dialog', { name: 'Як користуватися' })
@@ -108,7 +105,7 @@ await runBrowser(async (browser, runtime) => {
   const token = new URL(created.invitationUrl).hash.slice(1)
   await call(peer, '/api/invitations/join', 'POST', { token, displayName: 'Peer' })
 
-  async function open(actor) {
+  async function open(actor, room = created.room) {
     const page = await actor.context.newPage()
     const client = { page, ready: 0 }
     await page.addInitScript(() => {
@@ -123,11 +120,12 @@ await runBrowser(async (browser, runtime) => {
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (runtime.parseFrame(payload)?.type === 'ready') client.ready++
     }))
-    await page.goto(runtime.origin + '/rooms/' + created.room.id)
-    await page.getByRole('heading', { name: 'Live activity fixture' }).waitFor()
+    await page.goto(runtime.origin + '/rooms/' + room.id)
+    await page.getByRole('heading', { name: room.name, exact: true }).waitFor()
     await until(() => client.ready > 0, 'live browser subscription')
     return client
   }
+  if (!baselineAssets) await checkGuideFeedback()
   const a = await open(owner), b = await open(peer), duplicate = await open(peer)
   const clients = [a,b,duplicate]
   const watched = [b,duplicate]
