@@ -311,9 +311,8 @@ function NotificationDelivery({ item, host, dismiss }: {
     document.addEventListener('click', guardActivation, true)
     viewport?.addEventListener('resize', schedule)
     viewport?.addEventListener('scroll', schedule)
-    dialog?.addEventListener('animationstart', schedule)
-    dialog?.addEventListener('animationend', schedule)
-    dialog?.addEventListener('transitionend', schedule)
+    const motionEvents = ['animationstart', 'animationend', 'animationcancel', 'transitionend', 'transitioncancel']
+    for (const type of motionEvents) dialog?.addEventListener(type, schedule)
     place()
     return () => {
       cancelAnimationFrame(frame)
@@ -326,9 +325,7 @@ function NotificationDelivery({ item, host, dismiss }: {
       document.removeEventListener('click', guardActivation, true)
       viewport?.removeEventListener('resize', schedule)
       viewport?.removeEventListener('scroll', schedule)
-      dialog?.removeEventListener('animationstart', schedule)
-      dialog?.removeEventListener('animationend', schedule)
-      dialog?.removeEventListener('transitionend', schedule)
+      for (const type of motionEvents) dialog?.removeEventListener(type, schedule)
     }
   }, [item, host])
 

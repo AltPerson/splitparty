@@ -56,18 +56,43 @@ await runBrowser(async (browser, runtime) => {
     const cdp = await mobile.newCDPSession(page)
     const moveAway = () => page.mouse.move(4, page.viewportSize().height - 4)
     await moveAway()
+    const toast = guide.locator('.notification').filter({ hasText: 'Додано витрату.' })
+
+    async function dragGrip() {
+      const box = await grip.boundingBox()
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 45 }] })
+      await page.waitForFunction(() => {
+        const sheet = globalThis.document.querySelector('dialog.sheet-dragging')
+        return sheet && new globalThis.DOMMatrix(globalThis.getComputedStyle(sheet).transform).m42 > 0
+      })
+    }
+    async function cancelDrag() {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    }
+    async function addExpense(description) {
+      await call(host, path + '/expenses', 'POST', {
+        description, amount: 100, payerId: room.participantId, consumerIds: [room.participantId],
+      }, intent(await call(host, overview)))
+    }
+    async function checkVisibleToast() {
+      await toast.waitFor({ state: 'attached' })
+      await guide.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(a => a.finished)))
+      assert.equal(await guide.evaluate(node => globalThis.getComputedStyle(node).transform), 'none')
+      assert.equal(await toast.getAttribute('data-host-moving'), null)
+      assert.ok(await toast.evaluate(node => {
+        const rect = node.getBoundingClientRect()
+        return node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
+      }))
+    }
+
     for (const gesture of ['tap', 'cancel']) {
       if (gesture === 'tap') await grip.tap()
       else {
-        const box = await grip.boundingBox()
-        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 45 }] })
-        await page.waitForFunction(() => {
-          const sheet = globalThis.document.querySelector('dialog.sheet-dragging')
-          return sheet && new globalThis.DOMMatrix(globalThis.getComputedStyle(sheet).transform).m42 > 0
-        })
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+        await dragGrip()
+        await cancelDrag()
       }
       await guide.getByRole('button', { name: 'Далі' }).tap()
       await guide.getByText(gesture === 'tap' ? '2 / 6' : '3 / 6', { exact: true }).waitFor()
@@ -80,19 +105,8 @@ await runBrowser(async (browser, runtime) => {
         globalThis.toastShown = undefined
         observer.observe(node, { subtree: true, childList: true, attributeFilter: ['data-host-moving'] })
       })
-      await call(host, path + '/expenses', 'POST', {
-        description: gesture, amount: 100, payerId: room.participantId, consumerIds: [room.participantId],
-      }, intent(await call(host, overview)))
-      const toast = guide.locator('.notification').filter({ hasText: 'Додано витрату.' })
-      await toast.waitFor({ state: 'attached' })
-      await guide.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(a => a.finished)))
-      assert.equal(await guide.evaluate(node => globalThis.getComputedStyle(node).transform), 'none')
-      assert.equal(await toast.getAttribute('data-host-moving'), null)
-      assert.ok(await toast.evaluate(node => {
-        const rect = node.getBoundingClientRect()
-        return node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-          rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
-      }))
+      await addExpense(gesture)
+      await checkVisibleToast()
       let paused = 0
       if (gesture === 'tap') {
         await toast.hover()
@@ -109,6 +123,25 @@ await runBrowser(async (browser, runtime) => {
       const elapsed = await page.evaluate(() => globalThis.performance.now() - globalThis.toastShown) - paused
       assert.ok(elapsed >= 1960 && elapsed < 3000, 'Expected the normal 2s lifetime plus exit animation')
     }
+    // Switching to reduced motion cancels the return transition without an end event.
+    await addExpense('cancel return')
+    await checkVisibleToast()
+    await dragGrip()
+    await guide.locator('.notification[data-host-moving]').waitFor({ state: 'attached' })
+    await guide.evaluate(sheet => {
+      for (const type of ['transitionrun', 'transitioncancel']) {
+        sheet.addEventListener(type, event => {
+          if (event.target === sheet && event.propertyName === 'transform') sheet.dataset[type] = 'true'
+        })
+      }
+    })
+    await cancelDrag()
+    await page.locator('dialog[data-transitionrun]').waitFor()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.locator('dialog[data-transitioncancel]').waitFor()
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))))
+    await checkVisibleToast()
+    await toast.waitFor({ state: 'detached', timeout: 4000 })
     await mobile.close()
     await host.context.close()
   }
