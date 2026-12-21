@@ -116,9 +116,6 @@ async function fixture(request: Request, env: WorkerEnv) {
       ) STRICT, WITHOUT ROWID`).run()
       await db.prepare('CREATE INDEX attempt_budget_probe_expiry ON attempt_budget_probe(window,room_id)').run()
       break
-    case 'capacity-without-reference-index':
-      await db.prepare('DROP INDEX IF EXISTS expense_participant_refs_by_participant').run()
-      break
     case 'capacity-expire-room':
       await db.prepare('UPDATE rooms SET created_at=unixepoch()-86400 WHERE id=?').bind(input.room).run()
       break

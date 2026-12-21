@@ -18,7 +18,7 @@ export function identityMode(args, benchmarkPort) {
     if (benchmarkPort !== undefined) {
       assert.ok(/^\d+$/.test(benchmarkPort) && Number(benchmarkPort) > 0 && Number(benchmarkPort) <= 65535, 'Invalid benchmark port')
     }
-    for (const flag of ['--baseline', '--edit-probes', '--without-reference-index']) allowed.add(flag)
+    for (const flag of ['--baseline', '--edit-probes']) allowed.add(flag)
   }
   for (const arg of args) assert.ok(allowed.has(arg) && arg !== 'default', 'Unsupported identity option for ' + mode)
   return { mode, output }

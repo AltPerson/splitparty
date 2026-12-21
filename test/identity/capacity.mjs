@@ -273,8 +273,7 @@ export async function replayUtcCohorts({create,expectResponse}) {
   return days
 }
 
-export async function measureReferenceVisibility({send,expectResponse},withoutIndex) {
-  if (withoutIndex) await expectResponse('/__fixture',204,{method:'POST',data:{action:'capacity-without-reference-index'}})
+export async function measureReferenceVisibility({send,expectResponse}) {
   const session = await expectResponse('/api/session',201,{method:'POST'})
   const cookie = session.headers.get('set-cookie').split(';')[0]
   const post = data => ({method:'POST',cookie,data})

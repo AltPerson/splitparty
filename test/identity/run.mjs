@@ -622,7 +622,7 @@ async function execute() {
       return testCredentialRetention()
     case '--reference-output': {
       await start('http', Number(benchmarkPort ?? 8845), allow)
-      const report = await measureReferenceVisibility({ send, expectResponse }, process.argv.includes('--without-reference-index'))
+      const report = await measureReferenceVisibility({ send, expectResponse })
       return writeFileSync(output, JSON.stringify(report))
     }
     case '--lifecycle-only':

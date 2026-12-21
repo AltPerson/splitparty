@@ -94,7 +94,7 @@ For [paired rollback](realtime/expense-reload.mjs), build both the current clien
 
 ## Reference measurements
 
-- `node test/identity/run.mjs --direct --reference-output=FILE` fills a room to the current occupied limit with owner-only purchases. It checks every free profile remains removable and measures the active read separately from setup. Add `--baseline` for the room read, `--edit-probes` for description, amount, payer and delete costs, or `--without-reference-index` to compare a disposable DB without the participant index. Without `--direct`, Wrangler uses 8845 unless overridden by `SPLITPARTY_BENCHMARK_PORT`.
+- `node test/identity/run.mjs --direct --reference-output=FILE` fills a room to the current occupied limit with owner-only purchases. It checks every free profile remains removable and measures the active read separately from setup. Add `--baseline` for the room read or `--edit-probes` for description, amount, payer and delete costs. Both modes use the participant-scoped primary key from [0025](../migrations/0025_participant_reference_key.sql). Without `--direct`, Wrangler uses 8845 unless overridden by `SPLITPARTY_BENCHMARK_PORT`.
 - `python test/identity/capacity-reference-probe.py` compares SQLite plans and VM steps on two 50-purchase rooms. It checks exact dense and sparse matches (50 and 5) for indexed and JSON reads. It deliberately retains the pre-0021 creation index until the final comparison. These are local query comparisons, not hosted D1 bills.
 
 ## Historical probes
