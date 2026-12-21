@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { ApiError, isAmbiguousWrite } from '../../api'
 import { listRooms } from '../api/room-lists'
 import type { OfferedProfile, RoomDetails } from '../../api'
-import { guestSession, queryClient, roomKey } from '../../guest-session'
+import { guestSession, identityChanged, queryClient, roomKey } from '../../guest-session'
 import { JoinPreview } from './JoinPreview'
 import { useApiCopy, useCopy } from '../../language'
 import { RoomParticipantIcons } from '../../room-entry'
@@ -23,9 +23,10 @@ export type { JoinDraft } from './useInvitationRoster'
 
 type JoinChoice = JoinIdentity | 'restore'
 
-export async function openInvitation(credential: ReturnTarget, signal: AbortSignal) {
+export async function openInvitation(credential: ReturnTarget, signal: AbortSignal, expectedGuest?: string | null) {
   const guest = await guestSession.ensure()
   signal.throwIfAborted()
+  if (expectedGuest && guest !== expectedGuest) throw identityChanged
   return guestSession.scoped(guest, async actor => {
     const preview = await previewInvitation(actor, credential, signal)
     const draft = { credential, preview, guest }

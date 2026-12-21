@@ -38,6 +38,84 @@ async (page, financeHeaders, roomFixture) => {
     return { pendingRead, replacement }
   }
 
+  async function checkLatePreview(first) {
+    const tab = await newTab()
+    await createSession(tab)
+    const preview = base + '/api/invitations/preview'
+    const code = role(tab, 'textbox', 'Є код кімнати?')
+    const create = role(tab, 'link', 'Створити кімнату')
+    const draft = role(tab, 'textbox', 'Назва кімнати')
+    const submit = role(tab, 'button', 'Приєднатися до кімнати')
+    const writes = []
+    let previews = 0
+    tab.on('request', request => {
+      if (request.url() === preview) previews++
+      if (request.method() === 'POST' && [join, rooms].includes(request.url())) writes.push(request.url())
+    })
+
+    let held
+    await tab.route(preview, route => held ? held.resolve(route) : route.continue())
+    async function holdPreview() {
+      held = Promise.withResolvers()
+      await submit.click()
+      const route = await waitForRequestStage(held.promise, 'Missing code preview')
+      held = undefined
+      const response = await route.fetch()
+      check(response.ok() && (await response.json()).room.id === first.room.id, 'Held a real preview')
+      const request = route.request()
+      const settled = Promise.race([
+        tab.waitForEvent('requestfailed', event => event === request),
+        tab.waitForEvent('requestfinished', event => event === request),
+      ])
+      return async (fail = false) => {
+        await route.fulfill(fail ? { status: 503, json: { error: { code: 'unavailable' } } } : { response })
+        await settled
+        return request.failure()
+      }
+    }
+
+    await tab.goto(base)
+    await create.waitFor()
+    await code.fill(first.joinCode)
+    const late = await holdPreview()
+    await create.click()
+    await draft.fill('Чернетка')
+    const cancelled = await late()
+    check(tab.url() === base + '/create' && await draft.isVisible() && await draft.inputValue() === 'Чернетка' &&
+      await draft.evaluate(node => node === node.ownerDocument.activeElement) && cancelled,
+      'Opening Create must abort the old preview without stealing the route, draft or focus')
+    await draft.press('Escape')
+    await submit.waitFor()
+    check(await code.inputValue() === first.joinCode && await submit.isEnabled(), 'Escape keeps the guest code editable')
+
+    const staleError = await holdPreview()
+    await create.click()
+    await draft.waitFor()
+    await tab.goBack()
+    await submit.waitFor()
+    const current = await holdPreview()
+    check(await staleError(true) && await submit.isDisabled() && await code.getAttribute('readonly') !== null &&
+      !await tab.locator('#room-code-error').count(), 'Old error cannot finish a newer request')
+    await tab.goForward()
+    await draft.waitFor()
+    check(await current(), 'The replacement preview also cancels')
+    await draft.press('Escape')
+    await submit.waitFor()
+
+    // Revalidation discovers the cookie switch before sending a credential for another guest.
+    const replacement = await newTab()
+    await createSession(replacement)
+    await tab.context().clearCookies()
+    await tab.context().addCookies(await replacement.context().cookies())
+    await submit.click()
+    await tab.locator('input[name=code]:not([readonly]):placeholder-shown').waitFor()
+    check(tab.url() === base + '/' && previews === 3 && !writes.length, 'Guest B cannot see or submit guest A’s code')
+    const fresh = await openJoin(tab, first.joinCode, 'Софія')
+    await fresh.click()
+    await tab.waitForURL(base + '/rooms/' + first.room.id)
+    check(writes.length === 1 && writes[0] === join, 'Only a fresh explicit Join writes')
+  }
+
   async function checkOverlap(first, second, action, name) {
     const tab = await newTab()
     const actor = await createSession(tab)
@@ -129,6 +207,7 @@ async (page, financeHeaders, roomFixture) => {
     await createSession(other)
     const first = await createRoom(owner, 'Вечір')
     const second = await createRoom(other, 'Подорож')
+    await checkLatePreview(first)
     await checkOverlap(first, second, 'join', 'Мая')
     await checkOverlap(first, second, 'create', 'Оля')
     await checkOverlap(first, second, 'failed refresh', 'Ніна')

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { formatRoomCode, normalizeRoomCode } from '../domain/room-codes'
 import welcome from './assets/art/room-welcome.webp'
@@ -13,7 +13,9 @@ import { localizedInvitationUrl } from './api'
 type EntryFailure = { apiError: unknown; retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
 
-export function Landing({ findRoom, memberships, creationUnavailable, creationLimits, canCreate }: {
+export function Landing({ currentGuest, home, findRoom, memberships, creationUnavailable, creationLimits, canCreate }: {
+  currentGuest: string | null | undefined
+  home: boolean
   findRoom: (code: string, signal: AbortSignal) => Promise<EntryAttempt>
   memberships: ReactNode
   creationUnavailable?: { label: string; description: string }
@@ -33,7 +35,23 @@ export function Landing({ findRoom, memberships, creationUnavailable, creationLi
   const creationReasonId = useId()
   const navigate = useNavigate()
 
-  useEffect(() => () => pending.current?.abort(), [])
+  // Home stays mounted under Create. Only the same guest may keep the typed code.
+  const previousGuest = useRef(currentGuest)
+  useLayoutEffect(() => {
+    const replaced = previousGuest.current && previousGuest.current !== currentGuest
+    previousGuest.current = currentGuest
+    if (replaced) {
+      if (input.current) input.current.value = ''
+      setFailure(undefined)
+      setRetryAt(0)
+    }
+    if (!home || replaced) {
+      pending.current?.abort()
+      pending.current = null
+      setLoading(false)
+    }
+  }, [currentGuest, home])
+  useLayoutEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     if (!retryAt) return
     const timer = window.setTimeout(() => { setRetryAt(0); setFailure(undefined) }, Math.max(0, retryAt - Date.now()))
@@ -42,7 +60,7 @@ export function Landing({ findRoom, memberships, creationUnavailable, creationLi
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pending.current || Date.now() < retryAt) return
+    if (!home || pending.current || Date.now() < retryAt) return
     const code = normalizeRoomCode(input.current?.value)
     if (!code) {
       setFailure('invalid-code')
@@ -63,8 +81,10 @@ export function Landing({ findRoom, memberships, creationUnavailable, creationLi
         setRetryAt(result.retryAt ?? 0)
       }
     } finally {
-      pending.current = null
-      if (!request.signal.aborted) setLoading(false)
+      if (pending.current === request) {
+        pending.current = null
+        setLoading(false)
+      }
     }
   }
 

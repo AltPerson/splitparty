@@ -132,7 +132,7 @@ function useLanding({ rooms, entry, problem, hasLanding }: {
   const canCreate = recovering || session.isSuccess && (!verifiedGuest || verifiedRooms !== undefined) && !activeOwned
   const checkAvailability = !recovering && (creating || pathname === '/' && canCreate)
   const { allowance, availability, creationUnavailable } = useCreationLimits(hasLanding ? verifiedGuest : undefined, checkAvailability)
-  const background = <Landing findRoom={entry.findRoom} canCreate={canCreate}
+  const background = <Landing home={pathname === '/'} currentGuest={session.data} findRoom={entry.findRoom} canCreate={canCreate}
     creationUnavailable={recovering ? undefined : creationUnavailable}
     creationLimits={!recovering && (creating || pathname === '/') &&
       <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}

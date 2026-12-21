@@ -34,7 +34,7 @@ export function useCodeEntry({ pathname, currentGuest, verifiedGuest }: {
 
   async function findRoom(code: string, signal: AbortSignal) {
     try {
-      const { draft, member } = await openInvitation({ code }, signal)
+      const { draft, member } = await openInvitation({ code }, signal, currentGuest)
       signal.throwIfAborted()
       if (member) return { href: roomPath(draft.preview.room.id) }
       setEntry(draft)
