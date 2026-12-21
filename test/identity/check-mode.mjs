@@ -5,13 +5,13 @@ import { identityMode } from './mode.mjs'
 test('selects one identity suite and preserves report paths and modifiers', () => {
   assert.equal(identityMode([]).mode, 'default')
   assert.equal(identityMode(['--direct', '--calculator-only']).mode, '--calculator-only')
-  assert.deepEqual(identityMode(['--budget-output=a=b', '--selection-sizes', '--all-fixtures']),
-    { mode: '--budget-output', output: 'a=b' })
+  assert.deepEqual(identityMode(['--reference-output=a=b', '--edit-probes', '--without-reference-index']),
+    { mode: '--reference-output', output: 'a=b' })
 })
 
 test('invalid selections cannot silently run the default or a different suite', () => {
   for (const args of [['--credential-cleanup-onyl'], ['--calclator-only'], ['--direct', '--legacy-upgrade-only'], ['--reference-output='],
-    ['--budget-output=x', '--cadence=burst', '--cadence=paused'], ['--baseline'], ['--attempt-output=x', '--edit-probes'],
+    ['--baseline'], ['--attempt-output=x', '--edit-probes'],
     ['--small-fixtures'], ['--guest-retention-only', '--credential-cleanup-only'], ['--attempt-output=x', '--capacity-only']]) {
     assert.throws(() => identityMode(args))
   }
@@ -22,12 +22,10 @@ test('validates a benchmark port before starting its fixture', () => {
   assert.equal(identityMode(['--reference-output=x', '--baseline'], '8845').mode, '--reference-output')
 })
 
-test('rejects orphan freshness probes and conflicting budget fixture selectors', () => {
-  const budget = ['--budget-output=x']
-  assert.throws(() => identityMode([...budget, '--probe-freshness']), /requires --paired-refresh/)
-  assert.equal(identityMode([...budget, '--probe-freshness', '--paired-refresh']).mode, '--budget-output')
-  for (const other of ['--selection-sizes', '--all-fixtures']) {
-    assert.throws(() => identityMode([...budget, '--small-fixtures', other]), /--small-fixtures/)
+test('rejects retired quota experiments and their modifiers before setup', () => {
+  for (const option of ['--budget-output=x', '--small-fixtures', '--coordinated', '--probe-freshness',
+    '--paired-refresh', '--selection-sizes', '--all-fixtures', '--cadence=burst', '--business-only', '--reuse', '--history-visit']) {
+    assert.throws(() => identityMode([option]))
+    assert.throws(() => identityMode(['--reference-output=x', option]))
   }
-  assert.equal(identityMode([...budget, '--small-fixtures', '--coordinated']).mode, '--budget-output')
 })

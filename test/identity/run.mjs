@@ -17,7 +17,7 @@ import { testSettlements, verifySettlementUpgrade } from './settlements.mjs'
 import { prepareAllocationUpgrade, testAllocationUpgrade } from './allocation-upgrade.mjs'
 import { testProfileAccess } from './profile-access.mjs'
 import { testLifecycle } from './lifecycle.mjs'
-import { measureReferenceVisibility, measureAttemptBudget, measureRoomBudgets, replayUtcCohorts, testAdmission, testCapacity } from './capacity.mjs'
+import { measureReferenceVisibility, measureAttemptBudget, replayUtcCohorts, testAdmission, testCapacity } from './capacity.mjs'
 import { testCalculator } from './calculator.mjs'
 
 const { mode, output } = identityMode(process.argv.slice(2), process.env.SPLITPARTY_BENCHMARK_PORT)
@@ -610,10 +610,9 @@ async function execute() {
   if (mode === 'default') return runBeta()
   if (mode === '--legacy-upgrade-only') return testHistoricalUpgrade()
 
-  const small = process.argv.includes('--small-fixtures')
   const benchmarkPort = process.env.SPLITPARTY_BENCHMARK_PORT
   const allow = ['ALLOW_LOCAL_HTTP:true']
-  await migrate('apply', mode === '--budget-output' ? 180_000 : 60_000)
+  await migrate('apply', 60_000)
   switch (mode) {
     case '--guest-retention-only':
       await start('http', 8797, allow)
@@ -639,15 +638,6 @@ async function execute() {
       writeFileSync(output, JSON.stringify({ ...measures, utcReplay }))
       console.log('Attempt bucket: final-slot race, pre-handler refusal, reset and late request passed.')
       return
-    }
-    case '--budget-output': {
-      await start('http', Number(benchmarkPort ?? (small ? 8797 : 8799)), allow)
-      const results = []
-      return measureRoomBudgets({ send, expectResponse }, report => {
-        results.push(report)
-        writeFileSync(output, JSON.stringify(results))
-        console.log('Completed quota experiment', report.config.name, report.visits)
-      }, small)
     }
     case '--capacity-only': {
       await start('http', 8798, allow)

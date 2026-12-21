@@ -21,7 +21,7 @@ for room in ('dense', 'sparse'):
     for n, profile in enumerate(profiles):
         db.execute('''INSERT INTO participants(id,room_id,guest_id,display_name,normalized_name,created_at,claimed_at)
             VALUES (?,?,?,?,?,?,?)''', (profile, room, guest if n == 0 else None, profile, profile, now, now if n == 0 else None))
-    for n in range(100):
+    for n in range(50):
         consumers = profiles if room == 'dense' else [profiles[1] if n % 10 == 0 else profiles[2]]
         db.execute("""INSERT INTO expenses(id,room_id,description,amount,payer_id,consumer_ids,creator_id,last_actor_id,
             created_at,updated_at,revision,allocation_policy) VALUES (?,?,?,?,?,?,?,?,?,?,1,'payer_remainder_v1')""",
@@ -55,7 +55,8 @@ for room in ('dense', 'sparse'):
                      (room, profile, profile)),
     }
     found = {name: probe(sql, values) for name, (sql, values) in statements.items()}
-    assert found['indexed'][0] == found['jsonScan'][0]
+    expected = range(50) if room == 'dense' else range(0, 50, 10)
+    assert found['indexed'][0] == found['jsonScan'][0] == [(f'{room}-expense-{i:03}',) for i in expected]
     result['rooms'][room] = {
         name: value for name, (_, value) in found.items()
     }
@@ -67,5 +68,5 @@ sql = 'SELECT id FROM expenses WHERE room_id=? AND deleted_at IS NULL ORDER BY c
 before, result['creationIndexCurrent'] = probe(sql, ('dense',))
 db.execute('DROP INDEX expenses_by_room_and_creation')
 after, result['creationIndexWithoutFull'] = probe(sql, ('dense',))
-assert before == after
+assert before == after and len(before) == 50
 print(json.dumps(result, indent=2))

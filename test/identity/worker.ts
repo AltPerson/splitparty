@@ -9,7 +9,6 @@ import { roomAllowance } from '../../worker/rooms/create-room.store'
 import { roomDetailsView } from '../../worker/rooms/room-views'
 import { roomCodeRetryAfter } from '../../worker/room-code-rate-limit'
 import { cleanupExpiredRooms } from '../../worker/room-cleanup'
-import { createGuest, resolveGuest } from '../../worker/guest-store'
 import { formerRooms } from '../../worker/calculation-store'
 import { testCredentialCleanup } from './credential-cleanup'
 import { testGuestCleanup } from './guest-retention'
@@ -68,7 +67,7 @@ const historyProbes = {
 
 async function fixture(request: Request, env: WorkerEnv) {
   const { DB: db } = env
-  const input = await request.json<{ action: string; hash: string; fault: keyof typeof faults; room: string; id: string; value?: string; guests?: string[] }>()
+  const input = await request.json<{ action: string; hash: string; fault: keyof typeof faults; room: string; id: string; value?: string }>()
   if (Object.hasOwn(historyProbes, input.action)) {
     const sql = historyProbes[input.action as keyof typeof historyProbes]
     const values = input.value === undefined ? [input.id] : [input.value, input.id]
@@ -119,12 +118,6 @@ async function fixture(request: Request, env: WorkerEnv) {
       break
     case 'capacity-without-reference-index':
       await db.prepare('DROP INDEX IF EXISTS expense_participant_refs_by_participant').run()
-      break
-    case 'capacity-retention-expire':
-      await db.batch([
-        db.prepare('UPDATE room_use_days SET utc_day=utc_day-1 WHERE guest_id=? AND utc_day=unixepoch()/86400').bind(input.id),
-        ...(input.guests ?? []).map((id) => db.prepare('UPDATE foreign_room_holds SET until_at=unixepoch() WHERE guest_id=?').bind(id)),
-      ])
       break
     case 'capacity-expire-room':
       await db.prepare('UPDATE rooms SET created_at=unixepoch()-86400 WHERE id=?').bind(input.room).run()
@@ -576,20 +569,6 @@ async function measureCapacity(request: Request, env: WorkerEnv, path: string) {
       SELECT room_id FROM attempt_budget_probe WHERE window<? ORDER BY window,room_id LIMIT 100) RETURNING room_id`)
       .bind(window).all()
     original = Response.json({ removed: results.length })
-  } else if (path === '/__test-capacity-session') {
-    const { old, extend } = await request.json<{ old: boolean; extend: boolean }>()
-    const now = Math.floor(wallNow() / 1000)
-    const hash = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2,'0')).join('')
-    await createGuest(env.DB, hash, now - 1, { idle: 100, absolute: 3600, recovery: 100 })
-    const idle = extend ? 100 : 99
-    const actor = old
-      ? await db.prepare(`UPDATE guest_sessions SET idle_expires_at=MAX(idle_expires_at,MIN(absolute_expires_at,?))
-          WHERE token_hash=? AND revoked_at IS NULL AND idle_expires_at>MAX(?,unixepoch())
-          AND absolute_expires_at>MAX(?,unixepoch()) RETURNING guest_id`)
-        .bind(now + idle, hash, now, now).first()
-      : await resolveGuest(db, hash, now, idle)
-    const updated = await env.DB.prepare('SELECT idle_expires_at FROM guest_sessions WHERE token_hash=?').bind(hash).first<number>('idle_expires_at')
-    original = Response.json({ resolved: Boolean(actor), idleSeconds: (updated ?? 0) - now })
   } else {
     original = await worker.fetch(request, {...env,DB:db})
   }
