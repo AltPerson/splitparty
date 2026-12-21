@@ -40,10 +40,10 @@ export async function beginRoomDeletion(db: D1Database, id: string, session: Ses
 export async function purgeDeletedRoom(db: D1Database, id: string) {
   try {
     await cleanupExpiredRooms(db, id)
+    const remaining = await db.prepare('SELECT 1 FROM rooms WHERE id=?').bind(id).first()
+    return remaining ? 'pending' : 'gone'
   } catch {
-    // Deletion already committed. Scheduled cleanup can continue later.
+    // Deletion committed. A status read or scheduled cleanup can confirm the purge later.
     return 'pending'
   }
-  const remaining = await db.prepare('SELECT 1 FROM rooms WHERE id=?').bind(id).first()
-  return remaining ? 'pending' : 'gone'
 }

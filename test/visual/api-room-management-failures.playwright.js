@@ -185,6 +185,28 @@ async (page, financeHeaders, roomFixture) => {
     check(lost.statuses.length === 1 && (await api(other, removedPath)).status() === 404,
       'A status check confirms the removal without another delete POST')
     await role(remove, 'button', 'Готово').click()
+    // A committed purge with an unavailable final read returns 202. Only status needs retrying.
+    const accepted = await newTab()
+    await createSession(accepted)
+    const created = await api(accepted, '/api/rooms', 'POST', { name: 'Перевірка', displayName: 'Оля' })
+    const id = (await created.json()).room.id
+    await accepted.goto(base + '/rooms/' + id)
+    const sheet = await openRoomDialog(accepted, 'Видалити кімнату')
+    const requests = []
+    await accepted.route(base + '/api/rooms/' + id + '/delete', async route => {
+      requests.push(route.request().method())
+      const response = await route.fetch()
+      if (route.request().method() === 'GET') return route.fulfill({ response })
+      check(response.status() === 200, 'The local Worker purged the room')
+      await route.fulfill({ status: 202, json: { purgePending: true } })
+    })
+    await role(sheet, 'button', 'Видалити кімнату').click()
+    await sheet.getByText('Кімната вже недоступна. Видалення даних триває.').waitFor()
+    await accepted.waitForURL(base + '/')
+    await role(sheet, 'button', 'Перевірити стан').click()
+    await sheet.getByText('Дані кімнати повністю видалено.').waitFor()
+    check(requests.join() === 'POST,GET', 'Accepted deletion verifies gone without another write')
+    check((await api(owner, path)).status() === 200, 'Neighbor remains available')
     return { cancelledDeletion: true, ambiguousDeletion: true, ambiguousParticipant: true }
   } finally {
     await close()

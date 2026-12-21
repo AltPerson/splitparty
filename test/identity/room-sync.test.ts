@@ -687,6 +687,35 @@ it('rejects a live claim overtaken by deletion and resumes the rolled-back clean
   }
 })
 
+it('does not accept or notify when the deletion write fails', async () => {
+  const { roomSync, notify } = notificationFixture()
+  fixture.hooks.beforeFirst = async sql => {
+    if (sql.includes('UPDATE rooms SET deleted_at')) throw new Error('Write unavailable')
+  }
+  expect((await requestDeletion('POST', roomSync)).status).toBe(500)
+  expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'available' })
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it('reports accepted deletion when only the final verification fails', async () => {
+  const { hooks, room, sqlite, executedSql } = fixture
+  const { roomSync, notify } = notificationFixture()
+  fixture.advance(Math.ceil(Date.now() / 1000) - fixture.now)
+  const verify = vi.fn(() => { throw new Error('Verification unavailable') })
+  hooks.beforeFirst = async sql => {
+    if (sql === 'SELECT 1 FROM rooms WHERE id=?') verify()
+  }
+
+  const result = await requestDeletion('POST', roomSync)
+  expect(verify).toHaveBeenCalledTimes(1)
+  expect(result.status).toBe(202)
+  expect(await result.json()).toEqual({ purgePending: true })
+  expect(sqlite.prepare('SELECT id FROM rooms WHERE id=?').get(room.id)).toBeUndefined()
+  expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'gone' })
+  expect(executedSql.filter(sql => sql.includes('UPDATE rooms SET deleted_at'))).toHaveLength(1)
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
 it('keeps deletion committed when cleanup fails and lets the organizer resume it', async () => {
   const { roomSync, idFromName, notify } = notificationFixture()
   const { hooks, executedSql, db, room } = fixture
