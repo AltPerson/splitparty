@@ -1,4 +1,4 @@
-import { ApiError, type RoomExpense, type SettlementRound } from '../api'
+import { ApiError, type RoomExpense, type SettlementRound } from '../transport/api'
 import { sameSettlementSelection } from './api/settlements'
 
 export const selectionOf = (expenses: readonly RoomExpense[]) =>

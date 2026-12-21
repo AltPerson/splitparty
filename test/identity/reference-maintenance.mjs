@@ -10,7 +10,7 @@ import { unstable_splitSqlQuery } from 'wrangler'
 
 // Point the optional second argument at a checkout of d103f7a for a matched baseline.
 const root = resolve(process.argv[3] ?? '.')
-const { cleanupExpiredRooms } = await import(pathToFileURL(join(root, 'worker/room-cleanup.ts')))
+const { cleanupExpiredRooms } = await import(pathToFileURL(join(root, process.argv[3] ? 'worker/room-cleanup.ts' : 'worker/cleanup/room-cleanup.ts')))
 const migrations = readdirSync(join(root, 'migrations')).filter(f => f.endsWith('.sql')).sort()
 const maintenance = '0026_reference_maintenance.sql'
 const evidence = { migration: [], rooms: {}, plans: {} }

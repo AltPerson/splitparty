@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { unstable_splitSqlQuery } from 'wrangler'
 import { build } from 'esbuild'
-import { cleanupExpiredRooms as cleanupCurrent } from '../../worker/room-cleanup.ts'
+import { cleanupExpiredRooms as cleanupCurrent } from '../../worker/cleanup/room-cleanup.ts'
 
 const baseline = process.argv[3]
 assert.ok(baseline, 'Supply the pass-four baseline checkout')
@@ -16,7 +16,7 @@ const upgrade = '0028_room_first_settlement_audit.sql'
 
 async function detailStore(root) {
   const { outputFiles: [code] } = await build({
-    entryPoints: [resolve(root, 'worker/settlement-store.ts')], bundle: true, write: false, format: 'esm',
+    entryPoints: [resolve(root, root === baseline ? 'worker/settlement-store.ts' : 'worker/settlements/settlement-store.ts')], bundle: true, write: false, format: 'esm',
   })
   return (await import('data:text/javascript;base64,' + Buffer.from(code.contents).toString('base64'))).roundDetail
 }

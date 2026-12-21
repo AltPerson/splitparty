@@ -1,8 +1,8 @@
-import { ApiError, sameRoomViewer } from '../../api'
+import { ApiError, sameRoomViewer } from '../../transport/api'
 import { asOverview } from '../../expenses/api/expenses'
-import type { Calculation, OverviewReceipt, RoomOverview } from '../../api'
-import { personalFinanceKey, queryClient, roomKey } from '../../guest-session'
-import { canRetryRead } from '../../route-failure'
+import type { Calculation, OverviewReceipt, RoomOverview } from '../../transport/api'
+import { personalFinanceKey, queryClient, roomKey } from '../../identity/guest-session'
+import { canRetryRead } from '../../shared/feedback/route-failure'
 import { readRoomDetails, readRoomHistory, readRoomOverview } from '../api/room-overview'
 
 type OverviewRequest = {

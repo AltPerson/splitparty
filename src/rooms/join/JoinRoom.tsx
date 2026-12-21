@@ -1,16 +1,16 @@
 import { useNavigate } from 'react-router'
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ApiError, isAmbiguousWrite } from '../../api'
+import { ApiError, isAmbiguousWrite } from '../../transport/api'
 import { listRooms } from '../api/room-lists'
-import type { OfferedProfile, RoomDetails } from '../../api'
-import { guestSession, queryClient, roomKey } from '../../guest-session'
+import type { OfferedProfile, RoomDetails } from '../../transport/api'
+import { guestSession, identityChanged, queryClient, roomKey } from '../../identity/guest-session'
 import { JoinPreview } from './JoinPreview'
-import { useApiCopy, useCopy } from '../../language'
-import { RoomParticipantIcons } from '../../room-entry'
-import { RouteFailure } from '../../route-failure'
-import type { ReportFailure } from '../../route-failure'
-import { Sheet } from '../../ui'
+import { useApiCopy, useCopy } from '../../localization/language'
+import { RoomParticipantIcons } from '../RoomParticipantIcons'
+import { RouteFailure } from '../../shared/feedback/route-failure'
+import type { ReportFailure } from '../../shared/feedback/route-failure'
+import { Sheet } from '../../shared/ui/Sheet'
 import { joinRoom, previewInvitation, restoreMembership } from '../api/join-room'
 import type { JoinIdentity, ReturnTarget } from '../api/join-room'
 import { refreshMembershipLists } from '../memberships'
@@ -23,9 +23,10 @@ export type { JoinDraft } from './useInvitationRoster'
 
 type JoinChoice = JoinIdentity | 'restore'
 
-export async function openInvitation(credential: ReturnTarget, signal: AbortSignal) {
+export async function openInvitation(credential: ReturnTarget, signal: AbortSignal, expectedGuest?: string | null) {
   const guest = await guestSession.ensure()
   signal.throwIfAborted()
+  if (expectedGuest && guest !== expectedGuest) throw identityChanged
   return guestSession.scoped(guest, async actor => {
     const preview = await previewInvitation(actor, credential, signal)
     const draft = { credential, preview, guest }

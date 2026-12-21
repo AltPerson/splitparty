@@ -1,12 +1,12 @@
 import { useNavigate } from 'react-router'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { invitationTokenPattern, isId } from '../../api'
-import { guestSession, identityChanged, queryClient } from '../../guest-session'
-import { useCopy } from '../../language'
-import { canRetryRead, RouteFailure, useRateLimitDeadline } from '../../route-failure'
-import type { ReportFailure } from '../../route-failure'
-import { LoadingPrompt, useLoadingPromptDelay } from '../../ui'
+import { invitationTokenPattern, isId } from '../../transport/api'
+import { guestSession, identityChanged, queryClient } from '../../identity/guest-session'
+import { useCopy } from '../../localization/language'
+import { canRetryRead, RouteFailure, useRateLimitDeadline } from '../../shared/feedback/route-failure'
+import type { ReportFailure } from '../../shared/feedback/route-failure'
+import { LoadingPrompt, useLoadingPromptDelay } from '../../shared/ui/LoadingPrompt'
 import { roomPath } from '../navigation'
 import { JoinRoom, openInvitation } from './JoinRoom'
 import type { JoinDraft } from './JoinRoom'
@@ -78,7 +78,7 @@ export function LinkEntry({ token, returnRoomId, currentGuest, background, repor
   const title = returning ? copy("Повернення до кімнати", "Returning to room") : copy("Запрошення до кімнати", "Room invitation")
   const status = copy("Шукаємо кімнату…", "Looking for the room…")
   return <>
-    <div inert>{background}</div>
+    {background && <div inert>{background}</div>}
     {showLoadingPrompt
       ? <LoadingPrompt title={title} status={status} icon={returning ? "enter" : "link"} cancel={() => void navigate('/', { replace: true })} />
       : <p className="sr-only" role="status">{status}</p>}

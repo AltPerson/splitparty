@@ -1,4 +1,4 @@
-import { isId, record, request } from '../../api'
+import { isId, record, request } from '../../transport/api'
 
 export type MemberAction = 'kick' | 'grant' | 'revoke'
 

@@ -4,8 +4,8 @@ import { participantName } from '../../../domain/room-names'
 import {
   ApiError, displayName, exactKeys, isId, optionalParticipantPreview, profile, record, request,
   timestamp as isNonNegativeInteger,
-} from '../../api'
-import type { PreviewRoom, Profile } from '../../api'
+} from '../../transport/api'
+import type { PreviewRoom, Profile } from '../../transport/api'
 
 type InvitationCredential = { token: string } | { code: string }
 export type ReturnTarget = InvitationCredential | { roomId: string }

@@ -1,0 +1,159 @@
+import { encodeRoomCode } from '../../domain/room-codes'
+import type { RoomCurrency } from '../../domain/room-currency'
+import { activeSession } from '../cleanup/retention-policy'
+
+type Room = { id: string; name: string; currency: RoomCurrency; name_revision: number; created_at: number; closed_at: number | null }
+export type Membership = Room & { participant_id: string; is_organizer: number; membership_version: number; roster_version: number
+  membership_state: 'active' | 'left' | 'kicked'; can_delete: number; first_used_at: number | null }
+type Profile = { profile_id: string; display_name: string; claimed: number; profile_state: string; profile_version: number; can_revoke: number; can_remove: number }
+export type Joined = { id: string; room_id: string }
+export type Invitation = { token: string; join_code: string }
+export type InvitationCredential = { kind: 'token' | 'code'; value: string }
+export type Session = { guestId: string; hash: string }
+export type MemberIntent = { actorVersion: number; rosterVersion: number }
+export type FinancialMembership = Membership & { lifecycle_changed: number }
+
+// Join can require both follow-up checks even when another constraint wins the public error.
+export function isRosterFull(error: unknown) {
+  return error instanceof Error && error.message.includes('roster_full')
+}
+
+export function isNameTaken(error: unknown) {
+  return error instanceof Error && error.message.includes('UNIQUE constraint failed: participants.room_id, participants.normalized_name')
+}
+
+export function roomWriteFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  if (message.includes('room_not_found')) return 'room_not_found'
+  if (message.includes('profile_invitation_required')) return 'profile_invitation_required'
+  if (message.includes('profile_creation_finalized')) return 'profile_creation_finalized'
+  if (isRosterFull(error)) return 'roster_full'
+  if (message.includes('foreign_room_limit')) return 'foreign_room_limit'
+  if (message.includes('pending_expenses_exist')) return 'pending_expenses_exist'
+  if (isNameTaken(error)) return 'name_taken'
+  if (message.includes('UNIQUE constraint failed: participants.room_id, participants.guest_id')) return 'already_joined'
+  return 'room_operation_failed'
+}
+
+export const liveSession = `SELECT 1 FROM guest_sessions WHERE token_hash = ? AND guest_id = ? AND ${activeSession('guest_sessions')}`
+export const sessionBindings = (session: Session) => [session.hash, session.guestId] as const
+
+export async function isSessionLive(db: D1Database, session: Session) {
+  return Boolean(await db.prepare(liveSession).bind(...sessionBindings(session)).first())
+}
+
+const membershipColumns = `r.id, r.name, r.currency, r.name_revision, r.created_at, r.closed_at,
+  p.id AS participant_id, (r.organizer_guest_id = p.guest_id) AS is_organizer, p.membership_state, p.membership_version, r.roster_version,
+  (r.organizer_guest_id = p.guest_id) AS can_delete, r.first_used_at`
+export const memberships = 'participants AS p JOIN rooms AS r ON r.id = p.room_id'
+export const liveRoom = 'r.deleted_at IS NULL AND r.expires_at > unixepoch()'
+export const sealedRound = 'EXISTS (SELECT 1 FROM settlement_rounds WHERE room_id = r.id AND sealed = 1)'
+export const ordinaryMember = `p.membership_state = 'active' AND ${liveRoom} AND p.guest_id = ?
+  AND EXISTS (${liveSession})`
+export const lifecycleChanged = `(r.free_profile_changed OR EXISTS (
+  SELECT 1 FROM room_lifecycle_audit a WHERE a.room_id = r.id AND a.subject_id IS NOT NULL
+))`
+export function roomAccess(db: D1Database, id: string, session: Session, personal = false) {
+  return db.prepare(`SELECT ${membershipColumns}, r.organizer_guest_id,
+    ${lifecycleChanged} AS lifecycle_changed
+    FROM ${memberships}
+    WHERE r.id = ? AND ${liveRoom} AND p.guest_id = ?
+      AND EXISTS (${liveSession}) ${personal ? '' : "AND p.membership_state = 'active'"}`)
+    .bind(id, session.guestId, ...sessionBindings(session))
+}
+
+export function membershipScope(room: string, session: Session, options: { personal?: boolean; intent?: MemberIntent; organizer?: boolean } = {}) {
+  return {
+    sql: `SELECT p.id FROM ${memberships} WHERE r.id = ? AND ${liveRoom} AND p.guest_id = ?
+      AND EXISTS (${liveSession}) ${options.personal ? '' : "AND p.membership_state = 'active'"}
+      ${options.organizer ? 'AND r.organizer_guest_id = p.guest_id' : ''}
+      ${options.intent ? 'AND p.membership_version = ? AND r.roster_version = ?' : ''}`,
+    values: [room, session.guestId, ...sessionBindings(session),
+      ...(options.intent ? [options.intent.actorVersion, options.intent.rosterVersion] : [])],
+  }
+}
+
+export async function memberRows<T>(db: D1Database, scope: ReturnType<typeof membershipScope>, query: D1PreparedStatement) {
+  const [membership, rows] = await db.batch([db.prepare(scope.sql).bind(...scope.values), query])
+  return membership.results.length ? rows.results as T[] : null
+}
+export function openInvitation(credential: InvitationCredential) {
+  const column = credential.kind === 'code' ? 'join_code' : 'token'
+  return `SELECT r.id FROM room_invitations AS i JOIN rooms AS r ON r.id = i.room_id
+    WHERE i.${column} = ? AND r.closed_at IS NULL AND ${liveRoom} AND EXISTS (${liveSession})`
+}
+
+export async function withRoomCode<T>(write: (code: string) => Promise<T>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const bytes = crypto.getRandomValues(new Uint8Array(8))
+      return await write(encodeRoomCode(bytes))
+    } catch (error) {
+      if (attempt === 4 || !(error instanceof Error)
+        || !error.message.includes('UNIQUE constraint failed: room_invitations.join_code')) throw error
+    }
+  }
+}
+
+export const activeRosterPreview = `(SELECT json_group_array(display_name) FROM (
+      SELECT display_name FROM participants WHERE room_id = r.id AND membership_state = 'active' ORDER BY created_at, id LIMIT 3
+    ))`
+
+// Only for display. Invitations and profile creation still lock at the first seal.
+const hasPending = `EXISTS (SELECT 1 FROM expenses
+  WHERE room_id = r.id AND deleted_at IS NULL AND settlement_round_id IS NULL)`
+export const settlementComplete = `${sealedRound} AND NOT ${hasPending}`
+
+export type ListedRoom = Membership & { finalized: number; participant_count: number; participant_preview: string }
+
+export function listRooms(db: D1Database, session: Session) {
+  return db.prepare(`SELECT ${membershipColumns},
+    ${settlementComplete} AS finalized,
+    (SELECT count(*) FROM participants WHERE room_id = r.id AND membership_state = 'active') AS participant_count,
+    ${activeRosterPreview} AS participant_preview
+    FROM ${memberships} WHERE ${ordinaryMember} ORDER BY r.created_at DESC, r.id`)
+    .bind(session.guestId, ...sessionBindings(session)).all<ListedRoom>()
+}
+
+// The full roster and the conditional expense read must use identical removal eligibility.
+export const freeProfileRemovable = `r.closed_at IS NULL AND roster.guest_id IS NULL AND NOT EXISTS (
+  SELECT 1 FROM expense_participant_refs WHERE room_id = r.id AND participant_id = roster.id
+)`
+
+export const finalizedExpenseCount = 'coalesce((SELECT finalized_count FROM calculation_versions WHERE room_id=?1), (SELECT count(*) FROM expenses WHERE room_id=?1 AND settlement_round_id IS NOT NULL))'
+
+export function roomDetailsQuery(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
+  return db.prepare(`SELECT ${membershipColumns}, ${includeFinalizedCount ? `${finalizedExpenseCount} AS finalized_count, ${hasPending} AS has_pending,` : ''}
+      r.sync_revision, r.expense_additions, r.expense_edits, roster.id AS profile_id, roster.display_name,
+      roster.guest_id IS NOT NULL AS claimed, roster.membership_state AS profile_state, roster.membership_version AS profile_version,
+      roster.return_granted_by IS NOT NULL AS return_granted,
+      (roster.return_granted_by IS NOT NULL AND (r.organizer_guest_id = p.guest_id OR roster.return_granted_by = p.id)) AS can_revoke,
+      (${freeProfileRemovable}) AS can_remove
+    FROM ${memberships} JOIN participants AS roster ON roster.room_id = r.id
+    WHERE r.id = ?1 AND ${ordinaryMember} ORDER BY roster.created_at, roster.id`)
+    .bind(id, session.guestId, ...sessionBindings(session))
+}
+
+export type RoomDetailRow = Membership & Profile & { finalized_count?: number; has_pending?: number; return_granted: number; sync_revision: number; expense_additions: number; expense_edits: number }
+
+export function roomDetails(db: D1Database, id: string, session: Session, includeFinalizedCount = false) {
+  return roomDetailsQuery(db, id, session, includeFinalizedCount).all<RoomDetailRow>()
+}
+
+// LEFT JOIN retains an authorized actor row even when nobody has departed.
+export async function expenseImpactRoster(db: D1Database, id: string, session: Session) {
+  const { results } = await db.prepare(`SELECT r.roster_version, former.id AS profile_id, former.display_name
+    FROM ${memberships} LEFT JOIN participants AS former
+      ON former.room_id=r.id AND former.membership_state<>'active'
+    WHERE r.id=? AND ${ordinaryMember} ORDER BY former.created_at, former.id`)
+    .bind(id, session.guestId, ...sessionBindings(session))
+    .all<{ roster_version: number } & ({ profile_id: string; display_name: string } | { profile_id: null; display_name: null })>()
+  if (!results.length) return null
+  return {
+    rosterVersion: results[0].roster_version,
+    departed: results.flatMap(row => row.profile_id === null ? [] : [{ id: row.profile_id, displayName: row.display_name }]),
+  }
+}
+
+export const returnableMembership = "(membership_state = 'left' OR (membership_state = 'kicked' AND return_granted_by IS NOT NULL))"
+export const openInvitingRoom = `r.closed_at IS NULL AND ${liveRoom} AND EXISTS (SELECT 1 FROM room_invitations WHERE room_id = r.id)`

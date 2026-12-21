@@ -1,7 +1,7 @@
 import { calculationCacheKey } from '../../../domain/financial-protocol'
 import { isRoomCurrency } from '../../../domain/room-currency'
 import { isAllocationPolicy } from '../../../domain/settlement'
-import { ApiError, displayName, isId, record, request, timestamp, type Calculation } from '../../api'
+import { ApiError, displayName, isId, record, request, timestamp, type Calculation } from '../../transport/api'
 
 type CalculationMetadata = Omit<Calculation,'pairs'|'hasFinalized'>
 

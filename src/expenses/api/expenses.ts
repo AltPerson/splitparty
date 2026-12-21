@@ -1,9 +1,9 @@
 import { expenseDescription, maxExpenseAmount } from '../../../domain/expense-input'
 import { isAllocationPolicy, type AllocationPolicy, type Transfer } from '../../../domain/settlement'
-import { exactKeys, isId, isRoomDetails, record, request, timestamp } from '../../api'
+import { exactKeys, isId, isRoomDetails, record, request, timestamp } from '../../transport/api'
 import type {
   ActiveSnapshot, DepartedImpact, ExpenseFields, ExpenseTombstone, RoomExpense, RoomIntent, RoomOverview,
-} from '../../api'
+} from '../../transport/api'
 
 function roomExpense(value: unknown, roomId: string): value is RoomExpense {
   return record(value) && isId(value.id) && isId(value.roomId) && value.roomId === roomId &&
@@ -22,13 +22,14 @@ function roomExpense(value: unknown, roomId: string): value is RoomExpense {
 export const expensesPath = (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/expenses` as const
 const expensePath = (roomId: string, id: string) => `${expensesPath(roomId)}/${encodeURIComponent(id)}` as const
 
-export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy }) {
+export function expenseResponse(roomId: string, expected: { id: string } | { allocationPolicy: AllocationPolicy; creatorId: string }) {
   return (value: unknown): value is { expense: RoomExpense } => {
     if (!record(value) || !roomExpense(value.expense, roomId)) return false
     const expense = value.expense
     const matches = 'id' in expected
       ? expense.id === expected.id
-      : expense.allocationPolicy === expected.allocationPolicy
+      : expense.allocationPolicy === expected.allocationPolicy &&
+        expense.createdByParticipantId === expected.creatorId && expense.deletedAt === null
     return matches && checkAndRememberPolicies([expense])
   }
 }

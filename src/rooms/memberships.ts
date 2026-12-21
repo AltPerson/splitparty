@@ -1,6 +1,6 @@
 import { listRooms } from './api/room-lists'
-import type { Membership } from '../api'
-import { formerRoomsKey, guestSession, queryClient, roomsKey } from '../guest-session'
+import type { Membership } from '../transport/api'
+import { formerRoomsKey, guestSession, queryClient, roomsKey } from '../identity/guest-session'
 
 export function isActiveOwnedRoom(room: Membership) {
   return room.isOrganizer && room.closedAt === null

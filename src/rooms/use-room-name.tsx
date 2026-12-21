@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { newRoomLabel } from '../../domain/room-names'
-import { ApiError, isAmbiguousWrite } from '../api'
-import type { Membership, RefreshOverview, RoomDetails } from '../api'
-import { guestSession } from '../guest-session'
-import { useApiCopy, useCopy } from '../language'
+import { ApiError, isAmbiguousWrite } from '../transport/api'
+import type { Membership, RefreshOverview, RoomDetails } from '../transport/api'
+import { guestSession } from '../identity/guest-session'
+import { useApiCopy, useCopy } from '../localization/language'
 import { renameRoom } from './api/rename-room'
 
 type Draft = { previous: string; value: string; actorVersion: number; nameRevision: number }

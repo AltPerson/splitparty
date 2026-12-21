@@ -1,7 +1,7 @@
 import { newParticipantName } from '../../domain/room-names'
-import { apiError, exactKeys, reply, revision, validId } from '../http-security'
-import { isSessionLive } from '../room-store'
-import type { InvitationCredential, Session } from '../room-store'
+import { apiError, exactKeys, reply, revision, validId } from '../http/http-security'
+import { isSessionLive } from './room-store'
+import type { InvitationCredential, Session } from './room-store'
 import { checkRoomCodeLimit } from './invitation-credential.http'
 import { claimProfile, joinAsNew, resolveJoinConflict } from './join-room.store'
 

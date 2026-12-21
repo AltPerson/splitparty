@@ -1,5 +1,5 @@
-import { ApiError, isId, isMembership, optionalParticipantPreview, record, request, timestamp } from '../../api'
-import type { Membership, PreviewRoom } from '../../api'
+import { ApiError, isId, isMembership, optionalParticipantPreview, record, request, timestamp } from '../../transport/api'
+import type { Membership, PreviewRoom } from '../../transport/api'
 
 export interface ListedMembership extends Membership {
   finalized?: true

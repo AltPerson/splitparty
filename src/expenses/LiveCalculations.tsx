@@ -1,14 +1,16 @@
 import { readCalculation } from './api/calculations'
 import { useState } from 'react'
-import { useApiCopy, useCopy } from '../language'
+import { useApiCopy, useCopy } from '../localization/language'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, roomReadRetryAt } from '../api'
-import type { Calculation, Membership } from '../api'
+import { ApiError, roomReadRetryAt } from '../transport/api'
+import type { Calculation, Membership } from '../transport/api'
 import { CalculationResults } from './CalculationResults'
-import { guestSession, personalFinanceKey, queryClient } from '../guest-session'
-import { ExpenseSkeleton, Icon, Sheet } from '../ui'
+import { guestSession, personalFinanceKey, queryClient } from '../identity/guest-session'
+import { ListSkeleton } from '../shared/ui/ListSkeleton'
+import { Icon } from '../shared/ui/Icon'
+import { Sheet } from '../shared/ui/Sheet'
 import { RoomSyncNotice, useRoomSync } from '../realtime/use-room-sync'
-import { RoomCurrencyContext, useRoomCurrency } from '../room-currency'
+import { RoomCurrencyContext, useRoomCurrency } from '../localization/room-currency'
 
 export type RoomCalculations = {
   data?: Calculation; busy: boolean; error: unknown; show: (open: boolean) => void
@@ -58,7 +60,7 @@ export function LiveCalculations({guest,room,direct,live,realtime=false}:{
       blurBackdrop={Boolean(direct)} onClose={direct??closePanel}>
       {(close)=><div className="form-stack">
         <RoomSyncNotice {...sync} />
-        {loading && <ExpenseSkeleton label={copy("Завантажуємо розрахунки…", "Loading balances…")} />}
+        {loading && <ListSkeleton label={copy("Завантажуємо розрахунки…", "Loading balances…")} />}
         {Boolean(failure) && !loading && <><p className="field-error" role="alert">{apiMessage(failure)}</p>
           <button className="button soft" type="button" onClick={retry}>{copy("Оновити розрахунки", "Refresh balances")}</button></>}
         {data && !failure && !loading && <RoomCurrencyContext.Provider value={data.room.currency ?? roomCurrency}>

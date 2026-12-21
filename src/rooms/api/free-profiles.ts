@@ -1,5 +1,5 @@
-import { isAmbiguousWrite, profile, record, request } from '../../api'
-import type { Profile } from '../../api'
+import { isAmbiguousWrite, profile, record, request } from '../../transport/api'
+import type { Profile } from '../../transport/api'
 
 // Free-profile snapshots do not identify who changed the profile.
 export type FreeProfileChange = ['add', name: string] | ['rename', id: string, name: string] | ['remove', id: string]

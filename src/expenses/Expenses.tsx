@@ -1,21 +1,29 @@
 import { roomCurrencies } from '../../domain/room-currency'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useCopy, useLanguage } from '../language'
-import { ParticipantNameField } from '../participant-name-field'
+import { useCopy, useLanguage } from '../localization/language'
+import { ParticipantNameField } from '../shared/ui/ParticipantNameField'
 import type { FormEvent, ReactNode, Ref } from 'react'
 import { expenseDescription, maxExpenseAmount } from '../../domain/expense-input'
 import { newParticipantName, participantName } from '../../domain/room-names'
 import { expenseAllocation, legacyAllocationPolicy, newAllocationPolicy } from '../../domain/settlement'
 import type { Expense } from '../../domain/settlement'
-import { hasDeparted, participantLabel } from '../participant-label'
-import { participantCount } from '../participant-count'
-import { formatAmount, useRoomMoney, useRoomCurrency } from '../room-currency'
-import type { ExpenseFields, RoomExpense, RoomParticipant } from '../api'
-import { Icon, PayerLabel, PurchaseIcon, Sheet } from '../ui'
+import { hasDeparted, participantLabel } from '../localization/participant-label'
+import { participantCount } from '../localization/participant-count'
+import { formatAmount, useRoomMoney, useRoomCurrency } from '../localization/room-currency'
+import type { ExpenseFields, RoomExpense, RoomParticipant } from '../transport/api'
+import { Icon } from '../shared/ui/Icon'
+import { Sheet } from '../shared/ui/Sheet'
 
 type ExpenseDraft = Expense & { readonly description: string }
 type ExpenseCardData = ExpenseDraft & { id: string }
 type AddPerson = (name: string) => Promise<RoomParticipant>
+
+function PayerLabel({ id, viewer, profile }: { id: string; viewer: string; profile?: { displayName: string } }) {
+  const language = useLanguage()
+  const name = <bdi>{participantLabel(id, viewer, profile, language)}</bdi>
+  if (language === 'en') return <>Paid by {id === viewer ? 'me' : name}</>
+  return <>Хто оплатив: {name}</>
+}
 
 function splitShare(expense: Expense, allocation: ReturnType<typeof expenseAllocation>) {
   const legacy = expense.allocationPolicy === legacyAllocationPolicy
@@ -112,7 +120,7 @@ function ExpenseCard({ expense, roster, viewer, actions, preview = false }: {
     : (viewerPaid ? copy("без мене", "excluding me") : copy("без платника", "excluding the payer"))
   return <li className="surface expense-card expense-card-transfer">
     <div className="expense-card-heading">
-      <PurchaseIcon />
+      <span className="item-icon tone-sage"><Icon name="basket" /></span>
       <div className="expense-identity">
         <h3>{expense.description}</h3>
         <p className="expense-payer"><PayerLabel id={expense.payerId} viewer={viewer} profile={payer} /></p>

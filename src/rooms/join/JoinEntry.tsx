@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { profileInvitationPrefix } from '../../../domain/invitation-preview'
-import { identityChanged } from '../../guest-session'
-import { useCopy } from '../../language'
-import { rateLimitDeadline, RouteFailure } from '../../route-failure'
-import type { ReportFailure } from '../../route-failure'
+import { identityChanged } from '../../identity/guest-session'
+import { useCopy } from '../../localization/language'
+import { rateLimitDeadline, RouteFailure } from '../../shared/feedback/route-failure'
+import type { ReportFailure } from '../../shared/feedback/route-failure'
 import { roomPath } from '../navigation'
 import { JoinRoom, openInvitation } from './JoinRoom'
 import type { JoinDraft } from './JoinRoom'
@@ -34,7 +34,7 @@ export function useCodeEntry({ pathname, currentGuest, verifiedGuest }: {
 
   async function findRoom(code: string, signal: AbortSignal) {
     try {
-      const { draft, member } = await openInvitation({ code }, signal)
+      const { draft, member } = await openInvitation({ code }, signal, currentGuest)
       signal.throwIfAborted()
       if (member) return { href: roomPath(draft.preview.room.id) }
       setEntry(draft)

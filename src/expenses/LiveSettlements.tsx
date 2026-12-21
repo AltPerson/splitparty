@@ -2,17 +2,19 @@ import { groupHistory, reviewSettlement, selectionOf } from './settlement-review
 import { useFinancialDialog } from './use-financial-dialog'
 import { finalizeSettlement, matchesExpenseBalances, previewSettlement, readSettlementRound, sameSettlementSelection } from './api/settlements'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useApiCopy, useCopy } from '../language'
+import { useApiCopy, useCopy } from '../localization/language'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
-import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, RoomParticipant, SettlementRound } from '../api'
-import { useRoomMoney } from '../room-currency'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../transport/api'
+import type { HistorySnapshot, Membership, RefreshOverview, RoomExpense, RoomParticipant, SettlementRound } from '../transport/api'
+import { useRoomMoney } from '../localization/room-currency'
 import { CalculationPreview, ExpenseHistory, hasExpenseParticipants } from './Expenses'
-import { guestSession, queryClient, settlementRoundKey, settlementRoundsKey } from '../guest-session'
-import { ExpenseSkeleton, Icon, Sheet } from '../ui'
+import { guestSession, queryClient, settlementRoundKey, settlementRoundsKey } from '../identity/guest-session'
+import { ListSkeleton } from '../shared/ui/ListSkeleton'
+import { Icon } from '../shared/ui/Icon'
+import { Sheet } from '../shared/ui/Sheet'
 import { useNotifications } from '../notifications/NotificationProvider'
 import type { NotificationEvent } from '../notifications/notification-events'
-import { useMounted } from '../use-mounted'
+import { useMounted } from '../shared/hooks/use-mounted'
 import { readWhileOnline } from './read-while-online'
 
 export type SettlementAttempt = { expenses?: readonly RoomExpense[] }
@@ -34,7 +36,7 @@ export function LiveSettlementHistory({ expenses, rounds, roster, room, unavaila
   const missingProfiles = [...(history?.flatMap((group) => group.expenses) ?? []), ...legacy].some(
     ({ payerId, consumerIds }) => !hasExpenseParticipants(roster, payerId, consumerIds),
   )
-  if (loading) return <ExpenseSkeleton label={copy("Завантажуємо історію…", "Loading history…")} />
+  if (loading) return <ListSkeleton label={copy("Завантажуємо історію…", "Loading history…")} />
   if (unavailable || !history || missingProfiles) return <div className="form-stack">
     <p role="alert">{copy("Не вдалося завантажити повну історію витрат.", "Could not load the full expense history.")}</p>
     <button className="button soft" type="button" onClick={retry}>{copy("Оновити історію", "Refresh history")}</button>

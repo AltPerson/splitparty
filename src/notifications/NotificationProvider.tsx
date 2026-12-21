@@ -1,11 +1,11 @@
-import { useCopy, useLanguage } from '../language'
+import { useCopy, useLanguage } from '../localization/language'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { guestSession, queryClient } from '../guest-session'
+import { guestSession, queryClient } from '../identity/guest-session'
 import { advance, duration, enqueue, notificationCopy, notificationMessage } from './notification-events'
 import type { Notice, NotificationEvent } from './notification-events'
-import { Icon } from '../ui'
+import { Icon } from '../shared/ui/Icon'
 import { DialogRegistration } from './notification-dialog'
 import type { DialogHost } from './notification-dialog'
 
@@ -299,7 +299,11 @@ function NotificationDelivery({ item, host, dismiss }: {
     const changes = new MutationObserver(schedule)
     const surface = dialog ?? document.querySelector('#main')
     // Observe new controls and text without observing our own positioning writes.
-    if (surface) changes.observe(surface, { childList: true, subtree: true, characterData: true })
+    if (surface) changes.observe(surface, {
+      childList: true, subtree: true, characterData: true,
+      // A grip tap toggles the dragging class without starting a transition.
+      attributeFilter: dialog ? ['class'] : undefined,
+    })
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, true)
     document.addEventListener('focusin', onFocus)
@@ -307,8 +311,8 @@ function NotificationDelivery({ item, host, dismiss }: {
     document.addEventListener('click', guardActivation, true)
     viewport?.addEventListener('resize', schedule)
     viewport?.addEventListener('scroll', schedule)
-    dialog?.addEventListener('animationstart', schedule)
-    dialog?.addEventListener('animationend', schedule)
+    const motionEvents = ['animationstart', 'animationend', 'animationcancel', 'transitionend', 'transitioncancel']
+    for (const type of motionEvents) dialog?.addEventListener(type, schedule)
     place()
     return () => {
       cancelAnimationFrame(frame)
@@ -321,8 +325,7 @@ function NotificationDelivery({ item, host, dismiss }: {
       document.removeEventListener('click', guardActivation, true)
       viewport?.removeEventListener('resize', schedule)
       viewport?.removeEventListener('scroll', schedule)
-      dialog?.removeEventListener('animationstart', schedule)
-      dialog?.removeEventListener('animationend', schedule)
+      for (const type of motionEvents) dialog?.removeEventListener(type, schedule)
     }
   }, [item, host])
 

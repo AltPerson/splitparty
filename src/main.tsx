@@ -3,24 +3,24 @@ import type { MouseEvent } from 'react'
 import { BrowserRouter, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
-import { guestSession, queryClient } from './guest-session'
-import { LiveRoutes, privatePaths } from './live-routes'
-import { routeMessage } from './route-failure'
-import type { LandingProblem, RouteProblem } from './route-failure'
+import { guestSession, queryClient } from './identity/guest-session'
+import { LiveRoutes, privatePaths } from './app/LiveRoutes'
+import { routeMessage } from './shared/feedback/route-failure'
+import type { LandingProblem, RouteProblem } from './shared/feedback/route-failure'
 import { NotificationProvider, useNotifications } from './notifications/NotificationProvider'
 import { notificationMessage } from './notifications/notification-events'
 import type { NotificationEvent } from './notifications/notification-events'
-import { FooterLanguage, LanguageProvider, useCopy, useLanguage } from './language'
-import { Icon } from './ui'
-import './styles.css'
-import './expenses-visual.css'
+import { FooterLanguage, LanguageProvider, useCopy, useLanguage } from './localization/language'
+import { Icon } from './shared/ui/Icon'
+import './styles/base.css'
+import './styles/expenses.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
-const PrivacyNotice = lazy(() => import('./privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
-const TermsNotice = lazy(() => import('./terms').then(({ TermsNotice }) => ({ default: TermsNotice })))
-const GuideNotice = lazy(() => import('./guide').then(({ GuideNotice }) => ({ default: GuideNotice })))
+const PrivacyNotice = lazy(() => import('./notices/privacy').then(({ PrivacyNotice }) => ({ default: PrivacyNotice })))
+const TermsNotice = lazy(() => import('./notices/terms').then(({ TermsNotice }) => ({ default: TermsNotice })))
+const GuideNotice = lazy(() => import('./notices/guide').then(({ GuideNotice }) => ({ default: GuideNotice })))
 const footerNotices = { guide: GuideNotice, privacy: PrivacyNotice, terms: TermsNotice }
 type View = Pick<Location, 'pathname' | 'hash'>
 type FooterNotice = keyof typeof footerNotices
@@ -223,7 +223,7 @@ function Application() {
   </footer>
   return <><QueryClientProvider client={queryClient}>
     {/* Private entry discards the previous guest's dialogs, even if preview returns to the same guest. */}
-    <LiveRoutes key={target.kind} recovering={target.kind === 'recovery'} reportFailure={reportFailure}
+    <LiveRoutes key={target.kind} noticeOpen={Boolean(activeNotice)} recovering={target.kind === 'recovery'} reportFailure={reportFailure}
       landingProblem={problem?.valid() ? problem : undefined}
       onSessionLost={() => reportFailure({
         reason: notificationMessage('sourceEnded', language), recovery: 'check-rooms',

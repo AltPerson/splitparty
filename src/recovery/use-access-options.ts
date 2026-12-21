@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AccessPurpose } from '../../domain/profile-access'
-import { guestSession } from '../guest-session'
-import { identityApi, type AccessOptions } from '../identity-api'
-import { rateLimitDeadline } from '../route-failure'
+import { guestSession } from '../identity/guest-session'
+import { identityApi, type AccessOptions } from '../identity/identity-api'
+import { rateLimitDeadline } from '../shared/feedback/route-failure'
 
 type Capacity =
   | { status: 'checking' | 'retrying' | 'failed' }

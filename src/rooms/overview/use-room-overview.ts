@@ -1,9 +1,9 @@
 import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, roomReadRetryAt, sameRoomViewer } from '../../api'
-import type { OverviewReceipt, RefreshOverview, RoomOverview } from '../../api'
-import { guestSession, personalFinanceKey, queryClient, roomKey, retryGuestRead } from '../../guest-session'
-import { useMounted } from '../../use-mounted'
+import { ApiError, roomReadRetryAt, sameRoomViewer } from '../../transport/api'
+import type { OverviewReceipt, RefreshOverview, RoomOverview } from '../../transport/api'
+import { guestSession, personalFinanceKey, queryClient, roomKey, retryGuestRead } from '../../identity/guest-session'
+import { useMounted } from '../../shared/hooks/use-mounted'
 import { loadRoomOverview } from './load-room-overview'
 
 function viewerScope(guest: string, { room }: RoomOverview) {

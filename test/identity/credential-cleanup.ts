@@ -1,6 +1,6 @@
-import { cleanupExpiredCredentials } from '../../worker/credential-cleanup'
+import { cleanupExpiredCredentials } from '../../worker/cleanup/credential-cleanup'
 import type { WorkerEnv } from '../../worker/environment'
-import { accessOptions, accessStatus, identifyGuest, previewAccess, redeemRecovery } from '../../worker/guest-store'
+import { accessOptions, accessStatus, identifyGuest, previewAccess, redeemRecovery } from '../../worker/identity/guest-store'
 import worker from '../../worker/index'
 
 const hash = (label: string) => label.padEnd(64, '0')

@@ -1,4 +1,4 @@
-import { cleanupOrphanGuests } from '../../worker/guest-cleanup'
+import { cleanupOrphanGuests } from '../../worker/cleanup/guest-cleanup'
 import type { WorkerEnv } from '../../worker/environment'
 import worker from '../../worker/index'
 

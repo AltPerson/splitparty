@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isAmbiguousWrite } from '../../api'
+import { isAmbiguousWrite } from '../../transport/api'
 import { createRoom } from './create-room'
 
 const origin = 'https://splitparty.test'

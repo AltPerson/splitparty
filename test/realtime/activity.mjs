@@ -29,10 +29,121 @@ await runBrowser(async (browser, runtime) => {
     return response.json()
   }
 
-  async function actor() {
-    const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
+  async function actor(options = {}) {
+    const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce', ...options }) }
     result.guest = (await call(result, '/api/session', 'POST')).guestId
     return result
+  }
+
+  const intent = ({ details: { room } }) => ({
+    'X-Membership-Version': String(room.membershipVersion), 'X-Roster-Version': String(room.rosterVersion),
+  })
+  async function checkGuideFeedback() {
+    const host = await actor()
+    const reader = await actor({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'no-preference',
+    })
+    const { room, invitationUrl } = await call(host, '/api/rooms', 'POST', { name: 'Guide', displayName: 'Host' })
+    await call(reader, '/api/invitations/join', 'POST', { token: new URL(invitationUrl).hash.slice(1), displayName: 'Reader' })
+    const mobile = reader.context
+    const { page } = await open(reader, room)
+    const path = '/api/rooms/' + room.id
+    const overview = path + '/expenses?include=active'
+    await until(() => runtime.requests.filter(r => r.path.startsWith(overview)).length >= 2, 'Guide ready snapshot')
+    await page.getByRole('link', { name: 'Як користуватися' }).tap()
+    const guide = page.getByRole('dialog', { name: 'Як користуватися' })
+    const grip = guide.locator('.sheet-grip')
+    const cdp = await mobile.newCDPSession(page)
+    const moveAway = () => page.mouse.move(4, page.viewportSize().height - 4)
+    await moveAway()
+    const toast = guide.locator('.notification').filter({ hasText: 'Додано витрату.' })
+
+    async function dragGrip() {
+      const box = await grip.boundingBox()
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 45 }] })
+      await page.waitForFunction(() => {
+        const sheet = globalThis.document.querySelector('dialog.sheet-dragging')
+        return sheet && new globalThis.DOMMatrix(globalThis.getComputedStyle(sheet).transform).m42 > 0
+      })
+    }
+    async function cancelDrag() {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    }
+    async function addExpense(description) {
+      await call(host, path + '/expenses', 'POST', {
+        description, amount: 100, payerId: room.participantId, consumerIds: [room.participantId],
+      }, intent(await call(host, overview)))
+    }
+    async function checkVisibleToast() {
+      await toast.waitFor({ state: 'attached' })
+      await guide.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(a => a.finished)))
+      assert.equal(await guide.evaluate(node => globalThis.getComputedStyle(node).transform), 'none')
+      assert.equal(await toast.getAttribute('data-host-moving'), null)
+      assert.ok(await toast.evaluate(node => {
+        const rect = node.getBoundingClientRect()
+        return node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
+      }))
+    }
+
+    for (const gesture of ['tap', 'cancel']) {
+      if (gesture === 'tap') await grip.tap()
+      else {
+        await dragGrip()
+        await cancelDrag()
+      }
+      await guide.getByRole('button', { name: 'Далі' }).tap()
+      await guide.getByText(gesture === 'tap' ? '2 / 6' : '3 / 6', { exact: true }).waitFor()
+      await guide.evaluate(node => {
+        const observer = new globalThis.MutationObserver(() => {
+          if (!node.querySelector('.notification:not([data-host-moving])')) return
+          globalThis.toastShown = globalThis.performance.now()
+          observer.disconnect()
+        })
+        globalThis.toastShown = undefined
+        observer.observe(node, { subtree: true, childList: true, attributeFilter: ['data-host-moving'] })
+      })
+      await addExpense(gesture)
+      await checkVisibleToast()
+      let paused = 0
+      if (gesture === 'tap') {
+        await toast.hover()
+        assert.ok(await toast.evaluate(node => node.matches(':hover')))
+        const start = Date.now()
+        await pause(2100) // Longer than the full lifetime. Hover must keep the card alive.
+        assert.equal(await toast.getAttribute('data-leaving'), null)
+        await moveAway()
+        paused = Date.now() - start
+      }
+      assert.ok(await toast.evaluate(node => !node.ownerDocument.hidden &&
+        !node.matches(':hover, :focus-within, [data-host-moving], [data-leaving]')))
+      await toast.waitFor({ state: 'detached', timeout: 4000 })
+      const elapsed = await page.evaluate(() => globalThis.performance.now() - globalThis.toastShown) - paused
+      assert.ok(elapsed >= 1960 && elapsed < 3000, 'Expected the normal 2s lifetime plus exit animation')
+    }
+    // Switching to reduced motion cancels the return transition without an end event.
+    await addExpense('cancel return')
+    await checkVisibleToast()
+    await dragGrip()
+    await guide.locator('.notification[data-host-moving]').waitFor({ state: 'attached' })
+    await guide.evaluate(sheet => {
+      for (const type of ['transitionrun', 'transitioncancel']) {
+        sheet.addEventListener(type, event => {
+          if (event.target === sheet && event.propertyName === 'transform') sheet.dataset[type] = 'true'
+        })
+      }
+    })
+    await cancelDrag()
+    await page.locator('dialog[data-transitionrun]').waitFor()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.locator('dialog[data-transitioncancel]').waitFor()
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))))
+    await checkVisibleToast()
+    await toast.waitFor({ state: 'detached', timeout: 4000 })
+    await mobile.close()
+    await host.context.close()
   }
 
   const owner = await actor(), peer = await actor(), newcomer = await actor()
@@ -41,7 +152,7 @@ await runBrowser(async (browser, runtime) => {
   const token = new URL(created.invitationUrl).hash.slice(1)
   await call(peer, '/api/invitations/join', 'POST', { token, displayName: 'Peer' })
 
-  async function open(actor) {
+  async function open(actor, room = created.room) {
     const page = await actor.context.newPage()
     const client = { page, ready: 0 }
     await page.addInitScript(() => {
@@ -56,11 +167,12 @@ await runBrowser(async (browser, runtime) => {
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
       if (runtime.parseFrame(payload)?.type === 'ready') client.ready++
     }))
-    await page.goto(runtime.origin + '/rooms/' + created.room.id)
-    await page.getByRole('heading', { name: 'Live activity fixture' }).waitFor()
+    await page.goto(runtime.origin + '/rooms/' + room.id)
+    await page.getByRole('heading', { name: room.name, exact: true }).waitFor()
     await until(() => client.ready > 0, 'live browser subscription')
     return client
   }
+  if (!baselineAssets) await checkGuideFeedback()
   const a = await open(owner), b = await open(peer), duplicate = await open(peer)
   const clients = [a,b,duplicate]
   const watched = [b,duplicate]
@@ -106,9 +218,6 @@ await runBrowser(async (browser, runtime) => {
   }
 
   const overviewState = () => call(owner, overview)
-  const intent = ({ details: { room } }) => ({
-    'X-Membership-Version': String(room.membershipVersion), 'X-Roster-Version': String(room.rosterVersion),
-  })
   const fields = { description: 'Remote lunch', amount: 12000, payerId: created.room.participantId, consumerIds: [created.room.participantId] }
   const add = async description => (await call(owner, path+'/expenses','POST',{ ...fields, description },intent(await overviewState()))).expense
   async function waitForExpense(description) {

@@ -1,14 +1,14 @@
-import { useCopy } from '../../language'
+import { useCopy } from '../../localization/language'
 import { useId, useState } from 'react'
-import { ParticipantNameField } from '../../participant-name-field'
+import { ParticipantNameField } from '../../shared/ui/ParticipantNameField'
 import type { FormEvent, ReactNode } from 'react'
 import type { InvitationPage } from '../../../domain/invitation-preview'
 import { newParticipantName } from '../../../domain/room-names'
 import { retainedRoomProfileLimit } from '../../../domain/room-capacity'
-import type { OfferedProfile } from '../../api'
+import type { OfferedProfile } from '../../transport/api'
 import type { InvitationPreview, JoinIdentity } from '../api/join-room'
 import welcome from '../../assets/art/room-welcome.webp'
-import { Icon } from '../../ui'
+import { Icon } from '../../shared/ui/Icon'
 
 export function JoinPreviewLayout({ room, children }: {
   room?: { name: string; finalized?: boolean }

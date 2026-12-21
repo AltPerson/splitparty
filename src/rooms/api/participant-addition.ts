@@ -1,7 +1,7 @@
 import { participantName } from '../../../domain/room-names'
-import { ApiError } from '../../api'
-import type { Membership, RoomDetails } from '../../api'
-import { guestSession } from '../../guest-session'
+import { ApiError } from '../../transport/api'
+import type { Membership, RoomDetails } from '../../transport/api'
+import { guestSession } from '../../identity/guest-session'
 import { addParticipant } from './free-profiles'
 
 export function addRoomParticipant(guest: string, room: Membership, displayName: string) {

@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query'
-import { ApiError } from '../api'
+import { ApiError } from '../transport/api'
 
 // A shared query can pause before its HTTP timeout starts. Stop waiting in the
 // UI on disconnect, without cancelling room synchronization for other views.

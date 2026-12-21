@@ -63,7 +63,7 @@ async (initial, financeHeaders, roomFixture) => {
     const pressed = await state(calculate)
     await page.mouse.move(20, 20)
     await page.mouse.up()
-    check(primary.fill !== primaryHover.fill && primaryHover.fill !== pressed.fill, 'Primary has distinct pointer and pressed feedback')
+    check(new Set([primary.fill, primaryHover.fill, pressed.fill]).size === 3, 'Primary has distinct pointer and pressed feedback')
     await calculate.click()
     const confirmation = page.getByRole('dialog', { name: 'Порахувати всі витрати?' })
     await confirmation.waitFor()
@@ -80,8 +80,8 @@ async (initial, financeHeaders, roomFixture) => {
     const dangerPressed = await state(danger)
     await page.mouse.move(1, 1)
     await page.mouse.up()
-    check(dangerDefault.fill !== primary.fill && dangerDefault.fill !== dangerHover.fill &&
-      dangerHover.fill !== dangerPressed.fill, 'Danger has distinct rest, hover and press states')
+    check(dangerDefault.fill !== primary.fill &&
+      new Set([dangerDefault.fill, dangerHover.fill, dangerPressed.fill]).size === 3, 'Danger has distinct rest, hover and press states')
     check(await closure.getByRole('button', { name: 'Видалити кімнату' }).isEnabled(), 'The organizer can explicitly confirm direct deletion with pending expenses')
     await page.keyboard.press('Escape')
     await closure.waitFor({ state: 'hidden' })
@@ -100,12 +100,11 @@ async (initial, financeHeaders, roomFixture) => {
     check(!await regular.locator('.choice-mark').isVisible() && (await state(regular)).fill !== (await state(choice)).fill, 'Unselected tile has no check and a different surface')
     await page.screenshot({ path: 'polish-selected-picker-390.png', animations: 'disabled' })
     check(pressed.fontSize === '14.4px' && dangerPressed.fontSize === '14.4px', 'Normal-size action labels')
-    // Existing pressed colors are below 4.5:1. Pin their measured floor pending design review.
     const measured = { focus: contrast(focus.outline, initial.fill), pickerName: contrast(choiceStyle.color, choiceStyle.fill),
       pickerCheck: contrast(marker.color, marker.fill), primaryPressed: contrast(pressed.color, pressed.fill),
       dangerPressed: contrast(dangerPressed.color, dangerPressed.fill) }
     check(measured.focus >= 3 && measured.pickerName >= 4.5 && measured.pickerCheck >= 3, 'Focus and picker contrast')
-    check(measured.primaryPressed >= 4.346 && measured.dangerPressed >= 4.29, 'Pressed text contrast cannot fall below baseline')
+    check(measured.primaryPressed >= 4.5 && measured.dangerPressed >= 4.5, 'Pressed labels require 4.5:1 contrast')
     await page.keyboard.press('Escape')
     await picker.waitFor({ state: 'hidden' })
     await page.keyboard.press('Escape')

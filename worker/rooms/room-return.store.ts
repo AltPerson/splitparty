@@ -1,8 +1,8 @@
 import {
   activeRosterPreview, liveSession, memberships, openInvitation, openInvitingRoom,
   returnableMembership, sessionBindings, settlementComplete,
-} from '../room-store'
-import type { InvitationCredential, Joined, Session } from '../room-store'
+} from './room-store'
+import type { InvitationCredential, Joined, Session } from './room-store'
 
 type ReturnTarget = InvitationCredential | { kind: 'roomId'; value: string }
 

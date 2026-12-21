@@ -1,6 +1,6 @@
 import { newParticipantName } from '../../domain/room-names'
-import { apiError, exactKeys, reply, revision, validId } from '../http-security'
-import type { Session } from '../room-store'
+import { apiError, exactKeys, reply, revision, validId } from '../http/http-security'
+import type { Session } from './room-store'
 import { addUnclaimed, changeMembership } from './membership.store'
 import { memberWriteError } from './member-write-error'
 import type { MembershipChange } from './membership.store'

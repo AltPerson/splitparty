@@ -1,23 +1,24 @@
 import { deleteExpense, editExpense, readExpense } from './api/expenses'
-import type { PendingCreate } from '../expense-attempt'
+import type { PendingCreate, SaveAttempt } from './expense-attempt'
 import { Fragment, useRef, useState } from 'react'
-import { useApiCopy, useCopy, useLanguage } from '../language'
+import { useApiCopy, useCopy, useLanguage } from '../localization/language'
 import { readWhileOnline } from './read-while-online'
 import { expenseEditLimit, retainedRoomProfileLimit } from '../../domain/room-capacity'
-import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../api'
-import type { ExpenseFields, ExpenseTombstone, RefreshOverview, RoomOverview, RoomExpense, RoomParticipant } from '../api'
-import { participantLabel } from '../participant-label'
-import { participantCount } from '../participant-count'
-import { useRoomMoney } from '../room-currency'
+import { ApiError, isAmbiguousWrite, sameRoomViewer } from '../transport/api'
+import type { ExpenseFields, ExpenseTombstone, RefreshOverview, RoomOverview, RoomExpense, RoomParticipant } from '../transport/api'
+import { participantLabel } from '../localization/participant-label'
+import { participantCount } from '../localization/participant-count'
+import { useRoomMoney } from '../localization/room-currency'
 import { ExpenseBreakdown, ExpenseForm, hasExpenseParticipants } from './Expenses'
 import { createExpense } from './api/create-expense'
-import { expenseKey, guestSession, queryClient, roomKey } from '../guest-session'
-import { Icon, Sheet } from '../ui'
+import { expenseKey, guestSession, queryClient, roomKey } from '../identity/guest-session'
+import { Icon } from '../shared/ui/Icon'
+import { Sheet } from '../shared/ui/Sheet'
 import { useNotifications } from '../notifications/NotificationProvider'
 import type { NotificationEvent } from '../notifications/notification-events'
-import { useMounted } from '../use-mounted'
+import { useMounted } from '../shared/hooks/use-mounted'
 import { useExpenseParticipants } from './use-expense-participants'
-import { usePurchaseAttempt, type Purchase, type SaveAttempt } from './use-purchase-attempt'
+import { usePurchaseAttempt, type PreparedPurchase, type Purchase } from './use-purchase-attempt'
 import { useFinancialDialog } from './use-financial-dialog'
 
 type Review = { notice: string; expense?: RoomExpense | ExpenseTombstone }
@@ -47,13 +48,13 @@ function ExpenseValues({ expense, roster, viewer }: { expense: RoomExpense; rost
 }
 
 export function LiveExpenseEditor({ guest, data, roster, initial, latest, openForDelete, createLimit, overviewError, removedFromList, pendingMissing, lookupFailed, retryLookup, closeEditor, refreshRoom,
-  pendingCreate, memoryOnly, saveAttempt, finishSave }: {
+  pendingCreate, memoryOnly, upgradeRequired, saveAttempt, finishSave }: {
   guest: string; data: RoomOverview; roster: RoomParticipant[]; initial?: RoomExpense; latest?: RoomExpense
   openForDelete: boolean
   createLimit?: string; overviewError: unknown
   removedFromList: boolean; pendingMissing: boolean; lookupFailed: boolean; retryLookup: () => void
   closeEditor: () => void; refreshRoom: RefreshOverview
-  pendingCreate: PendingCreate; memoryOnly: boolean; saveAttempt: SaveAttempt
+  pendingCreate: PendingCreate; memoryOnly: boolean; upgradeRequired: boolean; saveAttempt: SaveAttempt
   finishSave: (finish: Finish, outcome: NotificationEvent, warning: RefreshWarning, failedRead: boolean) => void
 }) {
   const money = useRoomMoney()
@@ -184,7 +185,7 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
       } catch (failure) {
         // An earlier editor must never clear a newer purchase after navigation.
         if (!mounted.current) return
-        return handleWriteFailure({ request, failure, finish, closeAfter })
+        return handleWriteFailure({ request: write, failure, finish, closeAfter })
       }
 
       if (!mounted.current) return
@@ -203,14 +204,14 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
   }
 
   async function handleWriteFailure({ request, failure, finish, closeAfter }: {
-    request: ExpenseWrite; failure: unknown; finish: Finish; closeAfter: CloseAfter
+    request: PreparedPurchase | ReviewedChange; failure: unknown; finish: Finish; closeAfter: CloseAfter
   }) {
     const apiError = failure instanceof ApiError ? failure : undefined
     const code = apiError?.code
     const deleting = request.kind === 'delete'
     const changingExisting = request.kind === 'edit' || deleting
     if (!changingExisting) {
-      const next = purchase.handleFailure(request.kind, failure)
+      const next = purchase.handleFailure(request, failure)
       if (next === 'handled') return
       if (next === 'refreshRoster') {
         await refreshAfterError()
@@ -295,7 +296,7 @@ export function LiveExpenseEditor({ guest, data, roster, initial, latest, openFo
         {error && <p className="field-error" role="alert">{error}</p>}
         <p>{copy('Починай нову покупку лише для іншої витрати. Попередня могла зберегтися.',
           'Only start a new purchase for a separate expense. The previous one may already be saved.')}</p>
-        <button className="button soft" type="button" disabled={busy || purchase.upgradeRequired || Boolean(overviewError)} onClick={() => {
+        <button className="button soft" type="button" disabled={busy || upgradeRequired || Boolean(overviewError)} onClick={() => {
           if (isLocked()) return
           saveAttempt()
           setError('')

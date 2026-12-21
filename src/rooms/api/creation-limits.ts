@@ -1,4 +1,4 @@
-import { record, request, timestamp } from '../../api'
+import { record, request, timestamp } from '../../transport/api'
 
 type RoomAllowance = { limit: 1 } & (
   | { remaining: 0; resetAt: number }

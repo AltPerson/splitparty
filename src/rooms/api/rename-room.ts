@@ -1,4 +1,4 @@
-import { record, request } from '../../api'
+import { record, request } from '../../transport/api'
 
 type RoomRename = {
   roomId: string

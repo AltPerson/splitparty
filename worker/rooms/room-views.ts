@@ -1,5 +1,5 @@
 import { formatRoomCode } from '../../domain/room-codes'
-import type { Invitation, ListedRoom, Membership, RoomDetailRow } from '../room-store'
+import type { Invitation, ListedRoom, Membership, RoomDetailRow } from './room-store'
 
 export function roomView(row: Membership) {
   return {

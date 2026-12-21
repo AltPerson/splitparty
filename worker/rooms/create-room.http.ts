@@ -1,8 +1,8 @@
 import { defaultRoomCurrency, isRoomCurrency } from '../../domain/room-currency'
 import { newParticipantName, newRoomLabel } from '../../domain/room-names'
-import { apiError, exactKeys, newSecret, reply } from '../http-security'
-import { isSessionLive } from '../room-store'
-import type { Session } from '../room-store'
+import { apiError, exactKeys, newSecret, reply } from '../http/http-security'
+import { isSessionLive } from './room-store'
+import type { Session } from './room-store'
 import { createRoom, creationAvailability, roomAllowance } from './create-room.store'
 import { invitationView, roomView } from './room-views'
 

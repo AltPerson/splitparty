@@ -1,7 +1,7 @@
 import { defaultRoomCurrency } from '../../../domain/room-currency'
 import type { RoomCurrency } from '../../../domain/room-currency'
-import { isMembership, request } from '../../api'
-import type { Membership } from '../../api'
+import { isMembership, request } from '../../transport/api'
+import type { Membership } from '../../transport/api'
 import { isInvitation } from './room-invitation'
 import type { Invitation } from './room-invitation'
 

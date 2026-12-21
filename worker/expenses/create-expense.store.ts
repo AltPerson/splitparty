@@ -1,7 +1,7 @@
 import { newAllocationPolicy } from '../../domain/settlement'
-import type { ExpenseInput, ExpenseRow } from '../expense-store'
-import { membershipScope } from '../room-store'
-import type { MemberIntent, Session } from '../room-store'
+import type { ExpenseInput, ExpenseRow } from './expense-store'
+import { membershipScope } from '../rooms/room-store'
+import type { MemberIntent, Session } from '../rooms/room-store'
 
 type CreateExpenseInput = {
   room: string

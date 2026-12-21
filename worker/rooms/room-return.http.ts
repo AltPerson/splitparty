@@ -1,6 +1,6 @@
-import { apiError, exactKeys, reply, revision, validId } from '../http-security'
-import { isSessionLive } from '../room-store'
-import type { Session } from '../room-store'
+import { apiError, exactKeys, reply, revision, validId } from '../http/http-security'
+import { isSessionLive } from './room-store'
+import type { Session } from './room-store'
 import { checkRoomCodeLimit, invitationCredential } from './invitation-credential.http'
 import { readReturnOffer, restoreMembership } from './room-return.store'
 

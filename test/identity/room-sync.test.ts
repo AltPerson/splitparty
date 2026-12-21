@@ -1,18 +1,18 @@
 import { memberInvitation } from '../../worker/rooms/invitations.store'
-import { authenticatedSession } from '../../worker/session-auth'
-import { hashSecret } from '../../worker/http-security'
+import { authenticatedSession } from '../../worker/identity/session-auth'
+import { hashSecret } from '../../worker/http/http-security'
 import worker from '../../worker/index'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { calculateRoundBalances, newAllocationPolicy } from '../../domain/settlement'
-import { activeExpenseSnapshot } from '../../worker/active-expense-snapshot'
-import { changeExpense, readExpenseChange } from '../../worker/expense-store'
+import { activeExpenseSnapshot } from '../../worker/expenses/active-expense-snapshot'
+import { changeExpense, readExpenseChange } from '../../worker/expenses/expense-store'
 import { createExpense } from '../../worker/expenses/create-expense.store'
-import { cleanupExpiredRooms } from '../../worker/room-cleanup'
+import { cleanupExpiredRooms } from '../../worker/cleanup/room-cleanup'
 import { claimProfile, invitationNameConflict, joinAsNew } from '../../worker/rooms/join-room.store'
-import type { Session } from '../../worker/room-store'
+import type { Session } from '../../worker/rooms/room-store'
 import { addUnclaimed, changeMembership } from '../../worker/rooms/membership.store'
 import { issueProfileInvite, redeemProfileInvite } from '../../worker/rooms/profile-invitation.store'
 import { removeProfile, renameProfile, renameRoom } from '../../worker/rooms/room-edits.store'
@@ -21,9 +21,9 @@ import { beginRoomDeletion } from '../../worker/rooms/delete-room.store'
 import { handleCreateRoom } from '../../worker/rooms/create-room.http'
 import { createRoom } from '../../worker/rooms/create-room.store'
 import type { CreateRoomInput } from '../../worker/rooms/create-room.store'
-import { finalizeRound } from '../../worker/settlement-store'
-import type { NotificationContext } from '../../worker/room-sync-http'
-import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../../worker/room-sync-store'
+import { finalizeRound } from '../../worker/settlements/settlement-store'
+import type { NotificationContext } from '../../worker/realtime/room-sync-http'
+import { getRoomSync, roomSubscriberLimit, validateRoomSubscribers } from '../../worker/realtime/room-sync-store'
 
 // Exercise the production SQL and complete migration chain. The adapter only
 // provides D1's async statement/batch shape; SQLite performs constraints/triggers.
@@ -685,6 +685,35 @@ it('rejects a live claim overtaken by deletion and resumes the rolled-back clean
     expect(neighborState()).toEqual(before)
     expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   }
+})
+
+it('does not accept or notify when the deletion write fails', async () => {
+  const { roomSync, notify } = notificationFixture()
+  fixture.hooks.beforeFirst = async sql => {
+    if (sql.includes('UPDATE rooms SET deleted_at')) throw new Error('Write unavailable')
+  }
+  expect((await requestDeletion('POST', roomSync)).status).toBe(500)
+  expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'available' })
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it('reports accepted deletion when only the final verification fails', async () => {
+  const { hooks, room, sqlite, executedSql } = fixture
+  const { roomSync, notify } = notificationFixture()
+  fixture.advance(Math.ceil(Date.now() / 1000) - fixture.now)
+  const verify = vi.fn(() => { throw new Error('Verification unavailable') })
+  hooks.beforeFirst = async sql => {
+    if (sql === 'SELECT 1 FROM rooms WHERE id=?') verify()
+  }
+
+  const result = await requestDeletion('POST', roomSync)
+  expect(verify).toHaveBeenCalledTimes(1)
+  expect(result.status).toBe(202)
+  expect(await result.json()).toEqual({ purgePending: true })
+  expect(sqlite.prepare('SELECT id FROM rooms WHERE id=?').get(room.id)).toBeUndefined()
+  expect(await (await requestDeletion('GET', roomSync)).json()).toEqual({ state: 'gone' })
+  expect(executedSql.filter(sql => sql.includes('UPDATE rooms SET deleted_at'))).toHaveLength(1)
+  expect(notify).toHaveBeenCalledTimes(1)
 })
 
 it('keeps deletion committed when cleanup fails and lets the organizer resume it', async () => {

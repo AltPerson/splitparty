@@ -1,5 +1,5 @@
 import { isRoomSyncEvent, roomSyncCloseCodes, roomSyncPong } from '../../domain/room-sync'
-import { ApiError } from '../api'
+import { ApiError } from '../transport/api'
 
 export type RoomSyncStatus = 'idle' | 'connecting' | 'live' | 'retrying' | 'paused' | 'offline' | 'capacity'
 export type RoomSocket = Pick<WebSocket, 'addEventListener' | 'removeEventListener' | 'close'>

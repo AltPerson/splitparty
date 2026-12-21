@@ -1,7 +1,7 @@
 import { normalizeRoomCode } from '../../domain/room-codes'
-import { apiError, secretPattern } from '../http-security'
-import { roomCodeRetryAfter } from '../room-code-rate-limit'
-import type { InvitationCredential, Session } from '../room-store'
+import { apiError, secretPattern } from '../http/http-security'
+import { roomCodeRetryAfter } from './room-code-rate-limit'
+import type { InvitationCredential, Session } from './room-store'
 
 export function invitationCredential(data: Record<string, unknown>): InvitationCredential | null {
   if (Object.hasOwn(data, 'code') === Object.hasOwn(data, 'token')) return null

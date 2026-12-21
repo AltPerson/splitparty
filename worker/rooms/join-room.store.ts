@@ -1,8 +1,8 @@
 import type { ParticipantName } from '../../domain/room-names'
 import {
   isNameTaken, isRosterFull, isSessionLive, lifecycleChanged, memberships, openInvitation, sealedRound, sessionBindings,
-} from '../room-store'
-import type { InvitationCredential, Joined, Session } from '../room-store'
+} from './room-store'
+import type { InvitationCredential, Joined, Session } from './room-store'
 
 type ClaimStatus = { fresh: number; profile_id: string | null; claimed: number }
 

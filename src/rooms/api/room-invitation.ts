@@ -1,6 +1,6 @@
 import { profileInvitationPrefix } from '../../../domain/invitation-preview'
 import { normalizeRoomCode } from '../../../domain/room-codes'
-import { credentialUrl, record, request } from '../../api'
+import { credentialUrl, record, request } from '../../transport/api'
 
 export interface Invitation { invitationUrl: string; joinCode: string }
 

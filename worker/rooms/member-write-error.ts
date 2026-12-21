@@ -1,5 +1,5 @@
-import { apiError } from '../http-security'
-import type { Session } from '../room-store'
+import { apiError } from '../http/http-security'
+import type { Session } from './room-store'
 import { memberWriteFailure, type MemberWrite } from './membership.store'
 
 export async function memberWriteError(db: D1Database, id: string, session: Session, action: MemberWrite) {

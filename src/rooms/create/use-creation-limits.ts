@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError } from '../../api'
+import { ApiError } from '../../transport/api'
 import { readRoomAllowance, readRoomCreationAvailability } from '../api/creation-limits'
-import { allowanceKey, guestSession, queryClient, roomsKey } from '../../guest-session'
-import { useApiCopy, useCopy } from '../../language'
+import { allowanceKey, guestSession, queryClient, roomsKey } from '../../identity/guest-session'
+import { useApiCopy, useCopy } from '../../localization/language'
 
 export const creationAvailabilityKey = ['room-creation-availability'] as const
 

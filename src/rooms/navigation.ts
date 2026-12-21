@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react'
-import { guestSession, queryClient } from '../guest-session'
+import { guestSession, queryClient } from '../identity/guest-session'
 
 export const roomPath = (id: string) => `/rooms/${id}`
 export const returnPath = (id: string) => `/#return-${id}`
