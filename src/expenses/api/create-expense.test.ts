@@ -95,6 +95,20 @@ describe('create expense', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it.each([{ createdByParticipantId: guest }, { deletedAt: 2 }])(
+    'does not remember the policy of a rejected receipt %o', async invalid => {
+      const id = crypto.randomUUID()
+      const legacy = { ...expense, id, allocationPolicy: 'legacy_id_v1' }
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(Response.json({ expense: { ...expense, id, ...invalid } }, { status: 201, headers }))
+        .mockResolvedValueOnce(Response.json({ expense: legacy }, { headers: readHeaders }))
+      vi.stubGlobal('fetch', fetch)
+
+      await expect(createExpense(purchase)).rejects.toMatchObject({ status: 201, code: 'invalid_response' })
+      await expect(readExpense({ guest, roomId, expenseId: id })).resolves.toEqual({ expense: legacy })
+    },
+  )
+
   it('rejects an unexpected success status even with a valid v5 receipt', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ expense }, { status: 202, headers }))
     await expect(createExpense(purchase)).rejects.toMatchObject({ status: 202, code: 'invalid_response' })
