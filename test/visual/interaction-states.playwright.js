@@ -63,7 +63,7 @@ async (initial, financeHeaders, roomFixture) => {
     const pressed = await state(calculate)
     await page.mouse.move(20, 20)
     await page.mouse.up()
-    check(primary.fill !== primaryHover.fill && primaryHover.fill !== pressed.fill, 'Primary has distinct pointer and pressed feedback')
+    check(new Set([primary.fill, primaryHover.fill, pressed.fill]).size === 3, 'Primary has distinct pointer and pressed feedback')
     await calculate.click()
     const confirmation = page.getByRole('dialog', { name: 'Порахувати всі витрати?' })
     await confirmation.waitFor()
@@ -80,8 +80,8 @@ async (initial, financeHeaders, roomFixture) => {
     const dangerPressed = await state(danger)
     await page.mouse.move(1, 1)
     await page.mouse.up()
-    check(dangerDefault.fill !== primary.fill && dangerDefault.fill !== dangerHover.fill &&
-      dangerHover.fill !== dangerPressed.fill, 'Danger has distinct rest, hover and press states')
+    check(dangerDefault.fill !== primary.fill &&
+      new Set([dangerDefault.fill, dangerHover.fill, dangerPressed.fill]).size === 3, 'Danger has distinct rest, hover and press states')
     check(await closure.getByRole('button', { name: 'Видалити кімнату' }).isEnabled(), 'The organizer can explicitly confirm direct deletion with pending expenses')
     await page.keyboard.press('Escape')
     await closure.waitFor({ state: 'hidden' })

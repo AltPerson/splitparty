@@ -64,16 +64,28 @@ await runBrowser(async (browser, runtime) => {
         const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 45 }] })
-        await page.locator('dialog.sheet-dragging').waitFor()
+        await page.waitForFunction(() => {
+          const sheet = globalThis.document.querySelector('dialog.sheet-dragging')
+          return sheet && new globalThis.DOMMatrix(globalThis.getComputedStyle(sheet).transform).m42 > 0
+        })
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
       }
       await guide.getByRole('button', { name: 'Далі' }).tap()
+      await guide.getByText(gesture === 'tap' ? '2 / 6' : '3 / 6', { exact: true }).waitFor()
+      await guide.evaluate(node => {
+        const observer = new globalThis.MutationObserver(() => {
+          if (!node.querySelector('.notification:not([data-host-moving])')) return
+          globalThis.toastShown = globalThis.performance.now()
+          observer.disconnect()
+        })
+        globalThis.toastShown = undefined
+        observer.observe(node, { subtree: true, childList: true, attributeFilter: ['data-host-moving'] })
+      })
       await call(host, path + '/expenses', 'POST', {
         description: gesture, amount: 100, payerId: room.participantId, consumerIds: [room.participantId],
       }, intent(await call(host, overview)))
       const toast = guide.locator('.notification').filter({ hasText: 'Додано витрату.' })
       await toast.waitFor({ state: 'attached' })
-      const start = Date.now()
       await guide.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(a => a.finished)))
       assert.equal(await guide.evaluate(node => globalThis.getComputedStyle(node).transform), 'none')
       assert.equal(await toast.getAttribute('data-host-moving'), null)
@@ -83,7 +95,8 @@ await runBrowser(async (browser, runtime) => {
           rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
       }))
       await toast.waitFor({ state: 'detached', timeout: 4000 })
-      assert.ok(Date.now() - start >= 1900)
+      const elapsed = await page.evaluate(() => globalThis.performance.now() - globalThis.toastShown)
+      assert.ok(elapsed >= 1960 && elapsed < 3000, 'Expected the normal 2s lifetime plus exit animation')
     }
     await mobile.close()
     await host.context.close()
