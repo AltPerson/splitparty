@@ -1,12 +1,11 @@
 import { attemptAfterFailure, needsLegacyReview } from './expense-attempt'
-import type { ExpenseAttempt } from './expense-attempt'
-import { useState } from 'react'
+import type { ExpenseAttempt, SaveAttempt } from './expense-attempt'
 import { useApiCopy, useCopy } from '../localization/language'
 import { ApiError, isAmbiguousWrite } from '../transport/api'
 import type { ExpenseFields, RoomDetails } from '../transport/api'
 
 export type Purchase = { kind: 'create'; draft: ExpenseFields } | { kind: 'retry'; attempt: ExpenseAttempt }
-export type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown') => void
+export type PreparedPurchase = { kind: Purchase['kind']; attempt: ExpenseAttempt }
 
 export function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setError }: {
   guest: string; openedRoom: RoomDetails['room']; room: RoomDetails['room']; saveAttempt: SaveAttempt
@@ -14,7 +13,6 @@ export function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setEr
 }) {
   const copy = useCopy()
   const { apiMessage } = useApiCopy()
-  const [upgradeRequired, setUpgradeRequired] = useState(false)
 
   function prepare(write: Purchase) {
     if (write.kind !== 'create') return write
@@ -35,9 +33,9 @@ export function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setEr
     saveAttempt(keepWarning ? 'unknown' : undefined)
   }
 
-  function handleFailure(kind: Purchase['kind'], failure: unknown) {
+  function handleFailure({ kind, attempt }: PreparedPurchase, failure: unknown) {
     const outcome = attemptAfterFailure(failure, kind)
-    setUpgradeRequired(outcome === 'upgrade')
+    if (outcome === 'upgrade') saveAttempt({ upgrade: attempt.operationId })
     if (outcome === 'keep' || outcome === 'upgrade') {
       setError(outcome === 'upgrade'
         ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
@@ -53,5 +51,5 @@ export function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setEr
     return 'continue'
   }
 
-  return { prepare, confirmed, handleFailure, upgradeRequired }
+  return { prepare, confirmed, handleFailure }
 }

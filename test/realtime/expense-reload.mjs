@@ -9,7 +9,7 @@ import { runBrowser } from './browser-runner.mjs'
 const oldSource = process.env.SPLITPARTY_V4_SOURCE
 
 async function check(browser, runtime, mode) {
-  const rollback = mode === 'rollback' || mode === 'double-loss' || mode === 'rollback-roster'
+  const rollback = String(mode).startsWith('rollback') || mode === 'double-loss'
   const noStorage = mode === 'roster-no-storage'
   const { origin } = runtime
   const context = await browser.newContext({locale:'en-US',reducedMotion:'reduce'})
@@ -43,6 +43,7 @@ async function check(browser, runtime, mode) {
     }
     let fault
     const writes = []
+    const attempts = []
     const refresh = mode === 'held-refresh' ? Promise.withResolvers() : undefined
     await page.route(origin+root+'/expenses**', async route => {
       const request = route.request()
@@ -53,6 +54,8 @@ async function check(browser, runtime, mode) {
         return route.continue()
       }
       if (request.method() !== 'POST') return route.continue()
+      attempts.push(request.headers()['idempotency-key'])
+      if (mode === 'rollback-network' && attempts.length === 3) return route.abort()
       const response = await route.fetch()
       const headers = request.headers()
       const { expense } = await response.json()
@@ -93,6 +96,28 @@ async function check(browser, runtime, mode) {
       assert.equal(await button('Reload page').count(),0)
       assert.ok(await retained())
       assert.ok(await button('Start a new purchase').isDisabled())
+    }
+    if (mode === 'rollback-network' || mode === 'rollback-reopen') {
+      if (mode === 'rollback-network') {
+        await button('Retry save').click()
+        await page.getByText(/Versions differ/).waitFor({state:'hidden'})
+      } else {
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({state:'hidden'})
+        await recover.click()
+      }
+      await dialog.locator('button[aria-label="Close dialog"]:enabled').waitFor()
+      assert.ok(await button('Retry save').isEnabled())
+      assert.equal(attempts.length, mode === 'rollback-network' ? 3 : 2)
+      assert.ok(attempts.every(key => key === writes[0].key))
+      assert.deepEqual(writes.map(write => write.status), [201,409])
+      assert.ok(await retained())
+      const db = await runtime.mf.getD1Database('DB','realtime')
+      assert.deepEqual(await db.prepare('SELECT count(*) AS purchases, sum(amount) AS total FROM expenses WHERE room_id=?')
+        .bind(room.id).first(), {purchases:1,total:1200})
+      assert.ok(await button('Start a new purchase').isDisabled(), 'Lost the guard for an incompatible pending purchase')
+      console.log('PASS retained upgrade guard', mode)
+      return
     }
     if (mode === 'rollback-roster' || mode === 'retry-roster') {
       if (rollback) await runtime.switchVersion()
@@ -267,7 +292,7 @@ async function check(browser, runtime, mode) {
 }
 
 const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage','retry-roster']
-if (oldSource) cases.push('rollback','double-loss','rollback-roster')
+if (oldSource) cases.push('rollback','double-loss','rollback-roster','rollback-network','rollback-reopen')
 else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
 await runBrowser(async (browser, runtime, mode) => {
   try { await check(browser, runtime, mode) }

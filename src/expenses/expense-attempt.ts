@@ -8,6 +8,7 @@ export type ExpenseAttempt = Required<RoomIntent> & {
   participantId: string
   input: ExpenseFields
 }
+export type SaveAttempt = (attempt?: ExpenseAttempt | 'unknown' | { upgrade: string }) => void
 export type PendingCreate = ExpenseAttempt | 'unknown' | 'unavailable' | undefined
 
 export function attemptAfterFailure(failure: unknown, submission: 'create' | 'retry') {

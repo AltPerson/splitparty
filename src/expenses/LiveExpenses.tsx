@@ -1,6 +1,6 @@
 import { readExpense } from './api/expenses'
 import { clearAttempt, isMemoryOnly, markUnknownAttempt, readAttempt, rememberAttempt } from './expense-attempt'
-import type { ExpenseAttempt } from './expense-attempt'
+import type { SaveAttempt } from './expense-attempt'
 import { useEffect, useRef, useState } from 'react'
 import { useApiCopy, useCopy, useLanguage } from '../localization/language'
 import { useQuery } from '@tanstack/react-query'
@@ -40,8 +40,9 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     try { return sessionStorage.getItem(settlementReviewKey) === '1' ? {} : undefined }
     catch { return undefined }
   })
-  const [pendingCreate, setPendingCreate] = useState(() => readAttempt(guest, room))
-  const [memoryOnly, setMemoryOnly] = useState(() => isMemoryOnly(guest, room.id))
+  const [{ pendingCreate, memoryOnly, upgradeRequired }, setPurchase] = useState(() => ({
+    pendingCreate: readAttempt(guest, room), memoryOnly: isMemoryOnly(guest, room.id), upgradeRequired: false,
+  }))
   useEffect(() => {
     if (pendingCreate === 'unknown') markUnknownAttempt(guest, room)
   }, [guest, room, pendingCreate])
@@ -167,11 +168,17 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
     return () => finishSave(finish, 'roundSaved', 'roundReadFailed', failed)
   }
 
-  function saveAttempt(attempt?: ExpenseAttempt | 'unknown') {
-    if (typeof attempt === 'object') setMemoryOnly(!rememberAttempt(guest, room.id, attempt))
-    else if (attempt === 'unknown') markUnknownAttempt(guest, room)
-    else clearAttempt(guest, room.id)
-    setPendingCreate(attempt)
+  const saveAttempt: SaveAttempt = attempt => {
+    if (typeof attempt === 'object' && 'upgrade' in attempt) {
+      // The editor can close while this purchase still needs a compatible server.
+      setPurchase(current => typeof current.pendingCreate === 'object' && current.pendingCreate.operationId === attempt.upgrade
+        ? { ...current, upgradeRequired: true } : current)
+      return
+    }
+    const memoryOnly = typeof attempt === 'object' && !rememberAttempt(guest, room.id, attempt)
+    if (attempt === 'unknown') markUnknownAttempt(guest, room)
+    else if (!attempt) clearAttempt(guest, room.id)
+    setPurchase({ pendingCreate: attempt, memoryOnly, upgradeRequired: false })
   }
 
   function limitsButton() {
@@ -271,7 +278,7 @@ export function LiveExpenses({ guest, data, roomError, roomRetryShown, historyEr
       removedFromList={detail?.deletedAt != null} pendingMissing={Boolean(missing)} lookupFailed={missingDetail.isError && !missingDetail.isFetching}
       retryLookup={() => { void missingDetail.refetch({ cancelRefetch: false }) }}
       closeEditor={dismiss} refreshRoom={refreshRoom}
-      pendingCreate={editor === 'new' ? pendingCreate : undefined} memoryOnly={memoryOnly}
+      pendingCreate={editor === 'new' ? pendingCreate : undefined} memoryOnly={memoryOnly} upgradeRequired={upgradeRequired}
       saveAttempt={saveAttempt} finishSave={finishSave} />}
   </>
 }
