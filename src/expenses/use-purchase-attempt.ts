@@ -37,8 +37,8 @@ export function usePurchaseAttempt({ guest, openedRoom, room, saveAttempt, setEr
 
   function handleFailure(kind: Purchase['kind'], failure: unknown) {
     const outcome = attemptAfterFailure(failure, kind)
+    setUpgradeRequired(outcome === 'upgrade')
     if (outcome === 'keep' || outcome === 'upgrade') {
-      setUpgradeRequired(outcome === 'upgrade')
       setError(outcome === 'upgrade'
         ? copy('Версії різняться. Повтори спробу після оновлення сервера.', 'Versions differ. Retry after the server is updated.')
         : apiMessage(failure))

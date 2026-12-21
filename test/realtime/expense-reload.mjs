@@ -9,7 +9,7 @@ import { runBrowser } from './browser-runner.mjs'
 const oldSource = process.env.SPLITPARTY_V4_SOURCE
 
 async function check(browser, runtime, mode) {
-  const rollback = mode === 'rollback' || mode === 'double-loss'
+  const rollback = mode === 'rollback' || mode === 'double-loss' || mode === 'rollback-roster'
   const noStorage = mode === 'roster-no-storage'
   const { origin } = runtime
   const context = await browser.newContext({locale:'en-US',reducedMotion:'reduce'})
@@ -84,6 +84,51 @@ async function check(browser, runtime, mode) {
     const retained = () => page.evaluate(key=>Object.values(globalThis.sessionStorage).some(s=>s.includes(key)),writes[0].key)
     assert.equal(await retained(),!noStorage)
     const recover = button('Check expense save')
+    if (rollback) {
+      await runtime.switchVersion(oldSource)
+      // An already loaded v5 tab must not redirect a retry into a v4 UI.
+      await button('Retry save').click()
+      await page.getByText(/Versions differ/).waitFor()
+      assert.deepEqual(writes[1],{...writes[0],status:409,id:undefined})
+      assert.equal(await button('Reload page').count(),0)
+      assert.ok(await retained())
+      assert.ok(await button('Start a new purchase').isDisabled())
+    }
+    if (mode === 'rollback-roster' || mode === 'retry-roster') {
+      if (rollback) await runtime.switchVersion()
+      await post(root+'/participants',{displayName:'Late'})
+      assert.equal(writes.length, rollback ? 2 : 1)
+      await button('Retry save').click()
+      await page.getByText(/Save details are unavailable/).waitFor()
+      await dialog.locator('button[aria-label="Close dialog"]:enabled').waitFor()
+      assert.deepEqual(writes.map(write => write.status), rollback ? [201,409,409] : [201,409])
+      assert.deepEqual(writes.at(-1), {...writes[0],status:409,id:undefined})
+      assert.equal(await retained(), false)
+      assert.ok(await page.getByText(/Save details are unavailable/).isVisible())
+      assert.ok(await button('Start a new purchase').isEnabled(), 'terminal retry left a stale upgrade block')
+      const db = await runtime.mf.getD1Database('DB','realtime')
+      const totals = () => db.prepare('SELECT count(*) AS purchases, sum(amount) AS total FROM expenses WHERE room_id=?').bind(room.id).first()
+      assert.deepEqual(await totals(), {purchases:1,total:1200})
+      const preview = await context.request.post(origin+root+'/settlements/preview', {
+        headers: {Origin:origin,'X-SplitParty-Finance':'expense-allocation-v4'},
+        data: {selection:[{expenseId:writes[0].id,expectedRevision:1}]},
+      })
+      assert.equal(preview.status(),200)
+      const { balances } = await preview.json()
+      assert.equal(balances.find(row => row.participantId === room.participantId)?.balance, 600)
+      assert.deepEqual(balances.map(row => row.balance).filter(Boolean).sort((a,b) => a-b), [-600,600])
+      await button('Start a new purchase').click()
+      await button('Save expense').waitFor()
+      assert.equal(writes.length, rollback ? 3 : 2)
+      await save('Original')
+      await dialog.waitFor({state:'hidden'})
+      assert.equal(writes.length, rollback ? 4 : 3)
+      assert.equal(writes.at(-1).status,201)
+      assert.ok(writes.at(-1).key && writes.at(-1).key !== writes[0].key)
+      assert.deepEqual(await totals(), {purchases:2,total:2400})
+      console.log('PASS terminal conflict permits a separate purchase', mode)
+      return
+    }
     if (mode === 'roster' || noStorage || peer) {
       if (peer) {
         const {room: current} = await (await peer.request.get(origin+root)).json()
@@ -138,13 +183,6 @@ async function check(browser, runtime, mode) {
       return
     }
     if (rollback) {
-      await runtime.switchVersion(oldSource)
-      // An already loaded v5 tab must not redirect a retry into a v4 UI.
-      await button('Retry save').click()
-      await page.getByText(/Versions differ/).waitFor()
-      assert.deepEqual(writes[1],{...writes[0],status:409,id:undefined})
-      assert.equal(await button('Reload page').count(),0)
-      assert.ok(await retained())
       await page.goto(origin)
       await page.goto(location)
       await button('Add an expense').click()
@@ -228,8 +266,8 @@ async function check(browser, runtime, mode) {
   }
 }
 
-const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage']
-if (oldSource) cases.push('rollback','double-loss')
+const cases = [401,403,404,'network','held-refresh','removed','departure','roster','roster-no-storage','retry-roster']
+if (oldSource) cases.push('rollback','double-loss','rollback-roster')
 else console.log('NOT TESTED paired rollback without SPLITPARTY_V4_SOURCE')
 await runBrowser(async (browser, runtime, mode) => {
   try { await check(browser, runtime, mode) }
