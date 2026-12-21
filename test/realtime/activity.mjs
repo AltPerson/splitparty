@@ -29,10 +29,64 @@ await runBrowser(async (browser, runtime) => {
     return response.json()
   }
 
-  async function actor() {
-    const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce' }) }
+  async function actor(options = {}) {
+    const result = { context: await browser.newContext({ locale: 'uk-UA', reducedMotion: 'reduce', ...options }) }
     result.guest = (await call(result, '/api/session', 'POST')).guestId
     return result
+  }
+
+  const intent = ({ details: { room } }) => ({
+    'X-Membership-Version': String(room.membershipVersion), 'X-Roster-Version': String(room.rosterVersion),
+  })
+  if (!baselineAssets) await checkGuideFeedback()
+
+  async function checkGuideFeedback() {
+    const host = await actor()
+    const reader = await actor({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'no-preference',
+    })
+    const { room, invitationUrl } = await call(host, '/api/rooms', 'POST', { name: 'Guide', displayName: 'Host' })
+    await call(reader, '/api/invitations/join', 'POST', { token: new URL(invitationUrl).hash.slice(1), displayName: 'Reader' })
+    const mobile = reader.context
+    const page = await mobile.newPage()
+    const path = '/api/rooms/' + room.id
+    const overview = path + '/expenses?include=active'
+    await page.goto(runtime.origin + '/rooms/' + room.id)
+    await until(() => runtime.requests.filter(r => r.path.startsWith(overview)).length >= 2, 'Guide ready snapshot')
+    await page.getByRole('link', { name: 'Як користуватися' }).tap()
+    const guide = page.getByRole('dialog', { name: 'Як користуватися' })
+    const grip = guide.locator('.sheet-grip')
+    const cdp = await mobile.newCDPSession(page)
+    for (const gesture of ['tap', 'cancel']) {
+      if (gesture === 'tap') await grip.tap()
+      else {
+        const box = await grip.boundingBox()
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, y: point.y + 45 }] })
+        await page.locator('dialog.sheet-dragging').waitFor()
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+      }
+      await guide.getByRole('button', { name: 'Далі' }).tap()
+      await call(host, path + '/expenses', 'POST', {
+        description: gesture, amount: 100, payerId: room.participantId, consumerIds: [room.participantId],
+      }, intent(await call(host, overview)))
+      const toast = guide.locator('.notification').filter({ hasText: 'Додано витрату.' })
+      await toast.waitFor({ state: 'attached' })
+      const start = Date.now()
+      await guide.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(a => a.finished)))
+      assert.equal(await guide.evaluate(node => globalThis.getComputedStyle(node).transform), 'none')
+      assert.equal(await toast.getAttribute('data-host-moving'), null)
+      assert.ok(await toast.evaluate(node => {
+        const rect = node.getBoundingClientRect()
+        return node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
+      }))
+      await toast.waitFor({ state: 'detached', timeout: 4000 })
+      assert.ok(Date.now() - start >= 1900)
+    }
+    await mobile.close()
+    await host.context.close()
   }
 
   const owner = await actor(), peer = await actor(), newcomer = await actor()
@@ -106,9 +160,6 @@ await runBrowser(async (browser, runtime) => {
   }
 
   const overviewState = () => call(owner, overview)
-  const intent = ({ details: { room } }) => ({
-    'X-Membership-Version': String(room.membershipVersion), 'X-Roster-Version': String(room.rosterVersion),
-  })
   const fields = { description: 'Remote lunch', amount: 12000, payerId: created.room.participantId, consumerIds: [created.room.participantId] }
   const add = async description => (await call(owner, path+'/expenses','POST',{ ...fields, description },intent(await overviewState()))).expense
   async function waitForExpense(description) {

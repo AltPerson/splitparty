@@ -542,10 +542,12 @@ input[type='checkbox'] { margin: 0; accent-color: var(--focus); cursor: pointer;
   .sheet[open] { animation: mobile-sheet-in 230ms ease-out; }
   .sheet.sheet-swiped[open] {
     animation: none;
-    transform: translateY(var(--sheet-drag-offset, 0px));
     transition: transform 190ms ease-out;
   }
-  .sheet.sheet-dragging[open] { transition: none; }
+  .sheet.sheet-dragging[open] {
+    transform: translateY(var(--sheet-drag-offset, 0px));
+    transition: none;
+  }
   .sheet.closing[open] { animation: mobile-sheet-out var(--sheet-close-duration, 190ms) ease-in both; transition: none; }
 }
 @keyframes mobile-sheet-in { from { transform: translateY(100%); } }

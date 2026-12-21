@@ -299,7 +299,11 @@ function NotificationDelivery({ item, host, dismiss }: {
     const changes = new MutationObserver(schedule)
     const surface = dialog ?? document.querySelector('#main')
     // Observe new controls and text without observing our own positioning writes.
-    if (surface) changes.observe(surface, { childList: true, subtree: true, characterData: true })
+    if (surface) changes.observe(surface, {
+      childList: true, subtree: true, characterData: true,
+      // A grip tap toggles the dragging class without starting a transition.
+      attributeFilter: dialog ? ['class'] : undefined,
+    })
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, true)
     document.addEventListener('focusin', onFocus)
@@ -309,6 +313,7 @@ function NotificationDelivery({ item, host, dismiss }: {
     viewport?.addEventListener('scroll', schedule)
     dialog?.addEventListener('animationstart', schedule)
     dialog?.addEventListener('animationend', schedule)
+    dialog?.addEventListener('transitionend', schedule)
     place()
     return () => {
       cancelAnimationFrame(frame)
@@ -323,6 +328,7 @@ function NotificationDelivery({ item, host, dismiss }: {
       viewport?.removeEventListener('scroll', schedule)
       dialog?.removeEventListener('animationstart', schedule)
       dialog?.removeEventListener('animationend', schedule)
+      dialog?.removeEventListener('transitionend', schedule)
     }
   }, [item, host])
 
