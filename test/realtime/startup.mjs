@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Server } from 'node:http'
 import { once } from 'node:events'
 import { channel } from 'node:diagnostics_channel'
@@ -195,6 +198,17 @@ for (const name of ['SIGINT', 'SIGHUP']) {
 }
 
 test('stalled Miniflare shutdown cannot retain workerd', async t => {
+  // Forced shutdown closes the listener before Miniflare can remove its temporary D1.
+  const storage = await mkdtemp(join(tmpdir(), 'splitparty-stalled-'))
+  const variable = process.platform === 'win32' ? 'TEMP' : 'TMPDIR'
+  const previous = process.env[variable]
+  process.env[variable] = storage
+  t.after(async () => {
+    if (previous === undefined) delete process.env[variable]
+    else process.env[variable] = previous
+    await rm(storage, { recursive: true, maxRetries: 3 })
+  })
+
   const listeners = new Set()
   const listening = channel('tracing:net.server.listen:asyncStart')
   const observe = ({ server }) => listeners.add(server)
