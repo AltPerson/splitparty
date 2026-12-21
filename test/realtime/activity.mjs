@@ -54,6 +54,8 @@ await runBrowser(async (browser, runtime) => {
     const guide = page.getByRole('dialog', { name: 'Як користуватися' })
     const grip = guide.locator('.sheet-grip')
     const cdp = await mobile.newCDPSession(page)
+    const moveAway = () => page.mouse.move(4, page.viewportSize().height - 4)
+    await moveAway()
     for (const gesture of ['tap', 'cancel']) {
       if (gesture === 'tap') await grip.tap()
       else {
@@ -91,8 +93,20 @@ await runBrowser(async (browser, runtime) => {
         return node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
           rect.top >= 0 && rect.bottom <= globalThis.innerHeight && rect.left >= 0 && rect.right <= globalThis.innerWidth
       }))
+      let paused = 0
+      if (gesture === 'tap') {
+        await toast.hover()
+        assert.ok(await toast.evaluate(node => node.matches(':hover')))
+        const start = Date.now()
+        await pause(2100) // Longer than the full lifetime. Hover must keep the card alive.
+        assert.equal(await toast.getAttribute('data-leaving'), null)
+        await moveAway()
+        paused = Date.now() - start
+      }
+      assert.ok(await toast.evaluate(node => !node.ownerDocument.hidden &&
+        !node.matches(':hover, :focus-within, [data-host-moving], [data-leaving]')))
       await toast.waitFor({ state: 'detached', timeout: 4000 })
-      const elapsed = await page.evaluate(() => globalThis.performance.now() - globalThis.toastShown)
+      const elapsed = await page.evaluate(() => globalThis.performance.now() - globalThis.toastShown) - paused
       assert.ok(elapsed >= 1960 && elapsed < 3000, 'Expected the normal 2s lifetime plus exit animation')
     }
     await mobile.close()
