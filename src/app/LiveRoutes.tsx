@@ -118,6 +118,12 @@ function Room() {
     }} />
 }
 
+function homeOverlay(hash: string) {
+  if (hash.startsWith('#return-')) return { kind: 'return', id: hash.slice('#return-'.length) } as const
+  const id = hash.startsWith('#calculations-') && hash.slice('#calculations-'.length)
+  if (isId(id)) return { kind: 'calculations', id } as const
+}
+
 // Keep allowance and availability observers mounted when the overlay changes.
 function useLanding({ rooms, entry, problem, hasLanding }: {
   rooms: LiveContext['rooms']
@@ -132,7 +138,8 @@ function useLanding({ rooms, entry, problem, hasLanding }: {
   const canCreate = recovering || session.isSuccess && (!verifiedGuest || verifiedRooms !== undefined) && !activeOwned
   const checkAvailability = !recovering && (creating || pathname === '/' && canCreate)
   const { allowance, availability, creationUnavailable } = useCreationLimits(hasLanding ? verifiedGuest : undefined, checkAvailability)
-  const background = <Landing home={pathname === '/'} currentGuest={session.data} findRoom={entry.findRoom} canCreate={canCreate}
+  const overlay = pathname === '/' ? homeOverlay(hash) : undefined
+  const background = <Landing home={pathname === '/' && !overlay} inert={overlay?.kind === 'return'} currentGuest={session.data} findRoom={entry.findRoom} canCreate={canCreate}
     creationUnavailable={recovering ? undefined : creationUnavailable}
     creationLimits={!recovering && (creating || pathname === '/') &&
       <RoomCreationLimits guest={verifiedGuest} allowance={allowance} availability={availability} />}
@@ -149,12 +156,13 @@ function Home({ overlay }: { overlay?: 'create' | 'settlements' }) {
   const { background, rooms, reportFailure, creation, roomId } = useOutletContext<LiveContext>()
   if (overlay === 'create') return <>{background}{creation}</>
   if (overlay === 'settlements' && roomId) return <>{background}<PersonalHistory id={roomId} /></>
-  if (hash.startsWith('#return-')) {
-    return <LinkEntry key={hash} returnRoomId={hash.slice('#return-'.length)} currentGuest={rooms.session.data}
-      background={background} reportFailure={reportFailure} />
-  }
-  const id = hash.startsWith('#calculations-') && hash.slice('#calculations-'.length)
-  return <>{background}{isId(id) && <PersonalHistory id={id} />}</>
+  const sheet = homeOverlay(hash)
+  return <>
+    {background}
+    {sheet?.kind === 'return' && <LinkEntry key={hash} returnRoomId={sheet.id} currentGuest={rooms.session.data}
+      background={null} reportFailure={reportFailure} />}
+    {sheet?.kind === 'calculations' && <PersonalHistory id={sheet.id} />}
+  </>
 }
 
 function Join() {

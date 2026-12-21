@@ -78,7 +78,7 @@ export function LinkEntry({ token, returnRoomId, currentGuest, background, repor
   const title = returning ? copy("Повернення до кімнати", "Returning to room") : copy("Запрошення до кімнати", "Room invitation")
   const status = copy("Шукаємо кімнату…", "Looking for the room…")
   return <>
-    <div inert>{background}</div>
+    {background && <div inert>{background}</div>}
     {showLoadingPrompt
       ? <LoadingPrompt title={title} status={status} icon={returning ? "enter" : "link"} cancel={() => void navigate('/', { replace: true })} />
       : <p className="sr-only" role="status">{status}</p>}

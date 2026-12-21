@@ -38,9 +38,20 @@ async (page, financeHeaders, roomFixture) => {
     return { pendingRead, replacement }
   }
 
-  async function checkLatePreview(first) {
+  async function checkLatePreview(first, other, second) {
     const tab = await newTab()
     await createSession(tab)
+    const path = '/api/rooms/' + second.room.id
+    const joined = await api(tab, '/api/invitations/join', 'POST', { code: second.joinCode, displayName: 'Гість' })
+    const { participantId } = await joined.json()
+    const expense = await api(other, path + '/expenses', 'POST', {
+      description: 'Таксі', amount: 120, payerId: second.room.participantId, consumerIds: [participantId],
+    })
+    const { room } = await (await api(tab, path)).json()
+    const left = await api(tab, path + '/membership', 'POST', {
+      action: 'leave', actorVersion: room.membershipVersion, rosterVersion: room.rosterVersion,
+    })
+    check(joined.ok() && expense.ok() && left.ok(), 'Left a real room with a pending balance')
     const preview = base + '/api/invitations/preview'
     const code = role(tab, 'textbox', 'Є код кімнати?')
     const create = role(tab, 'link', 'Створити кімнату')
@@ -102,6 +113,32 @@ async (page, financeHeaders, roomFixture) => {
     await draft.press('Escape')
     await submit.waitFor()
 
+    for (const kind of ['calculations', 'return']) {
+      const history = kind === 'calculations'
+      const link = role(tab, 'link', history ? 'Переглянути розрахунки: Подорож' : 'Повернутися до кімнати: Подорож')
+      const dialog = role(tab, 'dialog', history ? 'Мої розрахунки' : 'Повернутися до кімнати')
+      for (const fail of [false, true]) {
+        const release = await holdPreview()
+        await link.click()
+        await dialog.waitFor()
+        const closeButton = role(dialog, 'button', 'Закрити вікно')
+        await closeButton.focus()
+        const aborted = await release(fail)
+        check(tab.url() === base + '/#' + kind + '-' + second.room.id && await dialog.isVisible() &&
+          await closeButton.evaluate(node => node.ownerDocument.activeElement === node) && aborted,
+          'Obsolete code preview cannot take over ' + kind)
+        await closeButton.press('Escape')
+        await submit.waitFor()
+        check(await code.inputValue() === first.joinCode && await submit.isEnabled() &&
+          !await tab.locator('#room-code-error').count(), 'The same guest retains the Home draft after ' + kind)
+      }
+    }
+    await tab.evaluate(() => { globalThis.location.hash = 'my-rooms' })
+    await tab.waitForURL(base + '/#my-rooms')
+    const anchored = await holdPreview()
+    check(!await anchored(true), 'The ordinary anchor keeps the Home form active')
+    await tab.locator('#room-code-error').waitFor()
+    const beforeReplacement = previews
     // Revalidation discovers the cookie switch before sending a credential for another guest.
     const replacement = await newTab()
     await createSession(replacement)
@@ -109,7 +146,7 @@ async (page, financeHeaders, roomFixture) => {
     await tab.context().addCookies(await replacement.context().cookies())
     await submit.click()
     await tab.locator('input[name=code]:not([readonly]):placeholder-shown').waitFor()
-    check(tab.url() === base + '/' && previews === 3 && !writes.length, 'Guest B cannot see or submit guest A’s code')
+    check(tab.url() === base + '/#my-rooms' && previews === beforeReplacement && !writes.length, 'Guest B cannot see or submit guest A’s code')
     const fresh = await openJoin(tab, first.joinCode, 'Софія')
     await fresh.click()
     await tab.waitForURL(base + '/rooms/' + first.room.id)
@@ -207,7 +244,7 @@ async (page, financeHeaders, roomFixture) => {
     await createSession(other)
     const first = await createRoom(owner, 'Вечір')
     const second = await createRoom(other, 'Подорож')
-    await checkLatePreview(first)
+    await checkLatePreview(first, other, second)
     await checkOverlap(first, second, 'join', 'Мая')
     await checkOverlap(first, second, 'create', 'Оля')
     await checkOverlap(first, second, 'failed refresh', 'Ніна')

@@ -9,9 +9,10 @@ import { useApiCopy, useCopy } from '../localization/language'
 type EntryFailure = { apiError: unknown; retryAt?: number }
 type EntryAttempt = { href: string } | EntryFailure
 
-export function Landing({ currentGuest, home, findRoom, memberships, creationUnavailable, creationLimits, canCreate }: {
+export function Landing({ currentGuest, home, inert, findRoom, memberships, creationUnavailable, creationLimits, canCreate }: {
   currentGuest: string | null | undefined
   home: boolean
+  inert: boolean
   findRoom: (code: string, signal: AbortSignal) => Promise<EntryAttempt>
   memberships: ReactNode
   creationUnavailable?: { label: string; description: string }
@@ -31,7 +32,7 @@ export function Landing({ currentGuest, home, findRoom, memberships, creationUna
   const creationReasonId = useId()
   const navigate = useNavigate()
 
-  // Home stays mounted under Create. Only the same guest may keep the typed code.
+  // Home stays mounted under route and hash overlays. Only the same guest may keep the typed code.
   const previousGuest = useRef(currentGuest)
   useLayoutEffect(() => {
     const replaced = previousGuest.current && previousGuest.current !== currentGuest
@@ -84,7 +85,7 @@ export function Landing({ currentGuest, home, findRoom, memberships, creationUna
     }
   }
 
-  return <main className="workspace entry room-landing" id="main" tabIndex={-1}>
+  return <main inert={inert} className="workspace entry room-landing" id="main" tabIndex={-1}>
     <img src={welcome} width="1152" height="648" alt="" />
     <header className="landing-intro">
       <h1 tabIndex={-1}>{copy('Спільні витрати', 'Shared expenses')}{' '}
